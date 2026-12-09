@@ -90,7 +90,7 @@ The contract for the runtime, the catalog, agents, tools and the history budget 
 
 | Provider | Models | Context | Effort | Notes |
 |---|---|---|---|---|
-| Cortecs (EU router, Vienna; account settings to use: Sovereign Cloud and ZDR on, Nebius excluded) | DeepSeek V4.1 Flash, DeepSeek V4 Pro, Mistral Large 4, Kimi K3, GLM-5.3 (added 2026-11-12 for conversation, `docs/model_provider_strategy.md`) | 512k | high | Prices in EUR from `api.cortecs.ai/v1/models` |
+| Cortecs (EU router, Vienna; account settings to use: Sovereign Cloud and ZDR on, Nebius excluded) | DeepSeek V4.1 Flash, DeepSeek V4 Pro, Mistral Large 4, Kimi K3, GLM-5.3 (added 2026-11-12 for conversation, `docs/model_provider_strategy.md`), GLM-5.4 (added 2026-12-09, pinned to Mistral, its only host) | 512k | high | Prices in EUR from `api.cortecs.ai/v1/models` |
 | Homelab router (`${MODEL_ROUTER_API}`) | Gemma 4 MoE (`gemma-4-26b-a4b`) | 128k | – | Auxiliary model (titles, speech preprocessing) and the guest model |
 | Anthropic | Claude Fable 5.2 (added 2026-11-23), Opus 5.5, Sonnet 5.5, Haiku 5.5 | 512k | xhigh | Disabled until `ANTHROPIC_API_KEY` is set |
 | OpenAI | GPT-6.2 Astra and GPT-6.2 Sol (added 2026-11-23), GPT-6 Astra. GPT-6.2 Sol replaces GPT-5.2 (GPT-6 Astra did in `25144bf`): databases seeded before keep GPT-5.2 until it is changed on the Agents page; the dev database's GPT-5.2 became GPT-6.2 Sol on 2026-11-23 | 512k (of 1.05M) | xhigh | Without tools (see "Model test results"); per million tokens $8/$40 (6.2 Astra), $2/$10 (6.2 Sol), $10/$50 (6 Astra), above 272k input twice the input and 1.5 times the output price |
