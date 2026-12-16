@@ -79,6 +79,8 @@ Open: GLM-5.3's model card says "For chat scenarios, explicitly pass `clear_thin
 
 **Update 2026-12-15 (GPT-6.3 Astra added).** GPT-6.3 Astra (`gpt-6.3-astra`, released 2026-12-11) joins the OpenAI models next to GPT-6.2 Astra, at the same prices ($8 / $40, cached $0.40; above 272k input twice the input and 1.5 times the output price), at `xhigh`. It is marked without tools like the other GPT-6 models. Tested on 2026-12-16 with a new key: text and images work, Chat Completions rejects function tools at every reasoning level (tools need the Responses API), and it takes `low` to `xhigh` (`max` is Responses only). Measured with a philosophical question (reasoning tokens, seconds, cost of the answer without history; two tries each): unset 0 / 3 s / $0.004 (so the default is `low` or `medium`), `low` 0 / 4 s, `medium` 0–4 / 4 s, `high` 100–149 / 7–10 s / $0.008–0.010, `xhigh` 201–243 / 9–11 s / $0.012–0.013. So like GLM it thinks little about a conversational question, and the catalog keeps `xhigh`, the highest level Chat Completions accepts. Prompt caching works on its own from the second request; the first writes the prompt to the cache at $10 per M tokens. Not yet judged in conversation.
 
+**Update 2026-12-16 (GPT-6.2 models removed).** GPT-6.2 Astra and GPT-6.2 Sol are no longer needed and left the catalog file untested; GPT-6.3 Astra and GPT-6 Astra stay. Databases seeded before keep them until they are deleted on the Agents page.
+
 Accounts:
 
 - **Cortecs**: turn on Sovereign Cloud and ZDR, and exclude Nebius (`eu`).
