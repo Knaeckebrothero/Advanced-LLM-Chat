@@ -30,7 +30,7 @@ from typing import List, Optional, Tuple, Union
 
 from .. import config as settings
 from ..config import DEFAULT_CONTEXT_WINDOW, HISTORY_MAX_MESSAGES
-from ..llm.common import RESPONSES_KEY
+from ..llm.common import REASONING_TOKENS_KEY
 from ..llm.tools import ToolRegistry
 from ..llm.types import ModelConfig
 from ..models.attachments import (
@@ -110,16 +110,15 @@ def estimate_tokens(content: Union[str, List[dict], None]) -> int:
 def message_tokens(message: dict) -> int:
     """
     Rough token count of one message: its content, its tool calls and reasoning passed back; for
-    the encrypted reasoning of a Responses API model (RESPONSES_KEY) the tokens it had.
+    reasoning that goes back encrypted or signed (Claude's thinking blocks, the Responses API's
+    reasoning items) the tokens it had (REASONING_TOKENS_KEY).
     """
     tokens = estimate_tokens(message.get("content"))
     if message.get("tool_calls"):
         tokens += estimate_tokens(json.dumps(message["tool_calls"], ensure_ascii=False))
     if message.get("reasoning_content"):
         tokens += estimate_tokens(message["reasoning_content"])
-    responses = message.get(RESPONSES_KEY)
-    if isinstance(responses, dict):
-        tokens += responses.get("reasoning_tokens") or 0
+    tokens += message.get(REASONING_TOKENS_KEY) or 0
     return tokens
 
 

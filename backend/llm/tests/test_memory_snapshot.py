@@ -6,7 +6,9 @@ Offline test of the memory in a conversation's system prompt (backend/services/m
 On a fake database: the first answer takes the memory as it is; while the conversation goes on the
 prompt keeps that snapshot and its day, and what changed since (lines added and removed, a new day)
 becomes a note; after a pause, or with another knowledge base or family mode, the prompt takes the
-memory anew. The note goes at the start of the newest user message, also one with images.
+memory anew. The note goes at the start of the newest user message, also one with images, and stays
+with that message: later requests send it there again, and a newer message gets a note only for what
+changed since (with_notes()).
 """
 import asyncio
 import sys
@@ -15,7 +17,9 @@ import traceback
 from datetime import date
 
 from backend.services import memory_snapshot
-from backend.services.memory_snapshot import NOTE_END, NOTE_START, change_note, prompt_memory, with_note
+from backend.services.memory_snapshot import (
+    NOTE_END, NOTE_START, PromptMemory, change_note, noted, prompt_memory, with_notes,
+)
 
 MONDAY, TUESDAY = date(2026, 11, 16), date(2026, 11, 17)
 MEMORY = "## About the user\n- Likes foxes.\n- Lives in Vienna."
@@ -28,6 +32,7 @@ class FakeDB:
         self.snapshots = {}
         self.last_answer = None
         self.saves = 0
+        self.notes = {}  # message id -> row
 
     def get_memory_snapshot(self, conversation_id):
         return self.snapshots.get(conversation_id)
@@ -36,6 +41,13 @@ class FakeDB:
         self.saves += 1
         self.snapshots[conversation_id] = {"conversation_id": conversation_id, "vault": vault,
                                            "family_mode": family_mode, "content": content, "day": day}
+
+    def get_memory_notes(self, message_ids):
+        return {message_id: self.notes[message_id] for message_id in message_ids if message_id in self.notes}
+
+    def save_memory_note(self, message_id, conversation_id, note, memory, day):
+        self.notes.setdefault(message_id, {"message_id": message_id, "conversation_id": conversation_id,
+                                           "note": note, "memory": memory, "day": day})
 
     def last_answer_time(self, conversation_id):
         return self.last_answer
@@ -71,21 +83,68 @@ async def test_change_note():
     assert "Added:\n- Likes foxes." in note and "Removed" not in note, note
 
 
-async def test_with_note():
-    history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"},
-               {"role": "user", "content": "And now?"}]
-    assert with_note(history, None) is history
-    noted = with_note(history, "NOTE")
-    assert noted[2] == {"role": "user", "content": "NOTE\n\nAnd now?"}, noted
-    assert noted[:2] == history[:2] and history[2]["content"] == "And now?", "the history itself is unchanged"
+async def test_noted():
+    assert noted("And now?", "NOTE") == "NOTE\n\nAnd now?"
     # A message with images: the note is its first part
     image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,Rk9Y"}}
-    noted = with_note([{"role": "user", "content": [{"type": "text", "text": "Look"}, image]}], "NOTE")
-    assert noted[0]["content"] == [{"type": "text", "text": "NOTE"}, {"type": "text", "text": "Look"}, image]
-    # The newest user message, also before an assistant message (a tool loop's history)
-    noted = with_note([*history, {"role": "assistant", "content": "Let me look."}], "NOTE")
-    assert noted[2]["content"].startswith("NOTE") and noted[0]["content"] == "Hi"
-    assert with_note([{"role": "assistant", "content": "x"}], "NOTE") == [{"role": "assistant", "content": "x"}]
+    assert noted([{"type": "text", "text": "Look"}, image], "NOTE") == [
+        {"type": "text", "text": "NOTE"}, {"type": "text", "text": "Look"}, image]
+
+
+def turns(*texts):
+    """History entries: a user message and an answer per text, ids 1000, 2000, ..."""
+    entries = []
+    for index, text in enumerate(texts):
+        entries.append(((index + 1) * 1000, {"role": "user", "content": text}))
+        entries.append(((index + 1) * 1000 + 500, {"role": "assistant", "content": f"Answer to {text}"}))
+    return entries
+
+
+@with_fake_db
+async def test_notes_stay_with_their_message(fake):
+    snapshot = PromptMemory(MEMORY, MONDAY, None, MEMORY, MONDAY, since_ms=500)
+    history = turns("Hi")
+    # Nothing changed: no note, the entries as they are
+    assert with_notes(history, snapshot, "c") is history and fake.notes == {}
+    # Without the memory (no knowledge base), or right after the snapshot was taken: no note
+    cat = MEMORY + "\n- Has a cat."
+    assert with_notes(history, None, "c") is history
+    taken = PromptMemory(cat, MONDAY, None, cat, MONDAY, taken_now=True)
+    assert with_notes(history, taken, "c") is history and fake.notes == {}
+
+    # The agent saved a line: a note at the start of the newest user message, stored with it
+    changed = PromptMemory(MEMORY, MONDAY, "(since the snapshot)", cat, MONDAY, since_ms=500)
+    history = turns("Hi", "And now?")[:-1]
+    entries = with_notes(history, changed, "c")
+    assert entries[0] == history[0] and entries[1] == history[1], "older messages as they were"
+    assert entries[2][1]["content"].startswith(NOTE_START) and entries[2][1]["content"].endswith("\n\nAnd now?")
+    assert "Added:\n- Has a cat." in entries[2][1]["content"] and list(fake.notes) == [2000], fake.notes
+    assert history[2][1]["content"] == "And now?", "the entries given are unchanged"
+
+    # The next turn: the note stays with that message, the new one gets none (nothing new since)
+    later = with_notes(turns("Hi", "And now?", "Thanks")[:-1], changed, "c")
+    assert later[2] == entries[2] and later[4][1]["content"] == "Thanks" and list(fake.notes) == [2000], later
+
+    # Another line, and a new day: the newest message's note tells only what changed since the last note
+    chess = cat + "\n- Plays chess."
+    newer = PromptMemory(MEMORY, MONDAY, "(since the snapshot)", chess, TUESDAY, since_ms=500)
+    last = with_notes(turns("Hi", "And now?", "Thanks", "Bye")[:-1], newer, "c")
+    note = last[6][1]["content"]
+    assert "Added:\n- Plays chess." in note and "Has a cat" not in note and "Today is now Tuesday" in note, note
+    assert last[2] == entries[2] and sorted(fake.notes) == [2000, 4000]
+
+    # The token indicator only estimates: the note goes with the newest message but is not stored
+    owl = chess + "\n- Likes owls."
+    guessed = with_notes(turns("Hi", "And now?", "Thanks", "Bye", "Hm")[:-1],
+                         PromptMemory(MEMORY, MONDAY, "x", owl, TUESDAY, since_ms=500), "c", store=False)
+    assert "- Likes owls." in guessed[8][1]["content"] and 5000 not in fake.notes
+
+    # A snapshot taken after the notes: the notes of messages before it don't count, the snapshot does
+    retaken = PromptMemory(chess, TUESDAY, "x", owl, TUESDAY, since_ms=4500)
+    fresh = with_notes(turns("Hi", "And now?", "Thanks", "Bye", "Hm")[:-1], retaken, "c")
+    note = fresh[8][1]["content"]
+    assert "Added:\n- Likes owls." in note and "Plays chess" not in note and "Today is" not in note, note
+    assert fresh[2] == entries[2], "old notes stay with their messages"
 
 
 @with_fake_db
@@ -126,8 +185,8 @@ async def test_snapshot_taken_anew(fake):
     assert prompt_memory("d", None, 0, False, today=TUESDAY).content == ""
 
 
-TESTS = [test_change_note, test_with_note, test_snapshot_kept_while_the_conversation_goes_on,
-         test_snapshot_taken_anew]
+TESTS = [test_change_note, test_noted, test_notes_stay_with_their_message,
+         test_snapshot_kept_while_the_conversation_goes_on, test_snapshot_taken_anew]
 
 
 async def main() -> int:

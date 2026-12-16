@@ -17,8 +17,14 @@ from .types import Usage
 # adapter strips every key that starts with an underscore before sending.
 ANTHROPIC_CONTENT_KEY = "_anthropic_content"   # assistant: the raw Claude content blocks (thinking with signatures)
 TOOL_ERROR_KEY = "_is_error"                   # tool: the tool failed
-# assistant: what a Responses API call returned (openai_responses.py): {"model", "provider", "items", "reasoning_tokens"}
+# assistant: what a Responses API call returned (openai_responses.py): {"model", "provider", "items"}
 RESPONSES_KEY = "_responses"
+# assistant: the reasoning tokens of the call, when its reasoning goes back with it (encrypted or as
+# signed thinking blocks): they count as input again, so the history budget counts them
+REASONING_TOKENS_KEY = "_reasoning_tokens"
+# The runtime-only keys of a model call's reasoning that a tool record keeps (tool_record.py)
+KEPT_REASONING_KEYS = (ANTHROPIC_CONTENT_KEY, RESPONSES_KEY, REASONING_TOKENS_KEY)
+THINKING_BLOCK_TYPES = ("thinking", "redacted_thinking")
 
 # Why a model call stopped, normalized across providers
 STOP_END = "end"

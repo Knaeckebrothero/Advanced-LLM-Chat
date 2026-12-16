@@ -15,17 +15,21 @@ conversation, or in the next one):
 - The snapshot is taken at the conversation's first answer, and again once nothing was answered for
   MEMORY_SNAPSHOT_REFRESH_MINUTES (the provider's cache is gone by then anyway) or the conversation's
   knowledge base or family mode changed.
-- Meanwhile the system prompt shows it with its day, unchanged, and what changed since (lines added
-  and removed, a new day) goes to the model as a note at the start of the newest user message
-  (change_note(), with_note()). The note moves on with every new message and is never stored, so a
-  change only costs the last exchange.
+- Meanwhile the system prompt shows it with its day, unchanged, and what changed (lines added and
+  removed, a new day) goes to the model as a note at the start of the newest user message
+  (change_note(), with_notes()): what changed since the model was told last, by the snapshot or by
+  the newest note after it. The note stays with that message (table message_memory_notes) and goes
+  back with it in every later request, so the history stays as the model saw it: the provider's
+  cache reads all of it, and Claude keeps its thinking of the turns since (a moving note changed the
+  message before it on every turn, which dropped the last answer's thinking and, with Claude's
+  automatic caching, the whole history from the cache; seen on 2026-12-16).
 - The agent's own saves in this conversation are also in its history, as its tool calls and results.
 """
 import logging
 import time
 from dataclasses import dataclass
-from datetime import date
-from typing import List, Optional
+from datetime import date, datetime, timezone
+from typing import List, Optional, Tuple
 
 from backend.config import MEMORY_SNAPSHOT_REFRESH_MINUTES
 from backend.database import db
@@ -41,10 +45,14 @@ NOTE_CHANGED = ("Your memory changed since the start of this conversation; the m
 
 @dataclass
 class PromptMemory:
-    """The memory an answer's system prompt shows, and the note on what changed since."""
+    """The memory an answer's system prompt shows, the memory as it is now, and what changed since."""
     content: Optional[str]  # The memory as the prompt shows it; None or '' = empty
     day: date               # The day the prompt calls today
-    note: Optional[str]     # For the newest user message (with_note()); None = nothing changed
+    note: Optional[str]     # What changed since the snapshot; None = nothing (with_notes() tells it)
+    current: str = ""       # The memory as it is now
+    today: Optional[date] = None  # The day as it is now
+    since_ms: int = 0       # When the snapshot was taken (ms): notes of later messages build on it
+    taken_now: bool = False  # The snapshot was taken for this answer: the prompt has it all, no note
 
 
 def prompt_memory(conversation_id: str, memory: Optional[str], vault: int, family_mode: bool,
@@ -68,11 +76,13 @@ def prompt_memory(conversation_id: str, memory: Optional[str], vault: int, famil
     if reason:
         db.save_memory_snapshot(conversation_id, vault, family_mode, current, today)
         log.debug(f"Memory snapshot of {conversation_id} taken ({reason})")
-        return PromptMemory(current, today, None)
+        return PromptMemory(current, today, None, current, today, taken_now=True)
     note = change_note(snapshot["content"], snapshot["day"], current, today)
     if note:
-        log.debug(f"Memory of {conversation_id} changed since its snapshot: a note goes with the newest message")
-    return PromptMemory(snapshot["content"], snapshot["day"], note)
+        log.debug(f"Memory of {conversation_id} changed since its snapshot")
+    taken = snapshot.get("taken_at")
+    since_ms = int(taken.replace(tzinfo=timezone.utc).timestamp() * 1000) if isinstance(taken, datetime) else 0
+    return PromptMemory(snapshot["content"], snapshot["day"], note, current, today, since_ms)
 
 
 def _refresh_reason(conversation_id: str, snapshot: Optional[dict], vault: int, family_mode: bool) -> str:
@@ -116,18 +126,40 @@ def change_note(old: str, old_day: date, new: str, today: date) -> Optional[str]
     return "\n".join([NOTE_START, *parts, NOTE_END])
 
 
-def with_note(messages: List[dict], note: Optional[str]) -> List[dict]:
-    """The history with the note at the start of its newest user message (a new list; the rest is shared)."""
-    if not note:
-        return messages
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        if message.get("role") != "user":
-            continue
-        content = message.get("content")
-        if isinstance(content, list):
-            content = [{"type": "text", "text": note}, *content]
-        else:
-            content = f"{note}\n\n{content or ''}"
-        return [*messages[:index], {**message, "content": content}, *messages[index + 1:]]
-    return messages
+def noted(content, note: str):
+    """A user message's content with the note at its start (text, or a text part before the others)."""
+    if isinstance(content, list):
+        return [{"type": "text", "text": note}, *content]
+    return f"{note}\n\n{content or ''}"
+
+
+def with_notes(entries: List[Tuple[int, dict]], memory: Optional[PromptMemory], conversation_id: str,
+               store: bool = True) -> List[Tuple[int, dict]]:
+    """
+    The history entries (message id, message) with the memory notes their user messages were sent
+    with, and a note for the newest user message when the memory changed since the model was told
+    last: since the snapshot, or since the newest note of a message after it. That note is stored
+    with the message (not with store=False: the token indicator only estimates), so it stays there.
+
+    Args:
+        entries: The history entries, oldest first (ConversationHistoryBuilder.build_entries()).
+        memory: The memory of the answer's system prompt (prompt_memory()); None without the memory.
+        conversation_id: The conversation being answered.
+    """
+    user_ids = [message_id for message_id, message in entries if message.get("role") == "user"]
+    stored = db.get_memory_notes(user_ids) if user_ids else {}
+    newest = user_ids[-1] if user_ids else None
+    if memory is not None and not memory.taken_now and newest is not None and newest not in stored:
+        told = [stored[message_id] for message_id in user_ids
+                if memory.since_ms < message_id < newest and message_id in stored]
+        old, old_day = (told[-1]["memory"], told[-1]["day"]) if told else (memory.content or "", memory.day)
+        note = change_note(old, old_day, memory.current, memory.today or memory.day)
+        if note:
+            if store:
+                db.save_memory_note(newest, conversation_id, note, memory.current, memory.today or memory.day)
+            stored = {**stored, newest: {"note": note}}
+    if not stored:
+        return entries
+    return [(message_id, {**message, "content": noted(message.get("content"), stored[message_id]["note"])})
+            if message_id in stored and message.get("role") == "user" else (message_id, message)
+            for message_id, message in entries]
