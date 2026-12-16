@@ -229,7 +229,7 @@
       "output_price_per_mtok": 40.0,
       "cached_input_price_per_mtok": 0.4,
       "sort_order": 13,
-      "notes": "Released 2026-12-11, at GPT-6.2 Astra's prices. Without tools, as GPT-6 Astra, which rejects function tools together with reasoning on Chat Completions (the runtime doesn't use the Responses API). Not tested with the runtime yet (the OpenAI account still had no credits on 2026-12-15). Above 272k input tokens OpenAI charges twice the input and 1.5 times the output price."
+      "notes": "Released 2026-12-11, at GPT-6.2 Astra's prices. Without tools: Chat Completions rejects function tools at every reasoning level and it always reasons (tested 2026-12-16; tools need the Responses API, which the runtime doesn't use). Takes reasoning_effort low, medium, high and xhigh on Chat Completions (none, minimal and max rejected), temperature only 1, gives no reasoning text. At xhigh a conversational question got 200-250 reasoning tokens (about 10 s). Images and earlier answers' tool calls in the history work. Cache writes cost $10 per M tokens (1.25 times the input price, counted at the input price). Above 272k input tokens OpenAI charges twice the input and 1.5 times the output price."
     },
     {
       "provider": "OpenAI",
