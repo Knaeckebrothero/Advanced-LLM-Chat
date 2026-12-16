@@ -27,7 +27,7 @@ import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable, Optional, Generator
+from typing import Dict, Iterable, List, Optional, Generator
 
 from sqlalchemy import create_engine, inspect, text, select, insert, update, delete, null, func, or_, case
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
@@ -51,6 +51,7 @@ from backend.database.tables import (
     messages,
     conversation_summaries,
     conversation_memory_snapshots,
+    message_memory_notes,
     message_tool_records,
     message_alternatives,
     sessions,
@@ -1706,6 +1707,24 @@ class Database:
         with self.connection() as conn:
             stmt = pg_insert(conversation_memory_snapshots).values(conversation_id=conversation_id, **values)
             conn.execute(stmt.on_conflict_do_update(index_elements=['conversation_id'], set_=values))
+
+    def get_memory_notes(self, message_ids: List[int]) -> Dict[int, dict]:
+        """The memory notes the model got with these user messages (memory_snapshot.py), by message id."""
+        if not message_ids:
+            return {}
+        with self.connection() as conn:
+            rows = conn.execute(select(message_memory_notes).where(
+                message_memory_notes.c.message_id.in_(list(message_ids)))).fetchall()
+            return {row.message_id: self._row_to_dict(row) for row in rows}
+
+    def save_memory_note(self, message_id: int, conversation_id: str, note: str, memory: str, day) -> None:
+        """Keep the memory note the model got with a user message; a message keeps its first one."""
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        with self.connection() as conn:
+            conn.execute(pg_insert(message_memory_notes).values(
+                message_id=message_id, conversation_id=conversation_id, note=note, memory=memory, day=day,
+            ).on_conflict_do_nothing(index_elements=['message_id']))
 
     def last_answer_time(self, conversation_id: str) -> Optional[int]:
         """

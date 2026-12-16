@@ -176,15 +176,17 @@ def _agent_tools(current_user: dict, conversation: Optional[dict], config: Model
 
 
 def _memory_prompt(system_prompt: str, current_user: dict, conversation: Optional[dict],
-                   tools: Optional[ToolRegistry], hide: bool = False) -> Tuple[str, Optional[str]]:
+                   tools: Optional[ToolRegistry], hide: bool = False
+                   ) -> Tuple[str, Optional[memory_snapshot.PromptMemory]]:
     """
     The system prompt with the agent's memory, if it has the memory tools (the knowledge base),
-    and the note on what changed in the memory since: the prompt shows the conversation's
-    snapshot of it (memory_snapshot.prompt_memory()), which stays the same while the conversation
-    goes on, so the provider's prompt cache keeps working. With hide without its hidden lines.
+    and that memory: the prompt shows the conversation's snapshot of it
+    (memory_snapshot.prompt_memory()), which stays the same while the conversation goes on, so
+    the provider's prompt cache keeps working; what changed goes in notes with the user messages
+    (memory_snapshot.with_notes()). With hide without its hidden lines.
 
     Returns:
-        (the system prompt, the note for the newest user message or None)
+        (the system prompt, the memory it shows, or None without the memory or a conversation)
     """
     if tools is None or not set(tools.names()) & set(MEMORY_TOOL_NAMES):
         return system_prompt, None
@@ -199,7 +201,7 @@ def _memory_prompt(system_prompt: str, current_user: dict, conversation: Optiona
     parent = db.get_conversation_by_id(fork['parent_id']) if fork else None
     owner = parent['id'] if parent and parent.get('persona_id') == conversation.get('persona_id') else conversation['id']
     shown = memory_snapshot.prompt_memory(owner, content, vault, hide)
-    return with_memory(system_prompt, shown.content, today=shown.day), shown.note
+    return with_memory(system_prompt, shown.content, today=shown.day), shown
 
 
 def _resolve_model_or_503(current_user: dict, conversation_id: str, model_id: Optional[int] = None) -> ModelConfig:
@@ -248,7 +250,7 @@ class AnswerParts:
     own_prompt: bool            # base_prompt is the conversation's own, not built from its agent
     instructions: List[str]     # The conversation's system messages, which follow it
     notices: List[Notice]       # The MCP servers that gave no tools
-    memory_note: Optional[str] = None  # What changed in the memory since the prompt's snapshot (memory_snapshot)
+    memory: Optional[memory_snapshot.PromptMemory] = None  # The memory the prompt shows (memory_snapshot)
 
     @property
     def system_prompt(self) -> str:
@@ -264,18 +266,19 @@ async def _answer_context(
     answer_id: Optional[int] = None,
     hide: bool = False,
     before_message: Optional[dict] = None
-) -> Tuple[Optional[ToolRegistry], ConversationHistoryBuilder, str, int, List[Notice], Optional[str]]:
+) -> Tuple[Optional[ToolRegistry], ConversationHistoryBuilder, str, int, List[Notice],
+           Optional[memory_snapshot.PromptMemory]]:
     """
     What an answer in this conversation is built from (_answer_parts()): the tools, the
     history builder, the system prompt, the token budget of the history, the MCP servers
-    that gave no tools (to show as steps), and the note on what changed in the memory since
-    the prompt's snapshot of it (for the newest user message, memory_snapshot.with_note()).
+    that gave no tools (to show as steps), and the memory the prompt shows (for the notes of
+    the user messages, memory_snapshot.with_notes()).
     """
     parts = await _answer_parts(current_user, conversation_id, config, mcp=mcp, answer_id=answer_id, hide=hide,
                                 before_message=before_message)
     system_prompt = parts.system_prompt
     return (parts.tools, parts.history_builder, system_prompt,
-            history_token_budget(config, system_prompt, parts.tools), parts.notices, parts.memory_note)
+            history_token_budget(config, system_prompt, parts.tools), parts.notices, parts.memory)
 
 
 async def _answer_parts(
@@ -298,8 +301,8 @@ async def _answer_parts(
     (not with mcp=False, which doesn't connect to them); answer_id is the id of the message
     being written, recorded with the files those tools create. With the knowledge base, the
     agent's memory follows: the conversation's snapshot of it (backend/services/memory_snapshot.py),
-    the same for every answer while the conversation goes on, and what changed since as a note
-    for the newest user message (memory_note).
+    the same for every answer while the conversation goes on (what changed goes in notes with the
+    user messages, memory_snapshot.with_notes()).
     The conversation's system messages are instructions to the model and come last: those
     before before_message, for a new version of that answer (Regenerate). With hide,
     the device is in family mode: the memory and the tools leave it out.
@@ -323,9 +326,9 @@ async def _answer_parts(
     history_builder = ConversationHistoryBuilder(db)
     base_prompt = _own_system_prompt(conversation, hide)
     own_prompt = base_prompt is not None
-    memory_note = None
+    memory = None
     if base_prompt is None:
-        base_prompt, memory_note = _memory_prompt(
+        base_prompt, memory = _memory_prompt(
             with_mcp_servers(with_skills(build_system_prompt(persona_prompt_for_conversation(current_user, conversation),
                                                              tools, hide_definition,
                                                              persona_auto_memory(current_user, conversation)), skills),
@@ -333,7 +336,7 @@ async def _answer_parts(
             current_user, conversation, tools, hide)
     return AnswerParts(tools, history_builder, base_prompt, own_prompt,
                        history_builder.system_instructions(conversation_id, before_message), toolset.notices,
-                       memory_note)
+                       memory)
 
 
 async def _fold_into_summary(
@@ -1493,7 +1496,7 @@ async def stream_generate(
             return
 
         try:
-            tools, history_builder, system_prompt, token_budget, mcp_notices, memory_note = await _answer_context(
+            tools, history_builder, system_prompt, token_budget, mcp_notices, memory = await _answer_context(
                 current_user, request_body.conversationId, config, answer_id=message_id, hide=hide,
                 before_message=regenerated)
             # MCP servers of the agent that give no tools this time (unreachable, or not signed in)
@@ -1515,6 +1518,9 @@ async def stream_generate(
                 summary=summary,
                 before_message=regenerated
             )
+            # The memory notes the user messages were sent with, and one for the newest when the
+            # memory changed since the model was told last: it stays with that message (memory_snapshot)
+            entries = memory_snapshot.with_notes(entries, memory, request_body.conversationId)
 
             # Fold the oldest messages into the summary once the history nearly fills the window. Not
             # in a side chat: its oldest messages are its parent's, and fit() leaves them out first
@@ -1562,10 +1568,6 @@ async def stream_generate(
                     "data": json.dumps({"error": "No user message found in conversation"})
                 }
                 return
-
-            # What changed in the memory since the prompt's snapshot: a note at the start of the
-            # newest user message, so the start of the request stays the same (memory_snapshot)
-            history_messages = memory_snapshot.with_note(history_messages, memory_note)
 
             # Log the attachments of the conversation (full content for the latest message only)
             if available_attachments:
@@ -1805,12 +1807,13 @@ async def context_size(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
 
     config = _resolve_model_or_503(current_user, conversation_id, request_body.modelId)
-    tools, history_builder, system_prompt, token_budget, _, memory_note = await _answer_context(
+    tools, history_builder, system_prompt, token_budget, _, memory = await _answer_context(
         current_user, conversation_id, config, mcp=False, hide=hide)
     summary = history_builder.history_summary(conversation_id)
     side_chat = db.get_fork(conversation_id) is not None
     entries, _ = await history_builder.build_entries(
         conversation_id, include_latest_attachments=True, supports_vision=config.supports_vision, summary=summary)
+    entries = memory_snapshot.with_notes(entries, memory, conversation_id, store=False)  # Estimated, not stored
     message_cap = message_token_cap(config)
     kept = history_builder.fit(conversation_id, entries, summary, token_budget, message_cap)
 
@@ -1819,8 +1822,6 @@ async def context_size(
     history_tokens = sum(entry_tokens(message, message_cap) for message in kept)
     if summary:
         history_tokens += estimate_tokens(summary_message(summary['content'])["content"])
-    if memory_note:
-        history_tokens += estimate_tokens(memory_note)  # Goes with the newest user message
     message_count = len(kept)
     return ContextSize(
         modelId=config.id,

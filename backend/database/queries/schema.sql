@@ -127,6 +127,19 @@ CREATE TABLE IF NOT EXISTS conversation_memory_snapshots (
     taken_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- name: create_message_memory_notes_table
+-- The memory notes the model got with a user message (backend/services/memory_snapshot.py): what changed in
+-- the memory since it was told last. A note stays with its message, which goes back with it in every later
+-- request, so the history stays as the model saw it (prompt caches, preserved thinking of Claude).
+CREATE TABLE IF NOT EXISTS message_memory_notes (
+    message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,              -- as the model got it, at the start of the message
+    memory TEXT NOT NULL,            -- the memory as the model knows it from then on
+    day DATE NOT NULL                -- the day the note calls today
+);
+CREATE INDEX IF NOT EXISTS idx_message_memory_notes_conversation ON message_memory_notes(conversation_id);
+
 -- name: create_sessions_table
 CREATE TABLE IF NOT EXISTS sessions (
     session_key TEXT PRIMARY KEY,
