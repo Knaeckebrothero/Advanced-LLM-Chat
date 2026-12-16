@@ -23,7 +23,7 @@ from datetime import date
 from typing import Optional
 
 from backend.database import db
-from backend.llm.types import ModelConfig, auxiliary_model_from_env, model_from_env
+from backend.llm.types import API_CHAT_COMPLETIONS, MODEL_APIS, ModelConfig, auxiliary_model_from_env, model_from_env
 
 log = logging.getLogger(__name__)
 
@@ -183,6 +183,7 @@ def build_model_config(model: dict, provider: dict) -> ModelConfig:
         privacy_tier=model.get("privacy_tier") or provider["privacy_tier"],
         currency=provider.get("currency") or "USD",
         reported_cost_unit=_float(provider.get("reported_cost_unit")),
+        api=model.get("api") if model.get("api") in MODEL_APIS else API_CHAT_COMPLETIONS,
         supports_tools=_bool(model.get("supports_tools"), True),
         supports_vision=_bool(model.get("supports_vision"), False),
         reasoning=model.get("reasoning") or "none",

@@ -362,6 +362,7 @@
         "reasoning": "Nachdenken",
         "reasoningEffort": "Denkaufwand",
         "reasoningPassback": "Gedankengang an das Modell zurückgeben",
+        "api": "API",
         "temperature": "Temperatur",
         "topP": "Top P",
         "maxOutputTokens": "Max. Ausgabe-Tokens",
@@ -427,6 +428,11 @@
         "tokensHint": "In Tokens",
         "passbackHint": "Kimi K3 und Qwen mit preserve_thinking brauchen ihren Gedankengang bei Werkzeugaufrufen zurück",
         "requestSection": "Anfrage-Einstellungen",
+        "apiHint": "Die GPT-6-Modelle von OpenAI brauchen die Responses API für Werkzeuge",
+        "apis": {
+          "chat_completions": "Chat Completions",
+          "responses": "Responses API"
+        },
         "defaultHint": "Leer: Standard des Anbieters",
         "extraBodyHint": "Wird unverändert in jeden Request-Body übernommen",
         "pricingSection": "Preise und Datenschutz",

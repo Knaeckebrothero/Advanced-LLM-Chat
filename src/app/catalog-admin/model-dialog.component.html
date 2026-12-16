@@ -84,6 +84,18 @@
 
     <!-- Request settings -->
     <h3 class="form-section">{{ 'catalog.admin.models.requestSection' | translate }}</h3>
+    <!-- The API matters only for OpenAI-compatible providers (backend/llm/openai_responses.py) -->
+    @if (selectedProvider?.kind === 'openai_compatible') {
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>{{ 'catalog.admin.fields.api' | translate }}</mat-label>
+        <mat-select formControlName="api">
+          @for (api of apis; track api) {
+            <mat-option [value]="api">{{ ('catalog.admin.models.apis.' + api) | translate }}</mat-option>
+          }
+        </mat-select>
+        <mat-hint>{{ 'catalog.admin.models.apiHint' | translate }}</mat-hint>
+      </mat-form-field>
+    }
     <div class="form-row form-row--3">
       <mat-form-field appearance="outline">
         <mat-label>{{ 'catalog.admin.fields.temperature' | translate }}</mat-label>

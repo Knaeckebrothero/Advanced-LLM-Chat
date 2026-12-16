@@ -7,7 +7,8 @@ run_agent() streams one answer as events for the SSE endpoint:
 - ("token", str): text of the answer
 - ("tool_record", list[dict]): once, before the usage: the answer's tool calls and their results
   as the model got them (tool_record.py), to store with the answer; [] when it called no tool,
-  unless the model gets its reasoning passed back (then the record keeps the answer's reasoning)
+  unless the model gets its reasoning passed back (then the record keeps the answer's reasoning;
+  on the Responses API, its encrypted reasoning items)
 - ("usage", Usage): exactly once, last, summed over all model calls
 
 Reasoning becomes a "Thinking" step: sent once empty when it starts, grown
@@ -27,12 +28,12 @@ from typing import Any, AsyncIterator, Optional
 
 from ..config import AGENT_MAX_STEPS
 from ..models.message import AgentStep
-from . import anthropic_chat, openai_chat
+from . import anthropic_chat, openai_chat, openai_responses
 from .client import get_client
-from .common import STOP_MAX_TOKENS, STOP_REFUSAL, TOOL_ERROR_KEY, ModelTurn, ToolCall
+from .common import RESPONSES_KEY, STOP_MAX_TOKENS, STOP_REFUSAL, TOOL_ERROR_KEY, ModelTurn, ToolCall
 from .tool_record import record as tool_record
 from .tools import ToolError, ToolInputError, ToolRegistry, ToolText, tool_message_content, with_step_sink
-from .types import KIND_ANTHROPIC, ModelConfig, Usage
+from .types import API_RESPONSES, KIND_ANTHROPIC, ModelConfig, Usage
 
 log = logging.getLogger(__name__)
 
@@ -84,10 +85,16 @@ class _ReasoningStep:
         )
 
 
+def _adapter(config: ModelConfig) -> Any:
+    """The adapter module for the config's provider kind and API."""
+    if config.kind == KIND_ANTHROPIC:
+        return anthropic_chat
+    return openai_responses if config.api == API_RESPONSES else openai_chat
+
+
 def _stream_turn(client: Any, config: ModelConfig, messages: list[dict], **kwargs) -> AsyncIterator[tuple[str, Any]]:
-    """Stream one model call with the adapter for the config's provider kind."""
-    adapter = anthropic_chat if config.kind == KIND_ANTHROPIC else openai_chat
-    return adapter.stream_turn(client, config, messages, **kwargs)
+    """Stream one model call with the adapter for the config."""
+    return _adapter(config).stream_turn(client, config, messages, **kwargs)
 
 
 def _parse_arguments(call: ToolCall) -> tuple[Any, Optional[str]]:
@@ -244,6 +251,7 @@ async def run_agent(
     separate_next_text = False  # put a blank line before the next answer text (text before and after tools)
     call_text: list[str] = []   # the answer text of the current model call
     call_reasoning = ""         # its reasoning, when the model gets it passed back (reasoning_passback)
+    call_kept = None            # what a Responses API call returned for it (reasoning to send back later)
 
     log.info(f"Agent run: model={config.model_id} ({config.provider_name}), messages={len(history)}, "
              f"tools={registry.names() if registry else []}, max_steps={max_steps}")
@@ -259,6 +267,7 @@ async def run_agent(
             turn: Optional[ModelTurn] = None
             call_text = []
             call_reasoning = ""
+            call_kept = None
             async for kind, data in _stream_turn(
                 client, config, history,
                 system_prompt=system_prompt,
@@ -294,6 +303,7 @@ async def run_agent(
                 raise RuntimeError("The model stream ended without a response")
             total.add(turn.usage)
             call_reasoning = turn.assistant_message.get("reasoning_content") or ""
+            call_kept = turn.assistant_message.get(RESPONSES_KEY)
             log.debug(f"Model call {step_index + 1}: stop={turn.stop_reason}, tool_calls={len(turn.tool_calls)}, "
                       f"text={len(turn.text)} chars, reasoning={len(turn.reasoning)} chars")
 
@@ -316,6 +326,7 @@ async def run_agent(
 
             history.append(turn.assistant_message)
             call_reasoning = ""  # It went into the history with the tool calls
+            call_kept = None
             async for event in _run_tools(registry, turn.tool_calls, history):
                 yield event
             separate_next_text = answered
@@ -325,7 +336,7 @@ async def run_agent(
         raise
 
     log.info(f"Agent run finished: input={total.input_tokens}, output={total.output_tokens} tokens")
-    yield ("tool_record", tool_record(history[len(messages):], "".join(call_text), call_reasoning))
+    yield ("tool_record", tool_record(history[len(messages):], "".join(call_text), call_reasoning, call_kept))
     yield ("usage", total)
 
 
@@ -355,8 +366,7 @@ async def complete(
         The answer text (reasoning removed) and the usage.
     """
     client = client or get_client(config)
-    adapter = anthropic_chat if config.kind == KIND_ANTHROPIC else openai_chat
-    text, usage, stop_reason = await adapter.complete_once(
+    text, usage, stop_reason = await _adapter(config).complete_once(
         client, config, messages, system_prompt=system_prompt, max_output_tokens=max_output_tokens
     )
     log.debug(f"Completion from {config.model_id}: {len(text)} chars, stop={stop_reason}, "

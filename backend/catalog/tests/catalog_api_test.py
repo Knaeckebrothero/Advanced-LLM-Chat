@@ -295,7 +295,7 @@ def run_models(c, admin, user, guest, main, env, disabled):
         ("Guest Model", main, {"availableToGuests": True, "sortOrder": 40, "temperature": 0.3,
                                  "inputPricePerMtok": 0.18, "outputPricePerMtok": 0.55,
                                  "cachedInputPricePerMtok": 0.005, "supportsVision": True}),
-        ("Beta Model", main, {"sortOrder": 50, "reasoning": "always", "reasoningPassback": True,
+        ("Beta Model", main, {"sortOrder": 50, "reasoning": "always", "reasoningPassback": True, "api": "responses",
                                 "extraBody": {"provider": {"zdr": True}}, "privacyTier": "untrusted"}),
         ("Alpha Model", main, {"sortOrder": 50}),
         ("Disabled Model", main, {"enabled": False, "sortOrder": 60, "availableToGuests": True}),
@@ -310,6 +310,10 @@ def run_models(c, admin, user, guest, main, env, disabled):
     c.check(guest_model["providerName"] == main["name"] and guest_model["currency"] == "EUR"
             and guest_model["effectivePrivacyTier"] == "eu", "ModelOut joins provider name, currency and tier")
     c.check(created["Beta Model"]["effectivePrivacyTier"] == "untrusted", "model privacy tier overrides provider")
+    c.check(created["Beta Model"]["api"] == "responses" and created["Alpha Model"]["api"] == "chat_completions",
+            "a model's API: as sent, else Chat Completions")
+    r = admin.post("/api/admin/models", json=model_body(main["id"], "Bad API Model", api="websocket"))
+    c.check(r.status_code == 422, "an unknown API -> 422", r.text)
     c.check(abs(guest_model["temperature"] - 0.3) < 1e-6 and guest_model["inputPricePerMtok"] == 0.18
             and guest_model["cachedInputPricePerMtok"] == 0.005,
             "temperature and prices round-trip as floats", str(guest_model["temperature"]))
@@ -812,6 +816,7 @@ def run_import_export(c, admin, main):
     model_entry = next(m for m in first["models"] if m["display_name"] == f"{PREFIX} Beta Model")
     c.check(model_entry["provider"] == main["name"] and "id" not in model_entry and "provider_id" not in model_entry,
             "models reference providers by name, no ids")
+    c.check(model_entry["api"] == "responses", "model entries carry their API", str(model_entry))
     persona_entry = next(p for p in first["personas"] if p["name"] == f"{PREFIX} Pirate")
     c.check(persona_entry["tools"] == ["files", "web_search"] and "default_model" not in persona_entry,
             "persona entries carry tools, no default_model", str(persona_entry))
@@ -1107,7 +1112,7 @@ def run_resolver(c, models, personas, conversation, user_email):
     c.check(resolver.resolve_model(guest).id == guest_model["id"], "guest -> first guest model")
 
     config = resolver.resolve_model(user, model_id=beta["id"])
-    c.check(config.reasoning == "always" and config.reasoning_passback is True
+    c.check(config.reasoning == "always" and config.reasoning_passback is True and config.api == "responses"
             and config.extra_body == {"provider": {"zdr": True}} and config.privacy_tier == "untrusted"
             and config.currency == "EUR" and config.base_url == "https://example.invalid/v1"
             and config.reported_cost_unit == 0.000001,

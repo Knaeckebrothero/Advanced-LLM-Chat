@@ -81,6 +81,8 @@ Open: GLM-5.3's model card says "For chat scenarios, explicitly pass `clear_thin
 
 **Update 2026-12-16 (GPT-6.2 models removed).** GPT-6.2 Astra and GPT-6.2 Sol are no longer needed and left the catalog file untested; GPT-6.3 Astra and GPT-6 Astra stay. Databases seeded before keep them until they are deleted on the Agents page.
 
+**Update 2026-12-16 (GPT-6 models with tools).** GPT-6.3 Astra and GPT-6 Astra now get tools through the Responses API (`backend/llm/openai_responses.py`, the new per-model setting `api: responses`; `docs/model_catalog_api.md`, "Responses API"), since Chat Completions rejects tools together with reasoning on both. On the Responses API they take effort `low` to `max` (the catalog keeps `xhigh`, the second-highest level) and no `temperature`, call tools at every level, take images in tool results, and stream a reasoning summary only now and then (the Thinking step). Their reasoning comes encrypted and goes back to them in later turns too: both models read it (`reasoning.context` defaults to `all_turns`), as OpenAI's current reasoning guide recommends. Prompt caching works with `store: false` (4,810 of 4,813 tokens read from the cache on the second call of a test).
+
 Accounts:
 
 - **Cortecs**: turn on Sovereign Cloud and ZDR, and exclude Nebius (`eu`).

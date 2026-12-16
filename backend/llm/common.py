@@ -1,7 +1,7 @@
 """
 Types shared by the provider adapters and the agent loop.
 
-The adapters (openai_chat.py, anthropic_chat.py) stream one model call as
+The adapters (openai_chat.py, openai_responses.py, anthropic_chat.py) stream one model call as
 provider-neutral events:
 - ("reasoning", str): reasoning text
 - ("reasoning_end", None): a reasoning block ended (Anthropic; more may follow)
@@ -17,6 +17,8 @@ from .types import Usage
 # adapter strips every key that starts with an underscore before sending.
 ANTHROPIC_CONTENT_KEY = "_anthropic_content"   # assistant: the raw Claude content blocks (thinking with signatures)
 TOOL_ERROR_KEY = "_is_error"                   # tool: the tool failed
+# assistant: what a Responses API call returned (openai_responses.py): {"model", "provider", "items", "reasoning_tokens"}
+RESPONSES_KEY = "_responses"
 
 # Why a model call stopped, normalized across providers
 STOP_END = "end"

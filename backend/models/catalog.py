@@ -14,6 +14,8 @@ from backend.models.common import UtcDatetime
 ProviderKind = Literal["openai_compatible", "anthropic"]
 PrivacyTier = Literal["local", "eu", "trusted", "untrusted"]
 ReasoningMode = Literal["none", "optional", "always"]
+# The API an OpenAI-compatible model is called through (backend/llm/types.py MODEL_APIS)
+ModelApi = Literal["chat_completions", "responses"]
 Currency = Literal["USD", "EUR"]
 # Tool groups a persona can use; the keys of backend.llm.tools.TOOL_GROUPS
 ToolGroup = Literal["files", "web_search", "web_fetch", "knowledge_graph", "knowledge_base", "past_chats", "auto_hide", "user_mcp"]
@@ -73,6 +75,7 @@ class ModelBase(BaseModel):
     displayName: str
     modelId: str  # API model name
     description: Optional[str] = None
+    api: ModelApi = "chat_completions"  # Only for OpenAI-compatible providers
     supportsTools: bool = True
     supportsVision: bool = False
     reasoning: ReasoningMode = "none"
@@ -104,6 +107,7 @@ class ModelUpdate(BaseModel):
     displayName: Optional[str] = None
     modelId: Optional[str] = None
     description: Optional[str] = None
+    api: Optional[ModelApi] = None
     supportsTools: Optional[bool] = None
     supportsVision: Optional[bool] = None
     reasoning: Optional[ReasoningMode] = None

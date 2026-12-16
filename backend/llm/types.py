@@ -15,6 +15,12 @@ KIND_OPENAI_COMPATIBLE = "openai_compatible"
 KIND_ANTHROPIC = "anthropic"
 PROVIDER_KINDS = (KIND_OPENAI_COMPATIBLE, KIND_ANTHROPIC)
 
+# The API an OpenAI-compatible model is called through: Chat Completions (openai_chat.py) or the
+# Responses API (openai_responses.py), which OpenAI's GPT-6 models need for tools with reasoning
+API_CHAT_COMPLETIONS = "chat_completions"
+API_RESPONSES = "responses"
+MODEL_APIS = (API_CHAT_COMPLETIONS, API_RESPONSES)
+
 # Privacy tiers, see docs/model_provider_strategy.md
 PRIVACY_TIERS = ("local", "eu", "trusted", "untrusted")
 
@@ -45,6 +51,7 @@ class ModelConfig:
     reported_cost_unit: Optional[float] = None  # one unit of a response's usage.cost in that currency; None = not used
 
     # Capabilities
+    api: str = API_CHAT_COMPLETIONS     # one of MODEL_APIS; only for openai_compatible providers
     supports_tools: bool = True
     supports_vision: bool = False
     reasoning: str = "none"             # one of REASONING_MODES
@@ -157,6 +164,7 @@ def model_from_env() -> Optional[ModelConfig]:
             api_key=os.getenv("OPENAI_API_KEY"),
             privacy_tier="trusted",
             supports_vision=supports_vision,
+            api=API_RESPONSES if os.getenv("OPENAI_API", "").strip().lower() == API_RESPONSES else API_CHAT_COMPLETIONS,
             reasoning="optional",
             reasoning_effort=os.getenv("REASONING_LEVEL") or None,
         )
