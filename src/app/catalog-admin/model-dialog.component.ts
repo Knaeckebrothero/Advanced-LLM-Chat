@@ -13,6 +13,7 @@ import {
   IModelCreate,
   IModelOut,
   IProviderOut,
+  MODEL_APIS,
   PRIVACY_TIERS,
   REASONING_MODES
 } from '../data/models/catalog.model';
@@ -57,6 +58,7 @@ export interface ModelDialogData {
 export class ModelDialogComponent {
   readonly tiers = PRIVACY_TIERS;
   readonly reasoningModes = REASONING_MODES;
+  readonly apis = MODEL_APIS;
   readonly effortSuggestions = ['minimal', 'low', 'medium', 'high'];
 
   form: FormGroup;
@@ -81,6 +83,7 @@ export class ModelDialogComponent {
       displayName: [m?.displayName ?? '', Validators.required],
       modelId: [m?.modelId ?? '', Validators.required],
       description: [m?.description ?? ''],
+      api: [m?.api ?? 'chat_completions'],
       supportsTools: [m?.supportsTools ?? true],
       supportsVision: [m?.supportsVision ?? false],
       reasoning: [m?.reasoning ?? 'none'],
@@ -126,6 +129,7 @@ export class ModelDialogComponent {
       displayName: v.displayName.trim(),
       modelId: v.modelId.trim(),
       description: textOrNull(v.description),
+      api: v.api,
       supportsTools: !!v.supportsTools,
       supportsVision: !!v.supportsVision,
       reasoning: v.reasoning,

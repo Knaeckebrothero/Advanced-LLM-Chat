@@ -19,8 +19,18 @@ carries tools. Their tool calls keep their reasoning_content anyway, as run_agen
 the answer's last text keeps the reasoning that led to it. So these models also get a record for
 an answer that called no tool: its text with its reasoning. An answer without reasoning, or of a
 model without passback, that called no tool has no record: its text is all there is.
+
+Models on the Responses API (openai_responses.py) work the same way with what their calls returned
+(RESPONSES_KEY: the encrypted reasoning, the message, the calls): the tool calls keep it, and so
+does the answer's last text when that call reasoned. The adapter sends it back only to the model
+that wrote it.
 """
-from .common import TOOL_ERROR_KEY
+from typing import Optional
+
+from .common import RESPONSES_KEY, TOOL_ERROR_KEY
+
+# Runtime-only keys a record keeps
+_KEPT_KEYS = (TOOL_ERROR_KEY, RESPONSES_KEY)
 
 def images_note(count: int) -> str:
     """Stands in for the images of a tool result (e.g. read_file on an image, for a vision model)."""
@@ -33,7 +43,7 @@ def images_note(count: int) -> str:
 
 def _stored(message: dict) -> dict:
     """A message as kept in a record: without runtime-only keys, images replaced by the note."""
-    kept = {key: value for key, value in message.items() if not key.startswith("_") or key == TOOL_ERROR_KEY}
+    kept = {key: value for key, value in message.items() if not key.startswith("_") or key in _KEPT_KEYS}
     content = kept.get("content")
     if message.get("role") == "tool" and isinstance(content, list):
         parts = [part for part in content if isinstance(part, dict)]
@@ -45,15 +55,23 @@ def _stored(message: dict) -> dict:
     return kept
 
 
-def _final_message(text: str, reasoning: str) -> dict:
+def _reasoned(kept: Optional[dict]) -> bool:
+    """What a Responses API call returned holds reasoning."""
+    return bool(kept) and any(item.get("type") == "reasoning" for item in kept.get("items") or [])
+
+
+def _final_message(text: str, reasoning: str, kept: Optional[dict] = None) -> dict:
     """The answer's last text as an assistant message, with the reasoning that led to it."""
     message = {"role": "assistant", "content": text}
     if reasoning:
         message["reasoning_content"] = reasoning
+    if _reasoned(kept):
+        message[RESPONSES_KEY] = kept
     return message
 
 
-def record(messages: list[dict], final_text: str = "", final_reasoning: str = "") -> list[dict]:
+def record(messages: list[dict], final_text: str = "", final_reasoning: str = "",
+           final_kept: Optional[dict] = None) -> list[dict]:
     """
     The tool record of an answer.
 
@@ -61,11 +79,14 @@ def record(messages: list[dict], final_text: str = "", final_reasoning: str = ""
         messages: What the agent loop added to the history for this answer, in order.
         final_text: The text of the model call that ended the answer.
         final_reasoning: That call's reasoning, for models that get it passed back; "" for others.
+        final_kept: What that call returned, for models on the Responses API (RESPONSES_KEY);
+            kept when it holds reasoning.
 
     Returns:
         The record, or [] when no tool call was completed and there is no reasoning to keep
         with the answer's text.
     """
+    final_reasoning = final_reasoning or ""
     has_text = bool(final_text and final_text.strip())
     kept: list[dict] = []
     called = False
@@ -89,9 +110,10 @@ def record(messages: list[dict], final_text: str = "", final_reasoning: str = ""
             kept.append(_stored(message))  # The note before the last allowed model call
             index += 1
     if not called:
-        return [_final_message(final_text, final_reasoning)] if final_reasoning and has_text else []
+        reasoned = final_reasoning or _reasoned(final_kept)
+        return [_final_message(final_text, final_reasoning, final_kept)] if reasoned and has_text else []
     if has_text:
-        kept.append(_final_message(final_text, final_reasoning))
+        kept.append(_final_message(final_text, final_reasoning, final_kept))
     return kept
 
 
@@ -109,6 +131,11 @@ def with_text(tool_record: list[dict], text: str) -> list[dict]:
             if not message.get("tool_calls"):
                 continue  # The old last text
             message = {**message, "content": ""}
+            responses = message.get(RESPONSES_KEY)
+            if isinstance(responses, dict):
+                # The text between the calls went with the old text; the reasoning and the calls stay
+                message[RESPONSES_KEY] = {**responses, "items": [item for item in responses.get("items") or []
+                                                                 if item.get("type") != "message"]}
         kept.append(message)
     if text and text.strip():
         kept.append({"role": "assistant", "content": text})

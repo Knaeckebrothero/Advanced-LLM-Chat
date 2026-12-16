@@ -9,8 +9,10 @@ Checks (docs/model_provider_strategy.md, "Smoke tests per provider and model"):
 - basic:     one completion without tools
 - tools:     streaming with tools bound: is a tool call assembled correctly from the chunks?
 - chain:     a three-step tool chain, with and without passing reasoning back
-             (decides reasoning_passback; Claude always gets its thinking blocks back)
-- reasoning: where the thinking text arrives (reasoning_content, reasoning, <think> tags, thinking blocks)
+             (decides reasoning_passback; Claude always gets its thinking blocks back, and
+             models on the Responses API their reasoning items)
+- reasoning: where the thinking text arrives (reasoning_content, reasoning, <think> tags, thinking
+             blocks, reasoning summaries of the Responses API)
 - effort:    which reasoning_effort values are accepted, and whether temperature is
 - vision:    image input through image_url (only for models with supports_vision)
 
@@ -31,7 +33,7 @@ from .agent_loop import complete, run_agent
 from .client import create_client
 from .common import ThinkTagParser
 from .tools import Tool, ToolRegistry
-from .types import KIND_ANTHROPIC, ModelConfig, Usage, model_from_env
+from .types import API_RESPONSES, KIND_ANTHROPIC, ModelConfig, Usage, model_from_env
 
 ALL_CHECKS = ("basic", "tools", "chain", "reasoning", "effort", "vision")
 OPENAI_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -153,10 +155,15 @@ async def _chain(config: ModelConfig, client: Any) -> dict:
 
 
 async def check_chain(config: ModelConfig, client: Any) -> list[CheckResult]:
-    variants = [("thinking blocks passed back", config)] if config.kind == KIND_ANTHROPIC else [
-        ("passback on", replace(config, reasoning_passback=True)),
-        ("passback off", replace(config, reasoning_passback=False)),
-    ]
+    if config.kind == KIND_ANTHROPIC:
+        variants = [("thinking blocks passed back", config)]
+    elif config.api == API_RESPONSES:
+        variants = [("reasoning items passed back", config)]
+    else:
+        variants = [
+            ("passback on", replace(config, reasoning_passback=True)),
+            ("passback off", replace(config, reasoning_passback=False)),
+        ]
     results = []
     for label, variant in variants:
         started = time.monotonic()
@@ -177,10 +184,14 @@ async def check_reasoning(config: ModelConfig, client: Any) -> CheckResult:
     """Where the thinking text arrives, from the raw stream."""
     prompt = "What is 17 * 23? Work it out step by step, then give the number."
     started = time.monotonic()
-    if config.kind == KIND_ANTHROPIC:
+    if config.kind == KIND_ANTHROPIC or config.api == API_RESPONSES:
         run = await _run(config, client, prompt)
         chars = sum(len(step.content) for step in run["thinking"])
-        where = f"thinking blocks ({chars} chars)" if chars else "no thinking text (display omitted or no thinking)"
+        if config.kind == KIND_ANTHROPIC:
+            where = f"thinking blocks ({chars} chars)" if chars else "no thinking text (display omitted or no thinking)"
+        else:
+            where = (f"reasoning summaries ({chars} chars)" if chars
+                     else "no reasoning summary this time (the model writes one only now and then)")
         return CheckResult("reasoning location", None, where, run["seconds"], {"thinking_chars": chars})
 
     from .openai_chat import REASONING_FIELDS, apply_extra_body, request_options
@@ -295,7 +306,8 @@ async def run_checks(config: ModelConfig, checks: list[str]) -> list[CheckResult
 
 def print_report(config: ModelConfig, results: list[CheckResult]) -> None:
     print(f"\nSmoke test: {config.display_name} ({config.model_id})")
-    print(f"  provider {config.provider_name}, kind {config.kind}, base URL {config.base_url or 'SDK default'}")
+    api = f", API {config.api}" if config.kind != KIND_ANTHROPIC else ""
+    print(f"  provider {config.provider_name}, kind {config.kind}{api}, base URL {config.base_url or 'SDK default'}")
     print(f"  configured: tools={config.supports_tools}, vision={config.supports_vision}, reasoning={config.reasoning}, "
           f"passback={config.reasoning_passback}, effort={config.reasoning_effort}, temperature={config.temperature}\n")
     width = max(len(result.name) for result in results) + 2

@@ -258,6 +258,7 @@ llm_models = Table(
     Column('display_name', Text, nullable=False),
     Column('model_id', Text, nullable=False),  # API model name
     Column('description', Text),
+    Column('api', Text, server_default='chat_completions'),  # 'chat_completions' | 'responses' (backend/llm/openai_responses.py)
     Column('supports_tools', Boolean, server_default='true'),
     Column('supports_vision', Boolean, server_default='false'),
     Column('reasoning', Text, server_default='none'),  # 'none' | 'optional' | 'always'

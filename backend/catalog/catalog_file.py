@@ -90,7 +90,7 @@ PROVIDER_EXPORT_COLUMNS = [
     "default_headers", "notes", "enabled",
 ]
 MODEL_EXPORT_COLUMNS = [
-    "display_name", "model_id", "description", "supports_tools", "supports_vision",
+    "display_name", "model_id", "description", "api", "supports_tools", "supports_vision",
     "reasoning", "reasoning_passback", "context_window", "max_output_tokens",
     "temperature", "top_p", "reasoning_effort", "extra_body", "privacy_tier",
     "input_price_per_mtok", "output_price_per_mtok", "cached_input_price_per_mtok", "is_auxiliary",
