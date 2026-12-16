@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS llm_models (
     display_name TEXT NOT NULL,              -- "Kimi K3 (Cortecs)"
     model_id TEXT NOT NULL,                  -- API model name: "kimi-k3"
     description TEXT,
+    api TEXT DEFAULT 'chat_completions',     -- 'chat_completions' | 'responses' (OpenAI-compatible providers)
     supports_tools BOOLEAN DEFAULT TRUE,
     supports_vision BOOLEAN DEFAULT FALSE,
     reasoning TEXT DEFAULT 'none',           -- 'none' | 'optional' | 'always'
@@ -327,6 +328,10 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS system_prompt TEXT;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES conversations(id) ON DELETE SET NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS fork_message_id BIGINT;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS side_chat BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- name: add_model_api_column
+-- Databases from before models could use the Responses API (the CREATE TABLE above has it, backend/llm/openai_responses.py)
+ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS api TEXT DEFAULT 'chat_completions';
 
 -- name: add_mcp_columns
 -- Databases from before MCP servers (the CREATE TABLE above has it)

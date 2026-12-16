@@ -362,6 +362,7 @@
         "reasoning": "Thinking",
         "reasoningEffort": "Reasoning effort",
         "reasoningPassback": "Pass reasoning back to the model",
+        "api": "API",
         "temperature": "Temperature",
         "topP": "Top P",
         "maxOutputTokens": "Max output tokens",
@@ -427,6 +428,11 @@
         "tokensHint": "In tokens",
         "passbackHint": "Kimi K3 and Qwen with preserve_thinking need their reasoning back during tool calls",
         "requestSection": "Request settings",
+        "apiHint": "OpenAI's GPT-6 models need the Responses API for tools",
+        "apis": {
+          "chat_completions": "Chat Completions",
+          "responses": "Responses API"
+        },
         "defaultHint": "Empty: the provider's default",
         "extraBodyHint": "Merged into every request body as-is",
         "pricingSection": "Pricing and privacy",

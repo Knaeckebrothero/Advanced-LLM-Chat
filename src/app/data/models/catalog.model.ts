@@ -8,6 +8,8 @@
 export type ProviderKind = 'openai_compatible' | 'anthropic';
 export type PrivacyTier = 'local' | 'eu' | 'trusted' | 'untrusted';
 export type ReasoningMode = 'none' | 'optional' | 'always';
+/** The API an OpenAI-compatible model is called through (backend/llm/types.py MODEL_APIS). */
+export type ModelApi = 'chat_completions' | 'responses';
 export type Currency = 'USD' | 'EUR';
 /** Tool groups an agent can use (backend/llm/tools.py). */
 export type ToolGroup = 'files' | 'web_search' | 'web_fetch' | 'knowledge_graph' | 'knowledge_base' | 'past_chats' | 'auto_hide' | 'user_mcp';
@@ -15,6 +17,7 @@ export type ToolGroup = 'files' | 'web_search' | 'web_fetch' | 'knowledge_graph'
 export const PROVIDER_KINDS: ProviderKind[] = ['openai_compatible', 'anthropic'];
 export const PRIVACY_TIERS: PrivacyTier[] = ['local', 'eu', 'trusted', 'untrusted'];
 export const REASONING_MODES: ReasoningMode[] = ['none', 'optional', 'always'];
+export const MODEL_APIS: ModelApi[] = ['chat_completions', 'responses'];
 export const CURRENCIES: Currency[] = ['USD', 'EUR'];
 export const TOOL_GROUPS: ToolGroup[] = ['files', 'web_search', 'web_fetch', 'knowledge_graph', 'knowledge_base', 'past_chats', 'auto_hide', 'user_mcp'];
 /** Groups an agent only gets when it picks them, never with "all tools" (OPT_IN_GROUPS in backend/llm/tools.py). */
@@ -85,6 +88,7 @@ export interface IModelBase {
   displayName: string;
   modelId: string;
   description?: string | null;
+  api?: ModelApi;  // Only for OpenAI-compatible providers; left out: Chat Completions
   supportsTools: boolean;
   supportsVision: boolean;
   reasoning: ReasoningMode;
