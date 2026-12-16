@@ -5,11 +5,15 @@ Offline tests of the agent loop on the Anthropic path, with a mock HTTP transpor
 
 Covers the message conversion (system prompt, image data URLs, tool_use and
 tool_result blocks, history that starts with an assistant message), the request
-settings (adaptive thinking with summarized display, output_config.effort, no
-temperature/top_p, max_tokens default, no forced tool_choice), thinking blocks
-with signatures passed back unchanged, all tool results in one user message,
-the image of a tool result inside its tool_result block, the step limit,
-refusals, usage with cache reads, and complete().
+settings (adaptive thinking with summarized display and the binding setting
+drop_block with its beta header, output_config.effort, no temperature/top_p,
+max_tokens default, no forced tool_choice), thinking blocks with signatures passed
+back unchanged, within an answer and in later turns through the tool record (the
+next turn continues the last request word for word), a changed text in place of
+the kept one, only this answer's thinking without thinking in the request, no
+thinking in complete(), all tool results in one user message, the image of a tool
+result inside its tool_result block, the step limit, refusals, usage with cache
+reads, and complete().
 """
 import asyncio
 import json
@@ -21,8 +25,11 @@ import anthropic
 import httpx2
 
 from backend.llm.agent_loop import REFUSAL_NOTE, STEP_LIMIT_NOTE, complete, run_agent
-from backend.llm.anthropic_chat import DEFAULT_MAX_TOKENS_STREAMING, HISTORY_START_PLACEHOLDER, to_anthropic_messages
-from backend.llm.tool_record import images_note
+from backend.llm.anthropic_chat import (
+    BLOCK_BINDING_BETA, DEFAULT_MAX_TOKENS_STREAMING, HISTORY_START_PLACEHOLDER, to_anthropic_messages,
+)
+from backend.llm.tool_record import images_note, with_text
+from backend.services.conversation_history import capped_message
 from backend.llm.tools import Tool, ToolRegistry, ToolText
 from backend.llm.types import KIND_ANTHROPIC, ModelConfig
 
@@ -64,13 +71,15 @@ def sse(events: list[dict]) -> bytes:
 
 
 def message_events(blocks: list[dict], stop_reason: str, input_tokens=100, output_tokens=50,
-                   cache_read=0, thinking_tokens=None) -> list[dict]:
+                   cache_read=0, thinking_tokens=None, input_transformations=None) -> list[dict]:
     """Stream events for a response made of these blocks (thinking, text, tool_use)."""
     events = [{"type": "message_start", "message": {
         "id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
         "content": [], "stop_reason": None, "stop_sequence": None,
         "usage": {"input_tokens": input_tokens, "output_tokens": 1,
                   "cache_read_input_tokens": cache_read, "cache_creation_input_tokens": 0}}}]
+    if input_transformations is not None:
+        events[0]["message"]["input_transformations"] = input_transformations
     for index, block in enumerate(blocks):
         if block["type"] == "thinking":
             events.append({"type": "content_block_start", "index": index,
@@ -194,7 +203,8 @@ async def test_conversion():
 async def test_tool_loop_with_thinking_passback():
     def turn1(body):
         assert body["system"] == "You are a test."
-        assert body["thinking"] == {"type": "adaptive", "display": "summarized"}, body.get("thinking")
+        assert body["thinking"] == {"type": "adaptive", "display": "summarized",
+                                    "block_binding": {"prefix_mismatch_behavior": "drop_block"}}, body.get("thinking")
         assert body["output_config"] == {"effort": "high"}
         assert body["max_tokens"] == DEFAULT_MAX_TOKENS_STREAMING
         assert "temperature" not in body and "top_p" not in body, "sampling parameters must not be sent"
@@ -242,18 +252,22 @@ async def test_tool_loop_with_thinking_passback():
     priced = make_config(input_price_per_mtok=4.0, output_price_per_mtok=20.0, cached_input_price_per_mtok=0.2)
     assert abs(priced.cost(usage) - (140 * 4.0 + 150 * 0.2 + 60 * 20.0) / 1e6) < 1e-12, priced.cost(usage)
 
-    # The tool record goes back in a later turn without the thinking blocks (they are only
-    # passed back within one answer), as tool_use and tool_result blocks
+    # Preserved thinking: the beta header with the binding setting
+    assert BLOCK_BINDING_BETA in api.headers[0].get("anthropic-beta", ""), api.headers[0]
+    # The tool record keeps the thinking blocks: a later turn gets them back, as tool_use and tool_result
+    # blocks after the thinking that led to them, and the answer's text after its thinking
     assert [kind for kind, _ in events][-2:] == ["tool_record", "usage"]
     tool_record = events[-2][1]
-    assert all("_anthropic_content" not in m for m in tool_record), tool_record
+    assert tool_record[0]["_anthropic_content"][0]["signature"] == "sig-1" and tool_record[0]["_reasoning_tokens"] == 12
     _, later = to_anthropic_messages([{"role": "user", "content": "Look up a and b"}, *tool_record,
                                       {"role": "user", "content": "Which tools did you use?"}])
     assert [m["role"] for m in later] == ["user", "assistant", "user", "assistant", "user"], later
-    assert [b["type"] for b in later[1]["content"]] == ["tool_use", "tool_use"]
+    assert [b["type"] for b in later[1]["content"]] == ["thinking", "tool_use", "tool_use"]
     assert [b["tool_use_id"] for b in later[2]["content"]] == ["toolu_a", "toolu_b"]
     assert later[2]["content"][1]["is_error"] is True
-    assert later[3]["content"] == [{"type": "text", "text": "The value is A."}]
+    assert later[3]["content"] == [
+        {"type": "thinking", "thinking": "b failed; answer with a.", "signature": "sig-2"},
+        {"type": "text", "text": "The value is A."}]
     version = api.headers[0].get("anthropic-version")
     print(f"      (anthropic-version sent: {version})")
 
@@ -343,6 +357,126 @@ async def test_complete():
     assert text == "A Short Title" and usage.input_tokens == 12 and usage.output_tokens == 30
 
 
+def thinking_answer(signature: str, text: str, thinking: str = "Thought.", **usage):
+    """A responder: one thinking block, then the text."""
+    return lambda body: message_events([
+        {"type": "thinking", "pieces": [thinking], "signature": signature},
+        {"type": "text", "pieces": [text]},
+    ], "end_turn", **usage)
+
+
+async def test_next_turn_continues_with_its_thinking():
+    """
+    Preserved thinking: an answer's thinking is in its record, also without tool calls, and the next
+    turn's request continues the last one word for word, its thinking included. Dropped blocks the
+    response lists (input_transformations) don't stop the answer.
+    """
+    question = {"role": "user", "content": "Find a"}
+    first = MockMessagesAPI(
+        lambda body: message_events([
+            {"type": "thinking", "pieces": ["Look up a."], "signature": "sig-1"},
+            {"type": "tool_use", "id": "toolu_a", "name": "lookup", "input": {"key": "a"}},
+        ], "tool_use", thinking_tokens=5),
+        thinking_answer("sig-2", "a is A.", thinking="Done.", thinking_tokens=7),
+    )
+    tool_record = (await collect(make_config(), [question], first, tools=TOOLS))[-2][1]
+    assert tool_record[-1]["_reasoning_tokens"] == 7, tool_record[-1]
+    last_request = first.requests[-1]["messages"]
+    follow_up = {"role": "user", "content": "And b?"}
+
+    def next_turn(body):
+        assert body["messages"][:len(last_request)] == last_request, body["messages"]
+        assert body["messages"][len(last_request):] == [
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "Done.", "signature": "sig-2"},
+                                              {"type": "text", "text": "a is A."}]},
+            {"role": "user", "content": [{"type": "text", "text": "And b?"}]}], body["messages"]
+        return message_events([
+            {"type": "thinking", "pieces": ["b is unknown."], "signature": "sig-3"},
+            {"type": "text", "pieces": ["No b."]},
+        ], "end_turn", thinking_tokens=4, input_transformations=[
+            {"type": "thinking_dropped", "path": "messages.1.content.0", "reason": "prefix_binding_mismatch"}])
+
+    second = MockMessagesAPI(next_turn)
+    events = await collect(make_config(), [question, *tool_record, follow_up], second, tools=TOOLS)
+    assert tokens_of(events) == "No b."
+    assert BLOCK_BINDING_BETA in second.headers[0].get("anthropic-beta", "")
+    # An answer without tool calls that thought has a record: its thinking and its text
+    record = events[-2][1]
+    assert record == [{"role": "assistant", "content": "No b.", "_reasoning_tokens": 4, "_anthropic_content": [
+        {"type": "thinking", "thinking": "b is unknown.", "signature": "sig-3"}, {"type": "text", "text": "No b."}]}], record
+    # Edited: the reasoning that led to the old text goes with it
+    assert with_text(record, "Nothing about b.") == []
+
+
+async def test_changed_text_keeps_the_thinking():
+    """A text cut or edited since goes back in place of the kept text; the thinking and tool calls stay."""
+    answer = {"role": "assistant", "content": "x" * 300, "_anthropic_content": [
+        {"type": "thinking", "thinking": "Long.", "signature": "sig-9"}, {"type": "text", "text": "x" * 300}]}
+    cut = capped_message(answer, 20)
+    _, messages = to_anthropic_messages([{"role": "user", "content": "Write"}, cut])
+    assert messages[1]["content"] == [{"type": "thinking", "thinking": "Long.", "signature": "sig-9"},
+                                      {"type": "text", "text": cut["content"]}], messages[1]
+
+    calls = {"role": "assistant", "content": "Let me look.", "tool_calls": [
+        {"id": "toolu_1", "type": "function", "function": {"name": "lookup", "arguments": '{"key": "a"}'}}],
+        "_anthropic_content": [{"type": "thinking", "thinking": "", "signature": "sig-1"},
+                               {"type": "text", "text": "Let me look."},
+                               {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"key": "a"}}]}
+    record = [calls, {"role": "tool", "tool_call_id": "toolu_1", "content": "A"}, answer]
+    edited = with_text(record, "a is A.")
+    assert [block["type"] for block in edited[0]["_anthropic_content"]] == ["thinking", "tool_use"], edited[0]
+    assert edited[-1] == {"role": "assistant", "content": "a is A."}
+    _, messages = to_anthropic_messages([{"role": "user", "content": "Find a"}, *edited])
+    assert [block["type"] for block in messages[1]["content"]] == ["thinking", "tool_use"], messages[1]
+    assert messages[-1]["content"] == [{"type": "text", "text": "a is A."}]
+
+
+async def test_without_thinking_only_this_answers_thinking():
+    """
+    Without thinking in the request (reasoning none), a block of an earlier answer that failed the
+    prefix check couldn't be dropped: only this answer's thinking goes back, and no beta header.
+    complete() sends none. Another API's reasoning never reaches Claude.
+    """
+    earlier = {"role": "assistant", "content": "Hi.", "_anthropic_content": [
+        {"type": "thinking", "thinking": "Greet.", "signature": "sig-0"}, {"type": "text", "text": "Hi."}]}
+    gpt = {"role": "assistant", "content": "Hello.", "_responses": {
+        "model": "gpt-6.3-astra", "provider": "OpenAI", "items": [{"type": "reasoning", "encrypted_content": "e"}]}}
+    history = [{"role": "user", "content": "Hello"}, earlier, {"role": "user", "content": "Hey"}, gpt,
+               {"role": "user", "content": "Find a"}]
+
+    def call1(body):
+        assert "thinking" not in body, body.get("thinking")
+        assert body["messages"][1]["content"] == [{"type": "text", "text": "Hi."}], body["messages"][1]
+        assert body["messages"][3]["content"] == [{"type": "text", "text": "Hello."}], body["messages"][3]
+        return message_events([
+            {"type": "thinking", "pieces": ["Look up a."], "signature": "sig-1"},
+            {"type": "tool_use", "id": "toolu_a", "name": "lookup", "input": {"key": "a"}},
+        ], "tool_use")
+
+    def call2(body):
+        assert body["messages"][5]["content"][0] == {"type": "thinking", "thinking": "Look up a.",
+                                                     "signature": "sig-1"}, body["messages"][5]
+        assert body["messages"][1]["content"] == [{"type": "text", "text": "Hi."}]
+        return message_events([{"type": "text", "pieces": ["A."]}], "end_turn")
+
+    api = MockMessagesAPI(call1, call2)
+    events = await collect(make_config(reasoning="none"), history, api, tools=TOOLS)
+    assert tokens_of(events) == "A."
+    assert all(BLOCK_BINDING_BETA not in headers.get("anthropic-beta", "") for headers in api.headers)
+
+    def titles(body):
+        assert all(block["type"] not in ("thinking", "redacted_thinking")
+                   for message in body["messages"] for block in message["content"]), body["messages"]
+        return {"id": "msg_c", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": "Greetings"}], "stop_reason": "end_turn",
+                "stop_sequence": None, "usage": {"input_tokens": 9, "output_tokens": 2}}
+
+    api = MockMessagesAPI(titles)
+    text, _ = await complete(make_config(), history, client=api.client())
+    assert not api.errors, api.errors
+    assert text == "Greetings"
+
+
 TESTS = [
     test_conversion,
     test_tool_loop_with_thinking_passback,
@@ -351,6 +485,9 @@ TESTS = [
     test_step_limit_uses_tool_choice_none,
     test_refusal,
     test_complete,
+    test_next_turn_continues_with_its_thinking,
+    test_changed_text_keeps_the_thinking,
+    test_without_thinking_only_this_answers_thinking,
 ]
 
 

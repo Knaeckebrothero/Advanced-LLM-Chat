@@ -154,6 +154,17 @@ conversation_memory_snapshots = Table(
     Column('taken_at', DateTime, nullable=False, server_default=func.now()),
 )
 
+# The memory notes the model got with a user message (backend/services/memory_snapshot.py), kept with it
+message_memory_notes = Table(
+    'message_memory_notes',
+    metadata,
+    Column('message_id', BigInteger, ForeignKey('messages.id', ondelete='CASCADE'), primary_key=True),
+    Column('conversation_id', Text, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False),
+    Column('note', Text, nullable=False),  # As the model got it, at the start of the message
+    Column('memory', Text, nullable=False),  # The memory as the model knows it from then on
+    Column('day', Date, nullable=False),  # The day the note calls today
+)
+
 # Sessions table
 sessions = Table(
     'sessions',

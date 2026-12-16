@@ -20,7 +20,7 @@ from dataclasses import replace
 
 from backend.llm.agent_loop import STEP_LIMIT_NOTE, TRUNCATED_NOTE, complete, run_agent
 from backend.llm.client import create_openai_client
-from backend.llm.common import RESPONSES_KEY
+from backend.llm.common import REASONING_TOKENS_KEY, RESPONSES_KEY
 from backend.llm.openai_chat import prepare_messages
 from backend.llm.openai_responses import ResponseFailed
 from backend.llm.tests.fake_openai_server import (
@@ -153,7 +153,7 @@ async def test_next_turn_starts_with_the_last_request(server):
     assert [message["role"] for message in tool_record] == ["assistant", "tool", "assistant"], tool_record
     assert tool_record[0][RESPONSES_KEY]["items"] == [kept(REASONING_1), kept(CALL_1)]
     assert tool_record[0][RESPONSES_KEY]["model"] == "fake-astra"
-    assert tool_record[0][RESPONSES_KEY]["reasoning_tokens"] == 20
+    assert tool_record[0][REASONING_TOKENS_KEY] == 20
     assert tool_record[2][RESPONSES_KEY]["items"] == [kept(REASONING_2), kept(ANSWER_2)]
     last_request = server.requests[-1]["input"]
     follow_up = {"role": "user", "content": "Did you look it up?"}
@@ -385,8 +385,8 @@ async def test_complete(server):
 
 async def test_estimates_and_other_apis():
     """Kept reasoning counts with the tokens it had; Chat Completions never sends the kept items."""
-    message = {"role": "assistant", "content": "abc", RESPONSES_KEY: {
-        "model": "m", "provider": "p", "items": [kept(REASONING_1)], "reasoning_tokens": 120}}
+    message = {"role": "assistant", "content": "abc", REASONING_TOKENS_KEY: 120,
+               RESPONSES_KEY: {"model": "m", "provider": "p", "items": [kept(REASONING_1)]}}
     assert message_tokens(message) == 1 + 120
     chat = make_config("http://127.0.0.1:1/v1", api="chat_completions")
     assert prepare_messages(chat, [message], None) == [{"role": "assistant", "content": "abc"}]

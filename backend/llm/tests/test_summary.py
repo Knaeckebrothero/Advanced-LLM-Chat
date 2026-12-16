@@ -373,6 +373,15 @@ class EndpointDB(FakeDB):
     def last_answer_time(self, conversation_id):
         return max((row["id"] for row in self.rows if row.get("type") == "agent"), default=None)
 
+    # The memory notes the model got with the user messages (memory_snapshot.with_notes())
+    def get_memory_notes(self, message_ids):
+        notes = getattr(self, "memory_notes", {})
+        return {message_id: notes[message_id] for message_id in message_ids if message_id in notes}
+
+    def save_memory_note(self, message_id, conversation_id, note, memory, day):
+        self.__dict__.setdefault("memory_notes", {}).setdefault(
+            message_id, {"message_id": message_id, "note": note, "memory": memory, "day": day})
+
 
 @contextmanager
 def message_api(fake_db, config):
@@ -626,7 +635,8 @@ async def test_every_request_continues_the_one_before(server):
     the memory in the system prompt), through stream-generate: every model call of an answer, and the first one of the
     next answer, continues the request before it, so the provider's prompt cache can hit. When the
     memory changes, the system prompt keeps its snapshot and the change goes in a note with the
-    newest message (backend/services/memory_snapshot.py), so only the last exchange is new.
+    newest message (backend/services/memory_snapshot.py), which stays with that message: the
+    requests after it still continue the one before, word for word.
     """
     from backend.api import messages
     from backend.services.mcp.tools import McpToolset
@@ -734,20 +744,30 @@ async def test_every_request_continues_the_one_before(server):
             assert note.startswith("<memory-update>") and "Added:\n- Has a cat." in note, note
             assert question == "Bye." and "Has a cat" not in fourth["messages"][0]["content"]
 
-            # The next request starts like that one up to its newest message: the note moved on,
-            # it was never stored
+            # The note stays with its message: the next request continues that one word for word,
+            # and its newest message has no note, nothing changed since
             await asks("One more thing.")
             server.script(answers("Yes?"))
             response = await client.post("/api/message/stream-generate", json={"conversationId": "c"})
             assert response.status_code == 200 and "event: done" in response.text, response.text
             fifth = server.requests[-1]
-            assert fifth["messages"][:len(fourth["messages"]) - 1] == fourth["messages"][:-1]
-            assert fifth["messages"][len(fourth["messages"]) - 1:-1] == [
-                {"role": "user", "content": "Bye."},
-                {"role": "assistant", "content": "Bye!", "reasoning_content": "I have it."}], fifth["messages"]
-            assert fifth["messages"][-1]["content"].endswith("\n\nOne more thing.") and \
-                "- Has a cat." in fifth["messages"][-1]["content"]
-            assert all("<memory-update>" not in row["content"] for row in fake_db.rows), "never stored"
+            assert continued(fourth, fifth) == [
+                {"role": "assistant", "content": "Bye!", "reasoning_content": "I have it."},
+                {"role": "user", "content": "One more thing."}], fifth["messages"]
+
+            # Another line: a note with only that line goes with the newest message
+            memory.content += "\n- Plays chess."
+            await asks("Last one.")
+            server.script(answers("Sure."))
+            response = await client.post("/api/message/stream-generate", json={"conversationId": "c"})
+            assert response.status_code == 200 and "event: done" in response.text, response.text
+            sixth = server.requests[-1]
+            added = continued(fifth, sixth)
+            note, question = added[1]["content"].split("\n\n", 1)
+            assert "Added:\n- Plays chess." in note and "Has a cat" not in note and question == "Last one.", note
+            # The notes are kept apart from the messages' own text
+            assert all("<memory-update>" not in row["content"] for row in fake_db.rows)
+            assert len(fake_db.memory_notes) == 2, fake_db.memory_notes
             assert not server.errors, server.errors
     finally:
         (messages._agent_tools, messages._mcp_tools, messages.auto_hide_definition, messages.kb,

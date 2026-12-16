@@ -15,6 +15,9 @@ Checks (docs/model_provider_strategy.md, "Smoke tests per provider and model"):
              blocks, reasoning summaries of the Responses API)
 - effort:    which reasoning_effort values are accepted, and whether temperature is
 - vision:    image input through image_url (only for models with supports_vision)
+- turns:     a second answer with the first's tool record in its history: does the record keep the
+             reasoning (reasoning_content, Claude's thinking blocks, the Responses API's encrypted
+             reasoning), and for Claude, did the API read all of it (no block dropped after a change)?
 
 Every check makes real API calls with short prompts; the effort check makes one call per value.
 """
@@ -35,7 +38,7 @@ from .common import ThinkTagParser
 from .tools import Tool, ToolRegistry
 from .types import API_RESPONSES, KIND_ANTHROPIC, ModelConfig, Usage, model_from_env
 
-ALL_CHECKS = ("basic", "tools", "chain", "reasoning", "effort", "vision")
+ALL_CHECKS = ("basic", "tools", "chain", "reasoning", "effort", "vision", "turns")
 OPENAI_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -277,6 +280,72 @@ async def check_vision(config: ModelConfig, client: Any) -> CheckResult:
                        {"reply": text})
 
 
+class _DroppedThinking(logging.Handler):
+    """Counts the thinking blocks the Anthropic adapter reports as dropped after a change of the history."""
+
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if "not read" in message:
+            self.lines.append(message)
+
+
+async def check_turns(config: ModelConfig, client: Any) -> CheckResult:
+    """Two answers: the second gets the first's tool record; is its reasoning kept and read?"""
+    from .common import ANTHROPIC_CONTENT_KEY, RESPONSES_KEY, THINKING_BLOCK_TYPES
+
+    async def multiply(a: int, b: int) -> str:
+        return str(a * b)
+
+    tools = ToolRegistry([Tool(
+        name="multiply", description="Multiply two integers.",
+        parameters={"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+                    "required": ["a", "b"]},
+        func=multiply,
+    )]) if config.supports_tools else None
+    started = time.monotonic()
+    question = {"role": "user", "content": (
+        "A shop sells 17 crates of 23 apples and 19 crates of 31 pears. Work out how many fruits that is"
+        + (", using the multiply tool for the products" if tools else "") + ", and give the total.")}
+    follow_up = {"role": "user", "content": "And if 4 crates of pears were returned, how many fruits would that be?"}
+    record: list = []
+    async for kind, data in run_agent(config, [question], system_prompt="You are being tested.", tools=tools,
+                                      client=client):
+        if kind == "tool_record":
+            record = data
+    kept = sum(
+        sum(1 for block in message.get(ANTHROPIC_CONTENT_KEY) or [] if block.get("type") in THINKING_BLOCK_TYPES)
+        + sum(1 for item in (message.get(RESPONSES_KEY) or {}).get("items") or [] if item.get("type") == "reasoning")
+        + (1 if message.get("reasoning_content") else 0)
+        for message in record)
+    handler = _DroppedThinking()
+    adapter_log = logging.getLogger("backend.llm.anthropic_chat")
+    adapter_log.addHandler(handler)
+    previous_level = adapter_log.level
+    adapter_log.setLevel(logging.DEBUG)
+    try:
+        text = []
+        async for kind, data in run_agent(config, [question, *record, follow_up], system_prompt="You are being tested.",
+                                          tools=tools, client=client):
+            if kind == "token":
+                text.append(data)
+    finally:
+        adapter_log.removeHandler(handler)
+        adapter_log.setLevel(previous_level)
+    answer = "".join(text)
+    dropped = [line for line in handler.lines if "prefix_binding_mismatch" in line]
+    parts = [f"record keeps {kept} reasoning part(s)"]
+    if config.kind == KIND_ANTHROPIC:
+        parts.append(f"{len(dropped)} thinking block(s) dropped after a change")
+    parts.append(f"second answer {answer.strip()[:70]!r}")
+    ok = (not dropped) if config.kind == KIND_ANTHROPIC else None
+    return CheckResult("next turn with the record", ok, "; ".join(parts), time.monotonic() - started,
+                       {"kept": kept, "dropped": handler.lines, "answer": answer[:300]})
+
+
 CHECKS = {
     "basic": check_basic,
     "tools": check_tools,
@@ -284,6 +353,7 @@ CHECKS = {
     "reasoning": check_reasoning,
     "effort": check_effort,
     "vision": check_vision,
+    "turns": check_turns,
 }
 
 

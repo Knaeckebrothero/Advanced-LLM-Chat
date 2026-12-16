@@ -449,7 +449,8 @@ async def test_record_holds_complete_rounds_only(server):
     # (the reasoning of a call that broke off is not passed: run_agent() only has it for a finished one)
     tool_record = record([call, *results, second], "One more.")
     assert [m["role"] for m in tool_record] == ["assistant", "tool", "tool", "assistant"], tool_record
-    assert "_anthropic_content" not in tool_record[0] and tool_record[-1]["content"] == "One more."
+    # Claude's thinking blocks stay with their call (preserved thinking, anthropic_chat.py)
+    assert tool_record[0]["_anthropic_content"] == [{"type": "thinking"}] and tool_record[-1]["content"] == "One more."
     # A call without all of its results is no round; without a round there is no record
     assert record([call, results[0]], "") == []
     assert record([], "Just text.") == []

@@ -15,7 +15,7 @@ Specifics, as tested with gpt-6.3-astra and gpt-6-astra on 2026-12-16:
   comes encrypted.
 - Reasoning goes back: the output items of a model call (its reasoning with the encrypted
   content, the message with its phase, the function calls) are kept on the assistant message
-  under RESPONSES_KEY and sent back as they came: within one answer, and in later turns
+  under RESPONSES_KEY (the tokens of its reasoning under REASONING_TOKENS_KEY) and sent back as they came: within one answer, and in later turns
   through the tool record (tool_record.py). The models read the reasoning of earlier turns
   (reasoning.context "all_turns" is their default). Reasoning goes back only to the model
   and provider that wrote it: another OpenAI model ignores it, but content another account
@@ -33,6 +33,7 @@ import openai
 from openai import AsyncOpenAI
 
 from .common import (
+    REASONING_TOKENS_KEY,
     RESPONSES_KEY,
     STOP_END,
     STOP_MAX_TOKENS,
@@ -335,12 +336,9 @@ def build_assistant_message(config: ModelConfig, text: str, tool_calls: list[Too
             for call in tool_calls
         ]
     if items:
-        message[RESPONSES_KEY] = {
-            "model": config.model_id,
-            "provider": config.provider_name,
-            "items": items,
-            "reasoning_tokens": usage.reasoning_tokens or 0,
-        }
+        message[RESPONSES_KEY] = {"model": config.model_id, "provider": config.provider_name, "items": items}
+        if usage.reasoning_tokens:
+            message[REASONING_TOKENS_KEY] = usage.reasoning_tokens
     return message
 
 

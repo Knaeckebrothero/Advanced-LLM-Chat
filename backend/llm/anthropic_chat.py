@@ -8,11 +8,26 @@ tool_result blocks) and Claude's responses back.
 Claude specifics, as documented for the current models:
 - Thinking: when the model reasons (config.reasoning is not "none"), requests
   send adaptive thinking with display "summarized"; without it, current models
-  stream thinking blocks with empty text. Thinking blocks (with their
-  signatures) are passed back unchanged in tool loops: the raw content blocks
-  of each response are kept on the assistant message under ANTHROPIC_CONTENT_KEY.
-  Older models without adaptive thinking need reasoning "none", or a thinking
-  setting in extra_body, which wins over the computed one.
+  stream thinking blocks with empty text. Older models without adaptive thinking
+  need reasoning "none", or a thinking setting in extra_body, which wins over the
+  computed one.
+- Preserved thinking: the raw content blocks of each response (thinking with its
+  signature, text, tool calls) are kept on the assistant message under
+  ANTHROPIC_CONTENT_KEY and sent back unchanged: in tool loops, and since
+  2026-12-16 in later turns too, through the tool record (tool_record.py), as
+  Anthropic recommends for the models with preserved thinking (Claude Fable 5.2,
+  Opus 5.5, Sonnet 5.5, Haiku 5.5). A thinking block is bound to everything before
+  it (system, tools, earlier messages), and the app changes that at times (a
+  summary, the history cut to the window, an edit, an earlier message's
+  attachments as placeholders), so requests with thinking set
+  thinking.block_binding.prefix_mismatch_behavior "drop_block" (beta
+  BLOCK_BINDING_BETA): the API drops the blocks after a change, unbilled, instead
+  of a 400, and the response lists them (input_transformations, logged). Blocks a
+  model can't read (another model's, another account's) are dropped the same way.
+  A message whose text changed since (edited, cut) goes back with its new text in
+  place of the kept text blocks; its thinking and tool calls stay. Requests
+  without the binding setting (thinking off, or set in extra_body) send only the
+  current answer's thinking, and complete() none.
 - Effort: config.reasoning_effort becomes output_config.effort (low, medium,
   high, xhigh, max; OpenAI's "none" and "minimal" map to "low").
 - Sampling: the API version the SDK sends rejects temperature and top_p on
@@ -32,10 +47,12 @@ from anthropic import AsyncAnthropic
 
 from .common import (
     ANTHROPIC_CONTENT_KEY,
+    REASONING_TOKENS_KEY,
     STOP_END,
     STOP_MAX_TOKENS,
     STOP_REFUSAL,
     STOP_TOOL_CALLS,
+    THINKING_BLOCK_TYPES,
     TOOL_ERROR_KEY,
     ModelTurn,
     ToolCall,
@@ -49,6 +66,10 @@ log = logging.getLogger(__name__)
 # accepts 32K; the non-streaming default stays below the SDK's long-request guard.
 DEFAULT_MAX_TOKENS_STREAMING = 32000
 DEFAULT_MAX_TOKENS = 16000
+
+# Preserved thinking: the beta of thinking.block_binding and the response's input_transformations
+BLOCK_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+PREFIX_MISMATCH_BEHAVIOR = "drop_block"
 
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_ALIASES = {"none": "low", "minimal": "low"}
@@ -93,7 +114,11 @@ def request_options(config: ModelConfig, *, streaming: bool, max_output_tokens: 
     default_limit = DEFAULT_MAX_TOKENS_STREAMING if streaming else DEFAULT_MAX_TOKENS
     options: dict[str, Any] = {"max_tokens": max_output_tokens or config.max_output_tokens or default_limit}
     if with_thinking and config.reasoning != "none":
-        options["thinking"] = {"type": "adaptive", "display": "summarized"}
+        options["thinking"] = {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {"prefix_mismatch_behavior": PREFIX_MISMATCH_BEHAVIOR},
+        }
     effort = effort_of(config)
     if effort:
         options["output_config"] = {"effort": effort}
@@ -166,11 +191,38 @@ def _tool_id(call_id: Any) -> str:
     return _TOOL_ID_OTHER.sub("_", str(call_id or "")) or "call"
 
 
-def _assistant_blocks(message: dict) -> list[dict]:
+def _assistant_text(message: dict) -> str:
+    """The text of an assistant message's content (a string or text parts)."""
+    content = message.get("content")
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+def _kept_blocks(original: list[dict], message: dict, keep_thinking: bool) -> list[dict]:
+    """
+    The response blocks kept for an assistant message, as they came; without thinking unless
+    keep_thinking. Kept text that differs from the message's (edited, cut) gives way to its text,
+    in the place of the first text or tool call.
+    """
+    blocks = [dict(block) for block in original if keep_thinking or block.get("type") not in THINKING_BLOCK_TYPES]
+    text = _assistant_text(message)
+    kept_text = "".join(block.get("text", "") for block in blocks if block.get("type") == "text")
+    if kept_text.strip() == text.strip():
+        return blocks
+    place = next((i for i, block in enumerate(blocks) if block.get("type") in ("text", "tool_use")), len(blocks))
+    blocks = [block for block in blocks if block.get("type") != "text"]
+    block = _text_block(text)
+    if block:
+        blocks.insert(place, block)
+    return blocks
+
+
+def _assistant_blocks(message: dict, keep_thinking: bool = True) -> list[dict]:
     """Claude blocks of an assistant message: the original response blocks if kept, else rebuilt."""
     original = message.get(ANTHROPIC_CONTENT_KEY)
     if original:
-        return list(original)
+        return _kept_blocks(original, message, keep_thinking)
     blocks = []
     content = message.get("content")
     if isinstance(content, str):
@@ -216,18 +268,28 @@ def _tool_result_block(message: dict) -> dict:
     return block
 
 
-def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = None) -> tuple[Optional[str], list[dict]]:
+def current_answer_start(messages: list[dict]) -> int:
+    """The index after the last user message: where the answer being written begins."""
+    return next((i + 1 for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), 0)
+
+
+def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = None, *,
+                          thinking_from: int = 0) -> tuple[Optional[str], list[dict]]:
     """
     Convert OpenAI-format messages to Claude's system prompt and messages.
 
     System messages are joined into the system prompt, tool results become
     tool_result blocks in a user message, and consecutive messages of the same
     role are merged so every tool result of a call ends up in one user message.
+
+    Args:
+        thinking_from: The kept thinking blocks of assistant messages from this index on go back;
+            those of earlier ones are left out (0: all, as with preserved thinking).
     """
     system_parts = [system_prompt] if system_prompt else []
     converted: list[dict] = []
 
-    for message in messages:
+    for index, message in enumerate(messages):
         role = message.get("role")
         if role == "system":
             content = message.get("content")
@@ -237,7 +299,7 @@ def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = N
                 system_parts.append(content)
             continue
         if role == "assistant":
-            claude_role, blocks = "assistant", _assistant_blocks(message)
+            claude_role, blocks = "assistant", _assistant_blocks(message, keep_thinking=index >= thinking_from)
         elif role == "tool":
             claude_role, blocks = "user", [_tool_result_block(message)]
         else:
@@ -300,7 +362,10 @@ def turn_from_message(message: Any) -> ModelTurn:
     ]
     raw_blocks = [param for param in (_block_param(block) for block in message.content) if param]
 
+    usage = _usage_of(message.usage)
     assistant_message: dict[str, Any] = {"role": "assistant", "content": text, ANTHROPIC_CONTENT_KEY: raw_blocks}
+    if usage.reasoning_tokens and any(block.get("type") in THINKING_BLOCK_TYPES for block in raw_blocks):
+        assistant_message[REASONING_TOKENS_KEY] = usage.reasoning_tokens
     if tool_calls:
         assistant_message["tool_calls"] = [
             {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
@@ -316,9 +381,24 @@ def turn_from_message(message: Any) -> ModelTurn:
         reasoning=reasoning,
         tool_calls=tool_calls,
         assistant_message=assistant_message,
-        usage=_usage_of(message.usage),
+        usage=usage,
         stop_reason=stop_reason,
     )
+
+
+def _log_transformations(config: ModelConfig, message: Any) -> None:
+    """Log the thinking blocks the API dropped (input_transformations): after a change of the history, or unreadable."""
+    entries = getattr(message, "input_transformations", None) or []
+    if not entries:
+        return
+    counts: dict[str, int] = {}
+    for entry in entries:
+        reason = f"{getattr(entry, 'type', '?')}/{getattr(entry, 'reason', '?')}"
+        counts[reason] = counts.get(reason, 0) + 1
+    first = getattr(entries[0], "path", None)
+    changed = any(getattr(entry, "reason", None) == "prefix_binding_mismatch" for entry in entries)
+    (log.info if changed else log.debug)(
+        f"{config.model_id}: {len(entries)} thinking block(s) of earlier calls not read {counts}, the first at {first}")
 
 
 def _dump_input(value: Any) -> str:
@@ -344,27 +424,34 @@ async def stream_turn(
 
     Yields ("reasoning", str), ("reasoning_end", None), ("text", str) and finally ("turn", ModelTurn).
     """
-    system, claude_messages = to_anthropic_messages(messages, system_prompt)
     kwargs: dict[str, Any] = {
         "model": config.model_id,
-        "messages": claude_messages,
         # Caches the longest stable prefix (system, tools, history) across the calls of a tool loop
         "cache_control": {"type": "ephemeral"},
         **request_options(config, streaming=True),
     }
-    if system:
-        kwargs["system"] = system
     if tools:
         kwargs["tools"] = tools.anthropic_schemas()
         if tool_choice == "none":
             kwargs["tool_choice"] = {"type": "none"}
     apply_extra_body(config, kwargs)
+    # The thinking of earlier answers goes back with the binding setting (preserved thinking). Without
+    # it (thinking off, or set in extra_body) a block that fails the prefix check couldn't be dropped,
+    # so only this answer's goes back (it must, while a tool call is open)
+    binding = isinstance(kwargs.get("thinking"), dict) and "block_binding" in kwargs["thinking"]
+    system, claude_messages = to_anthropic_messages(
+        messages, system_prompt, thinking_from=0 if binding else current_answer_start(messages))
+    kwargs["messages"] = claude_messages
+    if system:
+        kwargs["system"] = system
 
     log.debug(f"Anthropic request: model={config.model_id}, messages={len(claude_messages)}, "
               f"tools={len(tools) if tools else 0}, settings={[k for k in kwargs if k not in ('model', 'messages', 'tools', 'system')]}")
 
     block_types: dict[int, str] = {}
-    async with client.messages.stream(**kwargs) as stream:
+    stream_call = client.beta.messages.stream(**kwargs, betas=[BLOCK_BINDING_BETA]) if binding \
+        else client.messages.stream(**kwargs)
+    async with stream_call as stream:
         async for event in stream:
             if event.type == "content_block_start":
                 block_types[event.index] = event.content_block.type
@@ -379,6 +466,7 @@ async def stream_turn(
                     yield ("reasoning_end", None)
         message = await stream.get_final_message()
 
+    _log_transformations(config, message)
     yield ("turn", turn_from_message(message))
 
 
@@ -390,8 +478,11 @@ async def complete_once(
     system_prompt: Optional[str] = None,
     max_output_tokens: Optional[int] = None,
 ) -> tuple[str, Usage, str]:
-    """One non-streaming call without tools (thinking is left at the model's default); text, usage, stop reason."""
-    system, claude_messages = to_anthropic_messages(messages, system_prompt)
+    """
+    One non-streaming call without tools (thinking is left at the model's default, so no thinking
+    blocks of earlier calls go back); text, usage, stop reason.
+    """
+    system, claude_messages = to_anthropic_messages(messages, system_prompt, thinking_from=len(messages))
     kwargs: dict[str, Any] = {
         "model": config.model_id,
         "messages": claude_messages,
