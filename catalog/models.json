@@ -103,7 +103,25 @@
       "output_price_per_mtok": 13.464,
       "cached_input_price_per_mtok": 0.269,
       "sort_order": 40,
-      "notes": "Pinned to the host Arkane (cache reads 0.269, 90% cache hits, the fastest): each host has its own cache. Since 2026-11-24 its only other host is Nebius (fp4, excluded in the account), Tensorix no longer serves it, so there is no fallback. Request settings need Allow overwrite in the Cortecs console."
+      "notes": "Pinned to the host Arkane (cache reads 0.269, 95% cache hits, the fastest): each host has its own cache. Arkane takes at most 20 images per request (21 are refused with a 400, tested 2026-12-17). Since 2026-11-24 its only other host is Nebius (fp4, which is the official format of Kimi K3's weights, MXFP4; no cache discount; no limit on images found), Tensorix no longer serves it, so there is no fallback. Request settings need Allow overwrite in the Cortecs console."
+    },
+    {
+      "provider": "Cortecs",
+      "display_name": "Kimi K3.1 Pro",
+      "model_id": "kimi-k3.1-pro",
+      "description": "Moonshot's newest frontier model, always thinks, many images at once",
+      "supports_tools": true,
+      "supports_vision": true,
+      "reasoning": "always",
+      "reasoning_passback": true,
+      "reasoning_effort": "high",
+      "context_window": 327680,
+      "extra_body": {"allowed_providers": ["tensorix", "berget"], "provider_order": "custom"},
+      "input_price_per_mtok": 2.749,
+      "output_price_per_mtok": 13.747,
+      "cached_input_price_per_mtok": 0.687,
+      "sort_order": 41,
+      "notes": "Pinned to the host Tensorix (mxfp4, the official format of the weights; cache reads 0.687, 89% cache hits, about 94 tokens per second), with Berget (Sweden, fp4, cache reads 0.9) as fallback. Both took far more than 20 images per request (Tensorix 1000, Berget 100, tested 2026-12-17); its third host Arkane is cheaper and twice as fast but takes at most 20. The context window is Berget's (327680 tokens), so a fallback request always fits; Tensorix alone takes 1M. Request settings need Allow overwrite in the Cortecs console."
     },
     {
       "provider": "Cortecs",
