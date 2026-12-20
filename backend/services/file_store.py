@@ -42,6 +42,8 @@ MAX_TOOL_FILE_SIZE = 32 * 1024 * 1024
 # Longest edge of an image a vision model gets; larger ones only cost tokens and upload time
 MODEL_IMAGE_EDGE = 1568
 MODEL_IMAGE_MAX_BYTES = 3 * 1024 * 1024  # As it is only below this (the APIs limit an image's size)
+# An upload goes unscaled to a model without scale_uploads only up to this: 10 MB in base64, Claude's limit
+MODEL_UPLOAD_MAX_BYTES = 7 * 1024 * 1024
 
 # Longest edge of the previews the chat shows
 THUMBNAIL_EDGES = {"small": 256, "large": 1024}
@@ -599,10 +601,17 @@ def agent_image(data_url: str) -> str:
     return "data:image/webp;base64," + base64.b64encode(output.getvalue()).decode("ascii")
 
 
+# The scaled copy a vision model gets is kept next to the file (image_for_model()), as JPEG or PNG
+_MODEL_COPIES = (("_model.jpg", "image/jpeg"), ("_model.png", "image/png"))
+
+
 def image_for_model(file_id: str) -> Optional[tuple[bytes, str]]:
     """
     An image as a vision model gets it: at most MODEL_IMAGE_EDGE pixels on its longer edge, as
-    JPEG (PNG with transparency). A JPEG that is small enough goes as it is.
+    JPEG (PNG with transparency). A JPEG that is small enough goes as it is. A scaled one is
+    made once and kept next to the file (<file ID>_model.jpg or .png, deleted with it): the
+    history sends every image of a conversation with each request (docs/files.md), and the
+    same bytes each time keep the provider's cache.
 
     Returns:
         (data, MIME type), or None if the file is missing, no image Pillow can read, or an
@@ -611,6 +620,10 @@ def image_for_model(file_id: str) -> Optional[tuple[bytes, str]]:
     path = get_file_path(file_id)
     if path is None:
         return None
+    for suffix, mime_type in _MODEL_COPIES:
+        copy = path.with_name(f"{file_id}{suffix}")
+        if copy.is_file():
+            return copy.read_bytes(), mime_type
     try:
         from PIL import Image
         with _decoding, Image.open(path) as source:
@@ -621,12 +634,61 @@ def image_for_model(file_id: str) -> Optional[tuple[bytes, str]]:
             output = io.BytesIO()
             if _has_alpha(image):
                 image.convert("RGBA").save(output, "PNG", optimize=True)
-                return output.getvalue(), "image/png"
-            image.convert("RGB").save(output, "JPEG", quality=88)
-            return output.getvalue(), "image/jpeg"
+                suffix, mime_type = _MODEL_COPIES[1]
+            else:
+                image.convert("RGB").save(output, "JPEG", quality=88)
+                suffix, mime_type = _MODEL_COPIES[0]
     except Exception as e:
         log.warning(f"Image {file_id} can't be prepared for the model: {type(e).__name__}: {e}")
         return None
+    data = output.getvalue()
+    try:
+        # Written under another name first: a reader never gets half a file
+        copy = path.with_name(f"{file_id}{suffix}")
+        partial = copy.with_name(f"{copy.name}.{secrets.token_hex(4)}.part")
+        partial.write_bytes(data)
+        partial.replace(copy)
+    except OSError as e:
+        log.info(f"The scaled copy of {file_id} is not kept: {e}")
+    return data, mime_type
+
+
+def image_as_uploaded(file_id: str) -> Optional[tuple[bytes, str]]:
+    """
+    An image as it was uploaded, for a model that gets the user's images unscaled (scale_uploads
+    off): its bytes when the APIs take its type (JPEG, PNG, GIF, WebP) and it has at most
+    MODEL_UPLOAD_MAX_BYTES, else image_for_model().
+    """
+    path = get_file_path(file_id)
+    if path is None:
+        return None
+    mime_type = TYPES_BY_EXTENSION.get(path.suffix.lower())
+    if (mime_type in ("image/jpeg", "image/png", "image/gif", "image/webp")
+            and path.stat().st_size <= MODEL_UPLOAD_MAX_BYTES):
+        try:
+            return path.read_bytes(), mime_type
+        except OSError as e:
+            log.warning(f"Image {file_id} can't be read: {e}")
+            return None
+    return image_for_model(file_id)
+
+
+def image_dimensions(path: Path) -> Optional[tuple[int, int]]:
+    """An image file's width and height from its header (nothing decoded), None if it can't be read."""
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            return image.size
+    except Exception:
+        return None
+
+
+def model_size(width: int, height: int) -> tuple[int, int]:
+    """The size an image of width × height has for a model: at most MODEL_IMAGE_EDGE pixels on its longer edge."""
+    longest = max(width, height, 1)
+    if longest <= MODEL_IMAGE_EDGE:
+        return width, height
+    return max(1, round(width * MODEL_IMAGE_EDGE / longest)), max(1, round(height * MODEL_IMAGE_EDGE / longest))
 
 
 @dataclass(frozen=True)
@@ -734,3 +796,33 @@ def image_part_for_model(file_id: str, region: tuple[float, float, float, float]
     except Exception as e:
         log.warning(f"A part of image {file_id} can't be prepared for the model: {type(e).__name__}: {e}")
         return None
+
+
+def image_part_data(file_id: str, region: tuple[float, float, float, float]) -> Optional[tuple[bytes, str]]:
+    """
+    A part of an image as image_part_for_model() cuts it, for the history, which sends it again in
+    every later turn: made once and kept next to the file (<file ID>_part_<region>.jpg or .png,
+    deleted with it), since cutting it decodes the whole image.
+
+    Returns:
+        (data, MIME type), or None as image_part_for_model().
+    """
+    path = get_file_path(file_id)
+    if path is None:
+        return None
+    key = "-".join(f"{round(edge * 10000)}" for edge in region)
+    for suffix, mime_type in ((".jpg", "image/jpeg"), (".png", "image/png")):
+        copy = path.with_name(f"{file_id}_part_{key}{suffix}")
+        if copy.is_file():
+            return copy.read_bytes(), mime_type
+    part = image_part_for_model(file_id, region)
+    if part is None:
+        return None
+    try:
+        copy = path.with_name(f"{file_id}_part_{key}{'.png' if part.mime_type == 'image/png' else '.jpg'}")
+        partial = copy.with_name(f"{copy.name}.{secrets.token_hex(4)}.part")
+        partial.write_bytes(part.data)
+        partial.replace(copy)
+    except OSError as e:
+        log.info(f"The part of {file_id} is not kept: {e}")
+    return part.data, part.mime_type

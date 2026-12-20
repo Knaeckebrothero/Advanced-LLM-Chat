@@ -1,10 +1,14 @@
 # backend/services/conversation_history.py
 """
-Conversation history builder with placeholder support for file attachments.
+Conversation history builder in the OpenAI Chat Completions message format (see backend/llm).
 
-Builds LLM-ready conversation history in the OpenAI Chat Completions message
-format (see backend/llm). Past attachments are replaced with descriptive
-placeholders, while the latest user message includes the full content.
+Every user message goes with its attachments as it went when it was sent (docs/files.md, "Images
+in the history"): images (for vision models), the text of documents, and for the latest message
+the transcript of audio (a voice message's text already is its transcript); what a model can't
+take is a placeholder that names the file, for read_file. Images go as references to their files
+(backend/llm/images.py), and so do the images of earlier tool results: the entries carry them
+without their data, their tokens counted by their size, and resolve_images() loads the ones a
+request keeps, after limit_images() left out what the model's provider refuses.
 
 The history holds as many recent messages as fit the model's context window
 (history_token_budget), at most HISTORY_MAX_MESSAGES. When the conversation has
@@ -24,15 +28,29 @@ TOOL_RECORD_KEY, and assemble() puts them in place of the entry; entry_messages(
 entry_tokens() are for code that reads entries. With HISTORY_TOOL_CALLS off, only the text.
 """
 
+import asyncio
+import base64
 import json
 import logging
+import re
+from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 from .. import config as settings
 from ..config import DEFAULT_CONTEXT_WINDOW, HISTORY_MAX_MESSAGES
 from ..llm.common import REASONING_TOKENS_KEY
+from ..llm.images import (
+    IMAGE_FILE_KEY,
+    IMAGE_FILE_TYPE,
+    image_info,
+    image_label,
+    image_tokens,
+    is_image,
+    limit_images,
+)
 from ..llm.tools import ToolRegistry
 from ..llm.types import ModelConfig
+from . import file_store, file_utils
 from ..models.attachments import (
     AttachmentPlaceholder,
     AttachmentType,
@@ -40,7 +58,6 @@ from ..models.attachments import (
 )
 from .document_handler import get_pdf_page_paths
 from .image_handler import (
-    prepare_image_for_llm,
     prepare_document_for_llm,
     is_document,
     is_pdf_page_images_enabled
@@ -86,7 +103,7 @@ def continue_message() -> dict:
 # Token estimate without a tokenizer: about 3 characters per token errs on the
 # safe side for most tokenizers and languages (English text is closer to 4)
 CHARS_PER_TOKEN = 3
-MEDIA_PART_TOKENS = 2000       # Estimate per image or audio part
+MEDIA_PART_TOKENS = 2000       # Estimate per audio part (images: images.image_tokens(), by their size)
 OUTPUT_RESERVE = 32000         # Kept free for the answer when the model has no max_output_tokens
 TOOL_RESULT_SHARE = 0.1        # Share of the context window kept free for tool results during a run
 MIN_HISTORY_TOKENS = 1024
@@ -101,8 +118,9 @@ def estimate_tokens(content: Union[str, List[dict], None]) -> int:
         return -(-len(content) // CHARS_PER_TOKEN)
     if isinstance(content, list):
         return sum(
-            estimate_tokens(part.get("text", "")) if part.get("type") == "text" else MEDIA_PART_TOKENS
-            for part in content
+            estimate_tokens(part.get("text", "")) if part.get("type") == "text"
+            else image_tokens(part) if is_image(part) else MEDIA_PART_TOKENS
+            for part in content if isinstance(part, dict)
         )
     return 0
 
@@ -199,12 +217,19 @@ def replayed_record(tool_record: List[dict], max_result_chars: Optional[int] = N
     uncut = {call.get("id") for message in tool_record if message.get("role") == "assistant"
              for call in message.get("tool_calls") or []
              if (call.get("function") or {}).get("name") in UNCUT_TOOLS}
+    def cut(text: str) -> str:
+        return text[:limit] + RESULT_CUT_NOTE.format(count=len(text) - limit) if len(text) > limit else text
+
     replayed = []
     for message in tool_record:
         content = message.get("content")
-        if (message.get("role") == "tool" and message.get("tool_call_id") not in uncut
-                and isinstance(content, str) and len(content) > limit):
-            message = {**message, "content": content[:limit] + RESULT_CUT_NOTE.format(count=len(content) - limit)}
+        if message.get("role") == "tool" and message.get("tool_call_id") not in uncut:
+            if isinstance(content, str) and len(content) > limit:
+                message = {**message, "content": cut(content)}
+            elif isinstance(content, list):  # Its text and its images (tool_record.py)
+                message = {**message, "content": [{**part, "text": cut(part["text"])}
+                                                  if part.get("type") == "text" and isinstance(part.get("text"), str)
+                                                  else part for part in content]}
         replayed.append(message)
     return replayed
 
@@ -234,14 +259,117 @@ def history_token_budget(
     return max(window - output - int(window * TOOL_RESULT_SHARE) - fixed, MIN_HISTORY_TOKENS)
 
 
+def limit_entry_images(entries: List[HistoryEntry], limit: Optional[int], read_file: bool = False) -> List[HistoryEntry]:
+    """
+    The entries with at most `limit` images, the oldest left out as limit_images() does it for a
+    request, so that the history's budget and its summary count only the images a request sends.
+    The entries of answers with a tool record count with their record's messages, in the order
+    assemble() sends them.
+    """
+    if not limit:
+        return entries
+    flat = [part for _, message in entries for part in (message.get(TOOL_RECORD_KEY) or [message])]
+    limited = limit_images(flat, limit, read_file)
+    if limited is flat:
+        return entries
+    kept: List[HistoryEntry] = []
+    index = 0
+    for entry_id, message in entries:
+        record = message.get(TOOL_RECORD_KEY)
+        if record:
+            kept.append((entry_id, {**message, TOOL_RECORD_KEY: limited[index:index + len(record)]}))
+            index += len(record)
+        else:
+            kept.append((entry_id, limited[index]))
+            index += 1
+    return kept
+
+
+_SAFE_FILE_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _region(value) -> Optional[Tuple[float, float, float, float]]:
+    """The region of a part of an image, as a record keeps it (fractions), if it is one."""
+    try:
+        left, top, right, bottom = (float(edge) for edge in value)
+    except (TypeError, ValueError):
+        return None
+    if 0 <= left < right <= 1 and 0 <= top < bottom <= 1:
+        return left, top, right, bottom
+    return None
+
+
+def _image_data(info: dict) -> Optional[Tuple[bytes, str]]:
+    """The data a vision model gets for an image reference (images.py): (bytes, MIME type), None if it is gone."""
+    file_id = info.get("id")
+    if not isinstance(file_id, str) or not _SAFE_FILE_ID.fullmatch(file_id):
+        return None  # A page's path is made from it
+    if info.get("page"):
+        try:
+            path = Path(file_utils.FILES_DIR) / f"{file_id}_page_{int(info['page'])}.png"
+            return (path.read_bytes(), "image/png") if path.is_file() else None
+        except (OSError, TypeError, ValueError):
+            return None
+    region = _region(info.get("region")) if info.get("region") else None
+    if region:
+        return file_store.image_part_data(file_id, region)
+    if info.get("upload") and info.get("scaled") is False:
+        return file_store.image_as_uploaded(file_id)
+    return file_store.image_for_model(file_id)
+
+
+def _resolved(messages: List[dict]) -> List[dict]:
+    """resolve_images() in a thread of its own: files are read, and an image never seen before is scaled."""
+    loaded: dict = {}
+    resolved = []
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list) or not any(isinstance(part, dict) and part.get("type") == IMAGE_FILE_TYPE
+                                                    for part in content):
+            resolved.append(message)
+            continue
+        parts = []
+        for part in content:
+            if not (isinstance(part, dict) and part.get("type") == IMAGE_FILE_TYPE):
+                parts.append(part)
+                continue
+            info = image_info(part)
+            key = json.dumps(info, sort_keys=True, default=str)
+            if key not in loaded:
+                loaded[key] = _image_data(info)
+            data = loaded[key]
+            if data is None:
+                logger.info(f"Image {info.get('id')} of the history is gone; sent as a note")
+                parts.append({"type": "text", "text": f"[{image_label(info)}: no longer available]"})
+            else:
+                url = f"data:{data[1]};base64,{base64.b64encode(data[0]).decode('ascii')}"
+                parts.append({"type": "image_url", "image_url": {"url": url}, IMAGE_FILE_KEY: info})
+        resolved.append({**message, "content": parts})
+    return resolved
+
+
+async def resolve_images(messages: List[dict]) -> List[dict]:
+    """
+    The messages with their image references (images.IMAGE_FILE_TYPE) as image_url parts with the
+    images' data: scaled to MODEL_IMAGE_EDGE (made once, file_store.image_for_model()), an upload as
+    it is for a model without scale_uploads, a part of an image cut again, a PDF's page as rendered.
+    An image whose file is gone becomes a note. Call it after limit_images(), on what a request sends.
+    """
+    if not any(isinstance(part, dict) and part.get("type") == IMAGE_FILE_TYPE
+               for message in messages if isinstance(message.get("content"), list) for part in message["content"]):
+        return messages
+    return await asyncio.to_thread(_resolved, messages)
+
+
 class ConversationHistoryBuilder:
     """
-    Builds LLM-ready conversation history with placeholder support.
+    Builds LLM-ready conversation history.
 
-    - Latest user message: full file content included (images only for vision models)
-    - Previous messages: file content replaced with placeholders
+    - User messages: with their attachments as they were sent (images only for vision models, as
+      references to their files; audio transcripts only for the latest message), or placeholders
     - Files the conversation's owner didn't upload: left out
-    - Answers that called tools: with their tool calls and the results (their tool record)
+    - Answers that called tools: with their tool calls and the results (their tool record), the
+      images of the results as references to their files
     """
 
     def __init__(self, db):
@@ -284,14 +412,19 @@ class ConversationHistoryBuilder:
         file_id = attachment.get('fileId', attachment.get('id', '')) if isinstance(attachment, dict) else ''
         return file_id if isinstance(file_id, str) else ''
 
-    def _readable_file_ids(self, conversation_id: str, raw_messages: List[dict]) -> set:
-        """The file IDs attached to these user messages that the conversation's owner uploaded."""
+    def _readable_file_ids(self, conversation_id: str, raw_messages: List[dict], tool_records: dict) -> set:
+        """
+        The file IDs attached to these user messages, or shown by the images of their answers' tool
+        records, that the conversation's owner has.
+        """
         file_ids = {
             self._attachment_file_id(att)
             for msg in raw_messages if msg.get('roleName') == 'user'
             for att in self._parse_content(msg.get('content', '')).get('attachments') or []
         }
-        file_ids.discard('')
+        file_ids |= {image_info(part).get('id') for record in tool_records.values() for message in record
+                     if isinstance(message.get('content'), list) for part in message['content'] if is_image(part)}
+        file_ids = {file_id for file_id in file_ids if isinstance(file_id, str) and file_id}
         if not file_ids:
             return set()
         owner_id = self.db.get_conversation_owner(conversation_id)
@@ -333,21 +466,48 @@ class ConversationHistoryBuilder:
             duration_seconds=duration_seconds
         )
 
-    async def _build_multimodal_content(
+    @staticmethod
+    def _upload_ref(file_id: str, name: str, scale_uploads: bool) -> Optional[dict]:
+        """
+        An uploaded image as a reference to its file (images.py), with the size the model gets it
+        in; None for a file Pillow can't read (it goes as a placeholder, for read_file).
+        """
+        path = file_utils.get_file_path(file_id)
+        size = file_store.image_dimensions(path) if path else None
+        if not size:
+            return None
+        width, height = file_store.model_size(*size) if scale_uploads else size
+        return {"type": IMAGE_FILE_TYPE, IMAGE_FILE_KEY: {
+            "id": file_id, "name": name, "upload": True, "scaled": scale_uploads, "width": width, "height": height}}
+
+    @staticmethod
+    def _page_refs(file_id: str, name: str) -> List[dict]:
+        """The rendered pages of a PDF as references to its file (images.py)."""
+        refs = []
+        for number, path in enumerate(get_pdf_page_paths(file_id), 1):
+            info = {"id": file_id, "name": name, "page": number}
+            size = file_store.image_dimensions(path)
+            if size:
+                info["width"], info["height"] = size
+            refs.append({"type": IMAGE_FILE_TYPE, IMAGE_FILE_KEY: info})
+        return refs
+
+    async def _attachment_content(
         self,
         text: str,
         attachments: List[dict],
-        supports_vision: bool
+        supports_vision: bool,
+        scale_uploads: bool = True,
+        transcripts: bool = True
     ) -> Union[str, List[dict]]:
         """
-        Build the content of the latest user message with its attachments.
+        The content of a user message with its attachments.
 
-        Documents and audio transcripts are added as text. Images (and PDF page
-        images with MODEL_RECEIVE_IMAGES_PDF) become image_url parts for vision
-        models; text-only models get the attachment placeholder instead, so they
-        can call read_file. Returns a string when there are no images.
+        Documents (and with transcripts, audio transcripts) are added as text. Images (and PDF page
+        images with MODEL_RECEIVE_IMAGES_PDF) become references to their files for vision models
+        (resolve_images() loads them); text-only models get the attachment placeholder instead, so
+        they can call read_file. Returns a string when there are no images.
         """
-        logger.debug(f"Building multimodal content with {len(attachments)} attachments (vision={supports_vision})")
         image_parts = []
         text_parts = [text]
         include_page_images = supports_vision and is_pdf_page_images_enabled()
@@ -363,22 +523,24 @@ class ConversationHistoryBuilder:
             loaded = False
             if mime_type.startswith('image/'):
                 if supports_vision:
-                    image_content = prepare_image_for_llm(file_id, mime_type)
-                    if image_content:
-                        image_parts.append(image_content)
+                    ref = self._upload_ref(file_id, name, scale_uploads)
+                    if ref:
+                        image_parts.append(ref)
                         loaded = True
 
             elif mime_type == 'application/pdf' or is_document(mime_type):
-                doc_content = prepare_document_for_llm(file_id, mime_type, name, include_page_images)
-                if doc_content:
-                    if doc_content.get('text'):
-                        text_parts.append(
-                            f"\n\n--- Document: {name} ---\n{doc_content['text']}\n--- End ---"
-                        )
-                    image_parts.extend(doc_content.get('images', []))
+                doc_content = prepare_document_for_llm(file_id, mime_type, name, False)
+                if doc_content and doc_content.get('text'):
+                    text_parts.append(
+                        f"\n\n--- Document: {name} ---\n{doc_content['text']}\n--- End ---"
+                    )
                     loaded = True
+                if mime_type == 'application/pdf' and include_page_images:
+                    pages = self._page_refs(file_id, name)
+                    image_parts.extend(pages)
+                    loaded = loaded or bool(pages)
 
-            elif mime_type.startswith('audio/'):
+            elif mime_type.startswith('audio/') and transcripts:
                 audio_content = prepare_audio_for_llm(file_id, name)
                 if audio_content and audio_content.get('text'):
                     text_parts.append(
@@ -403,14 +565,16 @@ class ConversationHistoryBuilder:
         self,
         conversation_id: str,
         limit: int = HISTORY_MAX_MESSAGES,
-        include_latest_attachments: bool = True,
+        include_attachments: bool = True,
         supports_vision: bool = False,
         before_message: Optional[dict] = None,
         token_budget: Optional[int] = None,
-        message_cap: Optional[int] = None
+        message_cap: Optional[int] = None,
+        scale_uploads: bool = True,
+        max_images: Optional[int] = None
     ) -> Tuple[List[dict], List[AttachmentPlaceholder]]:
         """
-        Build conversation history with placeholders for past attachments.
+        Build the conversation history to send, with its images loaded.
 
         The conversation's stored summary replaces the messages it covers (not
         when regenerating a message it covers).
@@ -418,13 +582,15 @@ class ConversationHistoryBuilder:
         Args:
             conversation_id: The conversation to build history for
             limit: Maximum number of messages to include
-            include_latest_attachments: If True, include full content for latest user message
+            include_attachments: Send the user messages' attachments (else only placeholders)
             supports_vision: Whether the model accepts images (ModelConfig.supports_vision)
             before_message: Only include messages before this one (a message row, when regenerating it)
             token_budget: Drop the oldest messages until the rest fit this many
                 (estimated) tokens; see history_token_budget(). The latest user
                 message is always kept.
             message_cap: Cut each message to this many tokens; see message_token_cap().
+            scale_uploads: The user's images go scaled (ModelConfig.scale_uploads).
+            max_images: Images per request (images.image_limit()); None: no limit.
 
         Returns:
             Tuple of (messages in the OpenAI message format, available_attachments)
@@ -433,12 +599,15 @@ class ConversationHistoryBuilder:
         entries, available_attachments = await self.build_entries(
             conversation_id,
             limit=limit,
-            include_latest_attachments=include_latest_attachments,
+            include_attachments=include_attachments,
             supports_vision=supports_vision,
             before_message=before_message,
-            summary=summary
+            summary=summary,
+            scale_uploads=scale_uploads
         )
-        return self.assemble(conversation_id, entries, summary, token_budget, message_cap), available_attachments
+        entries = limit_entry_images(entries, max_images)
+        messages = limit_images(self.assemble(conversation_id, entries, summary, token_budget, message_cap), max_images)
+        return await resolve_images(messages), available_attachments
 
     def history_summary(self, conversation_id: str, before_message: Optional[dict] = None) -> Optional[dict]:
         """
@@ -460,18 +629,20 @@ class ConversationHistoryBuilder:
         self,
         conversation_id: str,
         limit: int = HISTORY_MAX_MESSAGES,
-        include_latest_attachments: bool = True,
+        include_attachments: bool = True,
         supports_vision: bool = False,
         before_message: Optional[dict] = None,
-        summary: Optional[dict] = None
+        summary: Optional[dict] = None,
+        scale_uploads: bool = True
     ) -> Tuple[List[HistoryEntry], List[AttachmentPlaceholder]]:
         """
         The conversation's messages in the OpenAI message format, with their ids, oldest first.
 
         Arguments as in build_history(); without the messages that summary covers.
-        Nothing is cut to a token budget here (see assemble()). A side chat's entries start with
-        those of its parent up to the message it was forked from (docs/side_chats.md); summary
-        is then the parent's (history_summary()).
+        Nothing is cut to a token budget here (see assemble()), and images are references to their
+        files (resolve_images() loads them). A side chat's entries start with those of its parent
+        up to the message it was forked from (docs/side_chats.md); summary is then the parent's
+        (history_summary()).
 
         Returns:
             Tuple of (history entries, available_attachments)
@@ -496,7 +667,7 @@ class ConversationHistoryBuilder:
             raw_messages = [msg for msg in raw_messages if (msg.get('id') or 0) > summary['covers_until']]
         logger.debug(f"Building history for conversation {conversation_id}: {len(raw_messages)} messages")
         entries, available_attachments = await self._entries(
-            conversation_id, raw_messages, include_latest_attachments, supports_vision)
+            conversation_id, raw_messages, include_attachments, supports_vision, scale_uploads, transcripts=True)
 
         fork = self.db.get_fork(conversation_id)
         if fork:
@@ -507,7 +678,8 @@ class ConversationHistoryBuilder:
             if summary:
                 parent_messages = [msg for msg in parent_messages if msg['id'] > summary['covers_until']]
             parent_entries, parent_attachments = await self._entries(
-                fork['parent_id'], parent_messages, False, supports_vision)
+                fork['parent_id'], parent_messages, include_attachments, supports_vision, scale_uploads,
+                transcripts=False)
             entries = parent_entries + entries
             available_attachments = parent_attachments + available_attachments
 
@@ -518,15 +690,20 @@ class ConversationHistoryBuilder:
         self,
         conversation_id: str,
         raw_messages: List[dict],
-        include_latest_attachments: bool,
-        supports_vision: bool
+        include_attachments: bool,
+        supports_vision: bool,
+        scale_uploads: bool = True,
+        transcripts: bool = True
     ) -> Tuple[List[HistoryEntry], List[AttachmentPlaceholder]]:
-        """The history entries of these messages of the conversation (oldest first), see build_entries()."""
+        """
+        The history entries of these messages of the conversation (oldest first), see build_entries().
+        transcripts: the latest user message goes with the transcripts of its audio files.
+        """
         entries: List[HistoryEntry] = []
         available_attachments = []
         latest_user_idx = self._find_latest_user_message_idx(raw_messages)
-        readable_file_ids = self._readable_file_ids(conversation_id, raw_messages)
         tool_records = self.db.get_tool_records(conversation_id) if settings.HISTORY_TOOL_CALLS else {}
+        readable_file_ids = self._readable_file_ids(conversation_id, raw_messages, tool_records)
 
         for idx, msg in enumerate(raw_messages):
             is_latest_user = (idx == latest_user_idx)
@@ -534,9 +711,11 @@ class ConversationHistoryBuilder:
             if msg.get('roleName') == 'user':
                 content, attachments = await self._process_user_message(
                     msg,
-                    include_full_content=is_latest_user and include_latest_attachments,
+                    include_full_content=include_attachments,
                     supports_vision=supports_vision,
-                    readable_file_ids=readable_file_ids
+                    readable_file_ids=readable_file_ids,
+                    scale_uploads=scale_uploads,
+                    transcripts=transcripts and is_latest_user
                 )
                 entries.append((msg['id'], {"role": "user", "content": content}))
                 available_attachments.extend(attachments)
@@ -549,11 +728,34 @@ class ConversationHistoryBuilder:
                 text = self._extract_text(msg)
                 tool_record = tool_records.get(msg['id'])
                 if tool_record:
+                    record = self._record_images(replayed_record(tool_record), supports_vision, readable_file_ids)
                     entries.append((msg['id'], {"role": "assistant", "content": text or "",
-                                                TOOL_RECORD_KEY: replayed_record(tool_record)}))
+                                                TOOL_RECORD_KEY: record}))
                 elif text and text.strip():
                     entries.append((msg['id'], {"role": "assistant", "content": text}))
         return entries, available_attachments
+
+    @staticmethod
+    def _record_images(tool_record: List[dict], supports_vision: bool, readable_file_ids: set) -> List[dict]:
+        """
+        A tool record's images as the model gets them again: references to their files (images.py),
+        or a note for a text-only model and for a file the conversation's owner doesn't have.
+        """
+        def note(part: dict) -> dict:
+            info = image_info(part)
+            if info.get("id") not in readable_file_ids:
+                return {"type": "text", "text": f"[{image_label(info)}: not available]"}
+            if not supports_vision:
+                return {"type": "text", "text": f"[{image_label(info)}: an image, which this model doesn't see]"}
+            return part
+
+        kept = []
+        for message in tool_record:
+            content = message.get("content")
+            if message.get("role") == "tool" and isinstance(content, list) and any(is_image(part) for part in content):
+                message = {**message, "content": [note(part) if is_image(part) else part for part in content]}
+            kept.append(message)
+        return kept
 
     def system_instructions(self, conversation_id: str, before_message: Optional[dict] = None) -> List[str]:
         """
@@ -640,10 +842,12 @@ class ConversationHistoryBuilder:
         msg: dict,
         include_full_content: bool,
         supports_vision: bool = False,
-        readable_file_ids: frozenset = frozenset()
+        readable_file_ids: frozenset = frozenset(),
+        scale_uploads: bool = True,
+        transcripts: bool = True
     ) -> Tuple[Union[str, List[dict]], List[AttachmentPlaceholder]]:
         """
-        Process a user message, optionally including full attachment content.
+        Process a user message, optionally including full attachment content (_attachment_content()).
 
         Only attachments in readable_file_ids (the files the conversation's owner
         uploaded) are kept; the others are left out entirely.
@@ -664,8 +868,7 @@ class ConversationHistoryBuilder:
         placeholders = [self._create_placeholder(att) for att in attachments]
 
         if include_full_content:
-            # Build multimodal content with actual files
-            content = await self._build_multimodal_content(text, attachments, supports_vision)
+            content = await self._attachment_content(text, attachments, supports_vision, scale_uploads, transcripts)
             return content, placeholders
         else:
             # Build text content with placeholders

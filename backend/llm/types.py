@@ -58,6 +58,10 @@ class ModelConfig:
     reasoning_passback: bool = False    # send reasoning_content back on assistant messages, in tool loops and later turns
     context_window: Optional[int] = None
     max_output_tokens: Optional[int] = None
+    # Images per request its provider takes (Kimi K3's host Arkane 20); None = no limit (images.py)
+    max_images: Optional[int] = None
+    # The user's images go to it scaled like the images of tools (file_store.MODEL_IMAGE_EDGE); False: as uploaded
+    scale_uploads: bool = True
 
     # Default request settings; None = leave it to the provider
     temperature: Optional[float] = None

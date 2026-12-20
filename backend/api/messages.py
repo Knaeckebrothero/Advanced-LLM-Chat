@@ -64,10 +64,11 @@ from backend.services import memory_snapshot
 from backend.services.hidden_content import auto_hide_definition, family_mode, restore_hidden, visible
 from backend.services.mcp.tools import McpToolset, Notice, notice_step, tools_for_answer as mcp_tools_for_answer
 from backend.services.llm import generate_reply
+from backend.llm.images import image_limit, limit_images, reads_files
 from backend.llm.tool_record import with_text as record_with_text
 from backend.services.conversation_history import (
     CONTINUE_NOTE, ConversationHistoryBuilder, HistoryEntry, continue_message, entry_tokens, estimate_tokens,
-    history_token_budget, message_token_cap, needs_continue_note, summary_message
+    history_token_budget, limit_entry_images, message_token_cap, needs_continue_note, resolve_images, summary_message
 )
 from backend.config import DEFAULT_CONTEXT_WINDOW
 from backend.services.conversation_summary import SummaryFailed, messages_to_summarize, summarize
@@ -1505,22 +1506,27 @@ async def stream_generate(
                 yield step_event(_step_to_dict(AgentStep(id=f"mcp-{notice.server_id}-{now_ms}", timestamp=now_ms,
                                                          **notice_step(notice))))
 
-            # Build conversation history with placeholders for previous attachments: the
-            # summary of the oldest messages, then as many messages as fit the model's context window.
+            # Build the conversation history: the summary of the oldest messages, then as many messages
+            # as fit the model's context window, with their attachments and the images of tool results.
             # A new version of an answer gets the history before it, without a summary that covers it.
             # A side chat's history starts with its parent's (docs/side_chats.md)
             summary = history_builder.history_summary(request_body.conversationId, regenerated)
             side_chat = db.get_fork(request_body.conversationId) is not None
             entries, available_attachments = await history_builder.build_entries(
                 request_body.conversationId,
-                include_latest_attachments=True,
+                include_attachments=True,
                 supports_vision=config.supports_vision,
                 summary=summary,
-                before_message=regenerated
+                before_message=regenerated,
+                scale_uploads=config.scale_uploads
             )
             # The memory notes the user messages were sent with, and one for the newest when the
             # memory changed since the model was told last: it stays with that message (memory_snapshot)
             entries = memory_snapshot.with_notes(entries, memory, request_body.conversationId)
+            # At most the images the model's provider takes, the oldest left out (backend/llm/images.py),
+            # so that the budget and the summary count only what is sent
+            max_images, read_file = image_limit(config), reads_files(tools if config.supports_tools else None)
+            entries = limit_entry_images(entries, max_images, read_file)
 
             # Fold the oldest messages into the summary once the history nearly fills the window. Not
             # in a side chat: its oldest messages are its parent's, and fit() leaves them out first
@@ -1568,8 +1574,10 @@ async def stream_generate(
                     "data": json.dumps({"error": "No user message found in conversation"})
                 }
                 return
+            # The images the request keeps, loaded (the history carries references to their files)
+            history_messages = await resolve_images(limit_images(history_messages, max_images, read_file))
 
-            # Log the attachments of the conversation (full content for the latest message only)
+            # Log the attachments of the conversation
             if available_attachments:
                 counts = {
                     attachment_type.value: sum(1 for att in available_attachments if att.attachment_type == attachment_type)
@@ -1755,7 +1763,7 @@ async def summarize_conversation(
     summary = db.get_conversation_summary(conversation_id)
     # Placeholders for all attachments: the summary keeps their file names and ids
     entries, _ = await history_builder.build_entries(
-        conversation_id, include_latest_attachments=False, supports_vision=config.supports_vision, summary=summary)
+        conversation_id, include_attachments=False, supports_vision=config.supports_vision, summary=summary)
     if not entries:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="There are no messages after the summary to summarize.")
@@ -1812,8 +1820,11 @@ async def context_size(
     summary = history_builder.history_summary(conversation_id)
     side_chat = db.get_fork(conversation_id) is not None
     entries, _ = await history_builder.build_entries(
-        conversation_id, include_latest_attachments=True, supports_vision=config.supports_vision, summary=summary)
+        conversation_id, include_attachments=True, supports_vision=config.supports_vision, summary=summary,
+        scale_uploads=config.scale_uploads)
     entries = memory_snapshot.with_notes(entries, memory, conversation_id, store=False)  # Estimated, not stored
+    # Only the images the model's provider takes count (backend/llm/images.py)
+    entries = limit_entry_images(entries, image_limit(config), reads_files(tools if config.supports_tools else None))
     message_cap = message_token_cap(config)
     kept = history_builder.fit(conversation_id, entries, summary, token_budget, message_cap)
 

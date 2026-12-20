@@ -9,7 +9,9 @@ and says it never looked (seen with Kimi K3, 2026-11-12).
 
 A record is a list of messages in the OpenAI format, as run_agent() had them, except:
 - only complete rounds: a call without its results (the run broke off there) is left out
-- the images of a tool result become a note (images_note()); they are not sent again in later turns
+- the images of a tool result are kept as references to their files (images.image_ref()), which
+  the history sends again in later turns (docs/files.md, "Images in the history"); an image that
+  names no file becomes a note (images_note())
 - it ends with the answer's last text as an assistant message, if there is any
 
 Models that get their reasoning passed back (reasoning_passback: Kimi K3, DeepSeek) are trained
@@ -30,12 +32,13 @@ a change of the history, docs/model_catalog_api.md, "Preserved thinking").
 from typing import Optional
 
 from .common import ANTHROPIC_CONTENT_KEY, KEPT_REASONING_KEYS, RESPONSES_KEY, THINKING_BLOCK_TYPES, TOOL_ERROR_KEY
+from .images import image_ref, is_image
 
 # Runtime-only keys a record keeps
 _KEPT_KEYS = (TOOL_ERROR_KEY, *KEPT_REASONING_KEYS)
 
 def images_note(count: int) -> str:
-    """Stands in for the images of a tool result (e.g. read_file on an image, for a vision model)."""
+    """Stands in for images of a tool result that name no stored file (records from before 2026-12-20 have it for all)."""
     if count == 1:
         return ("[This result came with the image itself: you saw it when this tool ran. It is not sent "
                 "again in later turns; call the tool again to look at it once more.]")
@@ -44,16 +47,21 @@ def images_note(count: int) -> str:
 
 
 def _stored(message: dict) -> dict:
-    """A message as kept in a record: without runtime-only keys, images replaced by the note."""
+    """
+    A message as kept in a record: without runtime-only keys; a tool result's images as references
+    to their files (its content stays a list: its text, then the images), others replaced by the note.
+    """
     kept = {key: value for key, value in message.items() if not key.startswith("_") or key in _KEPT_KEYS}
     content = kept.get("content")
     if message.get("role") == "tool" and isinstance(content, list):
         parts = [part for part in content if isinstance(part, dict)]
         texts = [part.get("text", "") for part in parts if part.get("type") == "text"]
-        images = sum(1 for part in parts if part.get("type") != "text")
-        if images:
-            texts.append(images_note(images))
-        kept["content"] = "\n\n".join(text for text in texts if text)
+        refs = [ref for ref in (image_ref(part) for part in parts if is_image(part)) if ref]
+        unnamed = sum(1 for part in parts if part.get("type") != "text") - len(refs)
+        if unnamed:
+            texts.append(images_note(unnamed))
+        text = "\n\n".join(text for text in texts if text)
+        kept["content"] = [{"type": "text", "text": text}, *refs] if refs else text
     return kept
 
 
