@@ -57,7 +57,7 @@ from .common import (
     ModelTurn,
     ToolCall,
 )
-from .images import sendable_part
+from .images import sendable_parts
 from .tools import ToolRegistry
 from .types import ModelConfig, Usage
 
@@ -172,10 +172,8 @@ def _user_blocks(content: Any) -> list[dict]:
         block = _text_block(content)
         return [block] if block else []
     blocks = []
-    for part in content:
-        if not isinstance(part, dict):
-            continue
-        part = sendable_part(part)  # An image reference that wasn't resolved becomes a note
+    # Named images after their captions; an image reference that wasn't resolved becomes a note
+    for part in sendable_parts(content):
         if part.get("type") == "text":
             block = _text_block(part.get("text", ""))
         elif part.get("type") == "image_url":

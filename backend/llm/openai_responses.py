@@ -43,7 +43,7 @@ from .common import (
     ToolCall,
 )
 from .openai_chat import apply_extra_body
-from .images import sendable_part
+from .images import sendable_parts
 from .tools import ToolRegistry
 from .types import ModelConfig, Usage
 
@@ -115,10 +115,8 @@ def _input_content(content: Any) -> Any:
     if isinstance(content, str):
         return content
     parts = []
-    for part in content:
-        if not isinstance(part, dict):
-            continue
-        part = sendable_part(part)  # An image reference that wasn't resolved becomes a note
+    # Named images after their captions; an image reference that wasn't resolved becomes a note
+    for part in sendable_parts(content):
         if part.get("type") == "text":
             parts.append({"type": "input_text", "text": part.get("text", "")})
         elif part.get("type") == "image_url":

@@ -3,7 +3,9 @@ Offline tests of the images of a request (backend/llm/images.py), against the fa
 
     python -m backend.llm.tests.test_images
 
-Covers: the limit of images per request (the oldest left out in chunks of half the limit, notes
+Covers: the captions named images are sent after (in user messages, in the message that carries the
+images of tool results on Chat Completions, in Claude's tool results and on the Responses API), the
+limit of images per request (the oldest left out in chunks of half the limit, notes
 that name the file and count as images, the same messages for the same history), reading the
 limit a provider names when it refuses a request (Arkane, vLLM, OVH, Mistral), tool records that
 keep a result's images as references to their files, requests without the runtime-only keys of
@@ -20,10 +22,13 @@ from dataclasses import replace
 from backend.llm import images
 from backend.llm.agent_loop import run_agent
 from backend.llm.client import create_openai_client
+from backend.llm.anthropic_chat import _user_blocks
 from backend.llm.images import (
-    IMAGE_FILE_KEY, IMAGE_FILE_TYPE, LEFT_OUT_KEY, count_images, image_limit, limit_images, refused_image_limit,
+    IMAGE_FILE_KEY, IMAGE_FILE_TYPE, LEFT_OUT_KEY, count_images, image_caption, image_limit, limit_images,
+    refused_image_limit,
 )
-from backend.llm.openai_chat import prepare_messages
+from backend.llm.openai_chat import TOOL_IMAGES_NOTE, prepare_messages
+from backend.llm.openai_responses import _input_content
 from backend.llm.tests.fake_openai_server import FakeOpenAIServer, HTTPError, chunk, tool_call_delta, usage_chunk
 from backend.llm.tool_record import images_note, record
 from backend.llm.tools import Tool, ToolRegistry, ToolText
@@ -221,7 +226,39 @@ async def test_refused_request_is_made_again_with_the_named_limit():
         assert len(server.requests) == 1
 
 
-TESTS = [test_oldest_images_are_left_out_in_chunks, test_same_history_gives_the_same_request,
+async def test_images_are_sent_after_their_captions():
+    assert image_caption({"id": "f", "name": "photo.jpg", "width": 1568, "height": 1176, "full_width": 4000,
+                          "full_height": 3000}) == "[Image: photo.jpg, 4000×3000 px, you see it at 1568×1176]"
+    assert image_caption({"id": "f", "name": "fox.png", "width": 800, "height": 600}) == "[Image: fox.png, 800×600 px]"
+    assert image_caption({"id": "f", "name": "fox.png", "region": [0.5, 0, 1, 0.5], "width": 1024, "height": 768}) == \
+        "[Image: a part of fox.png, you see it at 1024×768]"
+    assert image_caption({"id": "f", "name": "plan.pdf", "page": 2}) == "[Image: page 2 of plan.pdf]"
+    assert image_caption({}) is None and image_caption({"id": "f"}) is None
+
+    config = make_config("http://unused")
+    named = image(1, width=800, height=600)
+    plain = {"type": "image_url", "image_url": {"url": DATA_URL}}
+    calls = [{"id": f"c{n}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}} for n in (2, 3)]
+    prepared = prepare_messages(config, [
+        {"role": "user", "content": [{"type": "text", "text": "Look"}, named, plain]},
+        {"role": "assistant", "content": "", "tool_calls": calls},
+        {"role": "tool", "tool_call_id": "c2", "content": [{"type": "text", "text": "pic-2.png follows."}, image(2)]},
+        {"role": "tool", "tool_call_id": "c3", "content": [{"type": "text", "text": "pic-3.png follows."}, image(3)]},
+    ], None)
+    user, _, first, second, images = prepared
+    assert user["content"] == [{"type": "text", "text": "Look"}, {"type": "text", "text": "[Image: pic-1.png, 800×600 px]"},
+                               {"type": "image_url", "image_url": {"url": DATA_URL}}, plain], user["content"]
+    # The tool messages keep their text only; the images follow in one message, each after its name
+    assert (first["content"], second["content"]) == ("pic-2.png follows.", "pic-3.png follows.")
+    assert [part.get("text") for part in images["content"]] == \
+        [TOOL_IMAGES_NOTE, "[Image: pic-2.png]", None, "[Image: pic-3.png]", None], images["content"]
+    # Claude and the Responses API: the caption before the image, where the image is
+    assert [block["type"] for block in _user_blocks([named])] == ["text", "image"]
+    assert _user_blocks([named])[0]["text"] == "[Image: pic-1.png, 800×600 px]"
+    assert [item["type"] for item in _input_content([named])] == ["input_text", "input_image"]
+
+
+TESTS = [test_images_are_sent_after_their_captions, test_oldest_images_are_left_out_in_chunks, test_same_history_gives_the_same_request,
          test_limit_a_provider_names, test_record_keeps_images_as_references, test_requests_have_no_runtime_keys,
          test_each_call_gets_the_models_images, test_refused_request_is_made_again_with_the_named_limit]
 

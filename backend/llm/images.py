@@ -5,8 +5,11 @@ Every image stays in the history where it was sent: the user's uploads with thei
 images of tool results (read_file, web_fetch) with their result, also in later turns. An image
 part carries where it comes from under IMAGE_FILE_KEY, which only the runtime reads (no adapter
 sends it): {"id": the file, "name": its name for the model, "width", "height": the size the model
-gets, and for a part of an image "region" (left, top, right, bottom as fractions), for a page of
-a PDF "page", for an upload "upload" and whether it is "scaled"}. A stored tool record and the
+gets, "full_width", "full_height": the image's own size when the model gets it scaled, and for a
+part of an image "region" (left, top, right, bottom as fractions), for a page of a PDF "page", for
+an upload "upload" and whether it is "scaled"}. The adapters send each named image after a caption
+that names it (image_caption(), sendable_parts()), so that the model can tell the images apart,
+refer to them, place them in its answer and look closer at them by their names. A stored tool record and the
 history keep an image as a reference without its data, {"type": IMAGE_FILE_TYPE, IMAGE_FILE_KEY: {...}};
 conversation_history.resolve_images() turns the references a request keeps into image_url parts.
 
@@ -35,6 +38,7 @@ LEFT_OUT_KEY = "_left_out"
 # count about / 784, DeepSeek caps an image at about 1000), else IMAGE_TOKENS
 PIXELS_PER_TOKEN = 750
 IMAGE_TOKENS = 2000
+CAPTION_TOKENS = 20  # The caption before a named image (image_caption())
 
 # The limits providers taught this process (learn_image_limit()): {model key: images per request}
 _learned_limits: dict[tuple, int] = {}
@@ -62,10 +66,11 @@ def image_info(part: dict) -> dict:
 def image_tokens(part: dict) -> int:
     """About how many input tokens an image part costs, by the size the model gets."""
     info = image_info(part)
+    caption = CAPTION_TOKENS if info.get("name") else 0
     width, height = info.get("width"), info.get("height")
     if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
-        return max(1, math.ceil(width * height / PIXELS_PER_TOKEN))
-    return IMAGE_TOKENS
+        return max(1, math.ceil(width * height / PIXELS_PER_TOKEN)) + caption
+    return IMAGE_TOKENS + caption
 
 
 def image_label(info: dict) -> str:
@@ -76,6 +81,32 @@ def image_label(info: dict) -> str:
     if info.get("region"):
         name = f"a part of {name}"
     return name
+
+
+def _size(info: dict, width_key: str, height_key: str) -> Optional[tuple[int, int]]:
+    width, height = info.get(width_key), info.get(height_key)
+    if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
+        return width, height
+    return None
+
+
+def image_caption(info: dict) -> Optional[str]:
+    """
+    The caption a named image is sent after, e.g. "[Image: photo.jpg, 4000×3000 px, you see it at
+    1568×1176]"; None for an image that names no file. The same for the same image every time.
+    """
+    if not info.get("name"):
+        return None
+    seen, full = _size(info, "width", "height"), _size(info, "full_width", "full_height")
+    if seen and full and full != seen:
+        size = f", {full[0]}×{full[1]} px, you see it at {seen[0]}×{seen[1]}"
+    elif seen and info.get("region"):
+        size = f", you see it at {seen[0]}×{seen[1]}"
+    elif seen:
+        size = f", {seen[0]}×{seen[1]} px"
+    else:
+        size = ""
+    return f"[Image: {image_label(info)}{size}]"
 
 
 def image_ref(part: dict) -> Optional[dict]:
@@ -180,6 +211,23 @@ def refused_image_limit(error: BaseException, images: int) -> Optional[int]:
 def reads_files(tools) -> bool:
     """The tools include read_file, which shows a file's image again."""
     return bool(tools) and "read_file" in tools.names()
+
+
+def sendable_parts(parts: list) -> list:
+    """
+    Content parts as an API takes them (sendable_part()), each named image after its caption
+    (image_caption()).
+    """
+    sent = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "image_url":
+            caption = image_caption(image_info(part))
+            if caption:
+                sent.append({"type": "text", "text": caption})
+        sent.append(sendable_part(part))
+    return sent
 
 
 def sendable_part(part: Any) -> Any:

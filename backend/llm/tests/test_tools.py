@@ -38,9 +38,10 @@ from backend.api import messages
 from backend.catalog import resolver
 from backend.llm import tools as tools_module
 from backend.llm.prompts import (_ALSO_KEPT_FILES, CHAT_PROMPT, CHAT_PROMPT_WHEN_TOLD, CHAT_SAVE_LINE,
-                                 FILE_ACCESS_PROMPT, FORMAT_PROMPT, GRAPH_PROMPT, KB_PROMPT, KB_SAVE_RULES,
-                                 KB_SAVE_WHEN_TOLD, MEMORY_EMPTY, MEMORY_HEADING, WEB_FETCH_PROMPT, WEB_SEARCH_PROMPT,
-                                 build_system_prompt, kb_prompt, with_instructions, with_memory)
+                                 FORMAT_PROMPT, GRAPH_PROMPT, KB_PROMPT, KB_SAVE_RULES,
+                                 KB_SAVE_WHEN_TOLD, MEMORY_EMPTY, MEMORY_HEADING, TEXT_ATTACHMENTS, TEXT_IMAGES,
+                                 VISION_IMAGES, WEB_FETCH_PROMPT, WEB_SEARCH_PROMPT,
+                                 build_system_prompt, file_access_prompt, kb_prompt, with_instructions, with_memory)
 from backend.llm.tools import (OPT_IN_GROUPS, TOOL_GROUPS, ToolInputError, ToolText, default_tools,
                                knowledge_base_tools,
                                tool_group_status, tool_message_content, tools_for_groups)
@@ -156,14 +157,19 @@ async def test_prompt_only_describes_selected_tools():
     with configured(neo4j=True, tavily=True):
         files_only = build_system_prompt("You are a pirate.", tools_for_groups(["files"]))
         assert files_only.startswith("You are a pirate.")
-        assert FILE_ACCESS_PROMPT in files_only and GRAPH_PROMPT not in files_only
+        assert file_access_prompt() in files_only and GRAPH_PROMPT not in files_only
+        # A model that sees images is told how to look at them, one that doesn't that they come as descriptions
+        assert VISION_IMAGES in files_only and TEXT_IMAGES not in files_only and "[Image: fox-1.png" in files_only
+        text_only = build_system_prompt("You are a pirate.", tools_for_groups(["files"]), vision=False)
+        assert TEXT_IMAGES in text_only and TEXT_ATTACHMENTS in text_only and VISION_IMAGES not in text_only
+        assert "region" in text_only and "{images}" not in text_only and "{attachments}" not in text_only
         assert WEB_SEARCH_PROMPT not in files_only
         everything = build_system_prompt(None, tools_for_groups(None))
-        assert FILE_ACCESS_PROMPT in everything and GRAPH_PROMPT in everything and WEB_SEARCH_PROMPT in everything
+        assert file_access_prompt() in everything and GRAPH_PROMPT in everything and WEB_SEARCH_PROMPT in everything
         assert KB_PROMPT not in everything and KB_PROMPT not in files_only
         notebook = build_system_prompt("You keep notes.", tools_for_groups(["knowledge_base"], user_id=1))
         assert notebook.startswith("You keep notes.") and notebook.endswith(KB_PROMPT)
-        assert FILE_ACCESS_PROMPT not in notebook
+        assert "## Files:" not in notebook
         # How the chat shows answers goes with a persona's prompt too, with tools or without
         assert build_system_prompt("You translate.", None) == f"You translate.\n\n{FORMAT_PROMPT}"
         assert FORMAT_PROMPT in files_only and FORMAT_PROMPT in everything
@@ -317,7 +323,7 @@ async def test_stream_generate_tools_follow_the_persona():
             only_files = messages._agent_tools(user, {"id": "conv-1", "persona_id": 2}, config)
             assert only_files.get("read_file").func.keywords["knowledge_base"] is None
             assert "knowledge base" not in only_files.get("read_file").description
-            assert FILE_ACCESS_PROMPT in build_system_prompt(None, only_files)
+            assert file_access_prompt() in build_system_prompt(None, only_files)
             only_notes = messages._agent_tools(user, {"id": "conv-1", "persona_id": 7}, config)
             assert only_notes.get("kb_read").func.__wrapped__.keywords["reads_files"] is False
             assert "Images and other files" in build_system_prompt(None, only_notes)
@@ -462,7 +468,7 @@ async def test_file_tools_see_only_the_conversation():
 
         # No tool shows a file: the agent places it in its answer's text, and is told how
         assert mine.get("show_file") is None
-        assert "![A red fox in the snow](fox-1.png)" in FILE_ACCESS_PROMPT and "show_file" not in FILE_ACCESS_PROMPT
+        assert "![A red fox in the snow](fox-1.png)" in file_access_prompt() and "show_file" not in file_access_prompt()
         # A file as the chat gets it (a step's metadata, the list of a conversation's files)
         assert file_store.file_ref(file_store.find_file("conv-1", 1, "civitai-1.png")) == {
             "fileId": "file_4_dd", "name": "civitai-1.png", "mimeType": "image/png",
