@@ -7,6 +7,7 @@ from typing import Optional
 
 from backend.database import db
 from backend.llm import ModelConfig, Usage, build_system_prompt, complete, with_instructions
+from backend.llm.images import image_limit
 from .conversation_history import ConversationHistoryBuilder, history_token_budget, message_token_cap
 
 log = logging.getLogger(__name__)
@@ -51,11 +52,13 @@ async def generate_reply(
                                       history_builder.system_instructions(conversation_id, before_message))
     messages, _ = await history_builder.build_history(
         conversation_id,
-        include_latest_attachments=True,
+        include_attachments=True,
         supports_vision=config.supports_vision,
         before_message=before_message,
         token_budget=history_token_budget(config, system_prompt),
-        message_cap=message_token_cap(config)
+        message_cap=message_token_cap(config),
+        scale_uploads=config.scale_uploads,
+        max_images=image_limit(config)
     )
     if not messages:
         raise ValueError("No messages found in conversation")

@@ -367,6 +367,8 @@
         "topP": "Top P",
         "maxOutputTokens": "Max. Ausgabe-Tokens",
         "contextWindow": "Kontextfenster",
+        "maxImages": "Bilder pro Anfrage",
+        "scaleUploads": "Hochgeladene Bilder auf 1568 px verkleinern",
         "inputPrice": "Eingabepreis / 1 Mio. Tokens",
         "outputPrice": "Ausgabepreis / 1 Mio. Tokens",
         "cachedInputPrice": "Eingabepreis aus dem Cache / 1 Mio. Tokens",
@@ -383,6 +385,7 @@
         "required": "Pflichtfeld",
         "jsonObject": "Ein JSON-Objekt, z. B. {\"key\": \"value\"}",
         "range": "Zwischen {{min}} und {{max}}",
+        "minimum": "Mindestens {{min}}",
         "variableName": "Buchstaben, Ziffern und Unterstriche, nicht mit einer Ziffer beginnend"
       },
       "providers": {
@@ -427,6 +430,8 @@
         "effortHint": "Leer: Standard des Anbieters",
         "tokensHint": "In Tokens",
         "passbackHint": "Kimi K3 und Qwen mit preserve_thinking brauchen ihren Gedankengang bei Werkzeugaufrufen zurück",
+        "maxImagesHint": "So viele, wie der Anbieter annimmt. Leer: kein Limit; darüber werden die ältesten Bilder weggelassen",
+        "scaleUploadsHint": "Wie die Bilder von Werkzeugen. Aus: wie hochgeladen, mit mehr Details und mehr Tokens bei Modellen, die sie nicht selbst verkleinern",
         "requestSection": "Anfrage-Einstellungen",
         "apiHint": "Die GPT-6-Modelle von OpenAI brauchen die Responses API für Werkzeuge",
         "apis": {

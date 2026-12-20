@@ -88,6 +88,8 @@ MODEL_FIELDS = {
     "reasoningPassback": "reasoning_passback",
     "contextWindow": "context_window",
     "maxOutputTokens": "max_output_tokens",
+    "maxImages": "max_images",
+    "scaleUploads": "scale_uploads",
     "temperature": "temperature",
     "topP": "top_p",
     "reasoningEffort": "reasoning_effort",
@@ -103,7 +105,7 @@ MODEL_FIELDS = {
     "notes": "notes",
 }
 MODEL_NULLABLE = {
-    "description", "context_window", "max_output_tokens", "temperature", "top_p",
+    "description", "context_window", "max_output_tokens", "max_images", "temperature", "top_p",
     "reasoning_effort", "extra_body", "privacy_tier", "input_price_per_mtok",
     "output_price_per_mtok", "cached_input_price_per_mtok", "notes",
 }
@@ -300,6 +302,8 @@ def model_out(row: dict) -> ModelOut:
         reasoningPassback=bool(row.get("reasoning_passback")),
         contextWindow=row.get("context_window"),
         maxOutputTokens=row.get("max_output_tokens"),
+        maxImages=row.get("max_images"),
+        scaleUploads=row.get("scale_uploads") is not False,
         temperature=_float(row.get("temperature")),
         topP=_float(row.get("top_p")),
         reasoningEffort=row.get("reasoning_effort"),

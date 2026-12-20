@@ -82,6 +82,8 @@ class ModelBase(BaseModel):
     reasoningPassback: bool = False
     contextWindow: Optional[int] = None
     maxOutputTokens: Optional[int] = None
+    maxImages: Optional[int] = Field(default=None, ge=1)  # Images per request its provider takes; None = no limit
+    scaleUploads: bool = True  # The user's images go to it scaled to 1568 px; False: as uploaded
     temperature: Optional[float] = None
     topP: Optional[float] = None
     reasoningEffort: Optional[str] = None
@@ -114,6 +116,8 @@ class ModelUpdate(BaseModel):
     reasoningPassback: Optional[bool] = None
     contextWindow: Optional[int] = None
     maxOutputTokens: Optional[int] = None
+    maxImages: Optional[int] = Field(default=None, ge=1)
+    scaleUploads: Optional[bool] = None
     temperature: Optional[float] = None
     topP: Optional[float] = None
     reasoningEffort: Optional[str] = None

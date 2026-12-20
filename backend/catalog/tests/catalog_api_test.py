@@ -296,7 +296,8 @@ def run_models(c, admin, user, guest, main, env, disabled):
                                  "inputPricePerMtok": 0.18, "outputPricePerMtok": 0.55,
                                  "cachedInputPricePerMtok": 0.005, "supportsVision": True}),
         ("Beta Model", main, {"sortOrder": 50, "reasoning": "always", "reasoningPassback": True, "api": "responses",
-                                "extraBody": {"provider": {"zdr": True}}, "privacyTier": "untrusted"}),
+                                "extraBody": {"provider": {"zdr": True}}, "privacyTier": "untrusted",
+                                "maxImages": 20, "scaleUploads": False}),
         ("Alpha Model", main, {"sortOrder": 50}),
         ("Disabled Model", main, {"enabled": False, "sortOrder": 60, "availableToGuests": True}),
         ("Aux Model", env, {"isAuxiliary": True, "sortOrder": 10}),
@@ -314,6 +315,11 @@ def run_models(c, admin, user, guest, main, env, disabled):
             "a model's API: as sent, else Chat Completions")
     r = admin.post("/api/admin/models", json=model_body(main["id"], "Bad API Model", api="websocket"))
     c.check(r.status_code == 422, "an unknown API -> 422", r.text)
+    c.check(created["Beta Model"]["maxImages"] == 20 and created["Beta Model"]["scaleUploads"] is False
+            and created["Alpha Model"]["maxImages"] is None and created["Alpha Model"]["scaleUploads"] is True,
+            "images per request and scaled uploads: as sent, else no limit and scaled", str(created["Beta Model"]))
+    r = admin.post("/api/admin/models", json=model_body(main["id"], "No Images Model", maxImages=0))
+    c.check(r.status_code == 422, "images per request below 1 -> 422", r.text)
     c.check(abs(guest_model["temperature"] - 0.3) < 1e-6 and guest_model["inputPricePerMtok"] == 0.18
             and guest_model["cachedInputPricePerMtok"] == 0.005,
             "temperature and prices round-trip as floats", str(guest_model["temperature"]))
@@ -817,6 +823,8 @@ def run_import_export(c, admin, main):
     c.check(model_entry["provider"] == main["name"] and "id" not in model_entry and "provider_id" not in model_entry,
             "models reference providers by name, no ids")
     c.check(model_entry["api"] == "responses", "model entries carry their API", str(model_entry))
+    c.check(model_entry["max_images"] == 20 and model_entry["scale_uploads"] is False,
+            "model entries carry their images per request and scaled uploads", str(model_entry))
     persona_entry = next(p for p in first["personas"] if p["name"] == f"{PREFIX} Pirate")
     c.check(persona_entry["tools"] == ["files", "web_search"] and "default_model" not in persona_entry,
             "persona entries carry tools, no default_model", str(persona_entry))
@@ -842,25 +850,29 @@ def run_import_export(c, admin, main):
             "export seeds as a catalog file: providers updated, models and personas kept", str(seeded))
     c.check(admin.get("/api/admin/catalog/export").json() == first, "seeding the export changes nothing")
 
-    # Seeding fills in a cached price an existing model lacks, and keeps one it has
+    # Seeding fills in a cached price and images per request an existing model lacks, and keeps what it has
     alpha_entry = next(m for m in first["models"] if m["display_name"] == f"{PREFIX} Alpha Model")
-    c.check(alpha_entry["cached_input_price_per_mtok"] is None, "Alpha Model starts without a cached price")
+    c.check(alpha_entry["cached_input_price_per_mtok"] is None and alpha_entry["max_images"] is None,
+            "Alpha Model starts without a cached price and images per request")
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "prices.json"
         path.write_text(json.dumps({"version": 1, "models": [
-            {**alpha_entry, "cached_input_price_per_mtok": 0.25, "description": "from the file"}]}), encoding="utf-8")
+            {**alpha_entry, "cached_input_price_per_mtok": 0.25, "max_images": 20, "scale_uploads": False,
+             "description": "from the file"}]}), encoding="utf-8")
         filled = catalog_file.seed_from_file(path)
         path.write_text(json.dumps({"version": 1, "models": [
-            {**alpha_entry, "cached_input_price_per_mtok": 0.5}]}), encoding="utf-8")
+            {**alpha_entry, "cached_input_price_per_mtok": 0.5, "max_images": 8}]}), encoding="utf-8")
         again = catalog_file.seed_from_file(path)
     alpha_now = next(m for m in admin.get("/api/admin/models").json() if m["displayName"] == f"{PREFIX} Alpha Model")
     c.check(filled.errors == [] and filled.models.updated == 1 and filled.models.kept == 0,
-            "seeding fills in a missing cached price (counted as updated)", str(filled))
-    c.check(again.models.updated == 0 and again.models.kept == 1 and alpha_now["cachedInputPricePerMtok"] == 0.25,
-            "seeding keeps a cached price the model has", f"{again} {alpha_now['cachedInputPricePerMtok']}")
-    c.check(alpha_now["description"] == alpha_entry["description"],
-            "seeding the cached price changes nothing else", str(alpha_now["description"]))
-    admin.put(f"/api/admin/models/{alpha_now['id']}", json={"cachedInputPricePerMtok": None})
+            "seeding fills in a missing cached price and images per request (counted as updated)", str(filled))
+    c.check(again.models.updated == 0 and again.models.kept == 1 and alpha_now["cachedInputPricePerMtok"] == 0.25
+            and alpha_now["maxImages"] == 20,
+            "seeding keeps a cached price and images per request the model has",
+            f"{again} {alpha_now['cachedInputPricePerMtok']} {alpha_now['maxImages']}")
+    c.check(alpha_now["description"] == alpha_entry["description"] and alpha_now["scaleUploads"] is True,
+            "seeding them changes nothing else", f"{alpha_now['description']} {alpha_now['scaleUploads']}")
+    admin.put(f"/api/admin/models/{alpha_now['id']}", json={"cachedInputPricePerMtok": None, "maxImages": None})
 
     r = admin.post("/api/admin/catalog/import", json={
         "version": 1,

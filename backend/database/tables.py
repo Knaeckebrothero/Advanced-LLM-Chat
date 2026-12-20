@@ -274,6 +274,8 @@ llm_models = Table(
     Column('supports_vision', Boolean, server_default='false'),
     Column('reasoning', Text, server_default='none'),  # 'none' | 'optional' | 'always'
     Column('reasoning_passback', Boolean, server_default='false'),  # reasoning_content goes back (backend/llm/tool_record.py)
+    Column('max_images', Integer),  # Images per request its provider takes, NULL = no limit (backend/llm/images.py)
+    Column('scale_uploads', Boolean, server_default='true'),  # The user's images go scaled to 1568 px (file_store)
     Column('context_window', Integer),
     Column('max_output_tokens', Integer),
     Column('temperature', Float),

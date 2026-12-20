@@ -48,7 +48,8 @@ def get_file_path(file_id: str) -> Optional[Path]:
         return None
 
     for file_path in files_dir.iterdir():
-        if file_path.is_file() and file_path.stem == file_id:
+        # The name first: is_file() asks the file system, and the history looks up every image of a chat
+        if file_path.stem == file_id and file_path.is_file():
             log.debug(f"Found file: {file_path}")
             return file_path
 

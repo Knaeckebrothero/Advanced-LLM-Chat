@@ -239,6 +239,8 @@ CREATE TABLE IF NOT EXISTS llm_models (
     supports_vision BOOLEAN DEFAULT FALSE,
     reasoning TEXT DEFAULT 'none',           -- 'none' | 'optional' | 'always'
     reasoning_passback BOOLEAN DEFAULT FALSE, -- send reasoning_content back in tool loops
+    max_images INTEGER,                      -- images per request its provider takes, NULL = no limit
+    scale_uploads BOOLEAN DEFAULT TRUE,      -- the user's images go to it scaled to 1568 px
     context_window INTEGER,
     max_output_tokens INTEGER,
     temperature REAL,                        -- NULL = provider default
@@ -345,6 +347,11 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS side_chat BOOLEAN NOT NULL DE
 -- name: add_model_api_column
 -- Databases from before models could use the Responses API (the CREATE TABLE above has it, backend/llm/openai_responses.py)
 ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS api TEXT DEFAULT 'chat_completions';
+
+-- name: add_model_image_columns
+-- Databases from before images stayed in the history (the CREATE TABLE above has them, backend/llm/images.py)
+ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS max_images INTEGER;
+ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS scale_uploads BOOLEAN DEFAULT TRUE;
 
 -- name: add_mcp_columns
 -- Databases from before MCP servers (the CREATE TABLE above has it)

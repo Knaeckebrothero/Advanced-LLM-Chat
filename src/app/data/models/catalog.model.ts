@@ -95,6 +95,8 @@ export interface IModelBase {
   reasoningPassback: boolean;
   contextWindow?: number | null;
   maxOutputTokens?: number | null;
+  maxImages?: number | null;  // Images per request its provider takes; null = no limit
+  scaleUploads?: boolean;  // The user's images go scaled to 1568 px; left out: true
   temperature?: number | null;
   topP?: number | null;
   reasoningEffort?: string | null;
