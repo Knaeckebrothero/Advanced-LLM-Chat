@@ -23,6 +23,7 @@ from .common import (
     ToolCall,
     split_think_tags,
 )
+from .images import sendable_part
 from .tools import ToolRegistry
 from .types import ModelConfig, Usage
 
@@ -81,8 +82,9 @@ def apply_extra_body(config: ModelConfig, kwargs: dict) -> dict:
 
 def _split_tool_content(content: list) -> tuple[str, list[dict]]:
     """The text and the image parts of a tool result with images."""
-    texts = [part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text"]
-    images = [part for part in content if isinstance(part, dict) and part.get("type") == "image_url"]
+    parts = [sendable_part(part) for part in content if isinstance(part, dict)]
+    texts = [part.get("text", "") for part in parts if part.get("type") == "text"]
+    images = [part for part in parts if part.get("type") == "image_url"]
     return "\n".join(text for text in texts if text), images
 
 
@@ -115,6 +117,9 @@ def prepare_messages(config: ModelConfig, messages: list[dict], system_prompt: O
                 pending_images.extend(images)
         else:
             flush_images()
+            if isinstance(clean.get("content"), list):
+                # Parts carry runtime-only keys too (where an image comes from, images.py)
+                clean["content"] = [sendable_part(part) for part in clean["content"]]
         prepared.append(clean)
     flush_images()
     return prepared

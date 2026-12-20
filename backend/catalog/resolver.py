@@ -190,6 +190,8 @@ def build_model_config(model: dict, provider: dict) -> ModelConfig:
         reasoning_passback=_bool(model.get("reasoning_passback"), False),
         context_window=model.get("context_window"),
         max_output_tokens=model.get("max_output_tokens"),
+        max_images=model.get("max_images") or None,
+        scale_uploads=_bool(model.get("scale_uploads"), True),
         temperature=_float(model.get("temperature")),
         top_p=_float(model.get("top_p")),
         reasoning_effort=model.get("reasoning_effort") or None,

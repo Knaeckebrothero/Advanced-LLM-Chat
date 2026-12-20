@@ -4,15 +4,19 @@ Offline test of the conversation history builder (OpenAI message format).
     python -m backend.llm.tests.test_history
 
 Uses a fake database and a temporary FILES_DIR: images go to vision models as
-image_url parts, text-only models get the attachment placeholder (so they can
-call read_file), earlier attachments become placeholders, empty
+image_url parts, those of earlier messages too, text-only models get the
+attachment placeholder (so they can call read_file), empty
 assistant messages are skipped, regenerating cuts the history at the
 message being regenerated, also within the same second, the history is
 cut to the newest messages that fit the model's context window,
 attachments of files the conversation's owner didn't upload are left out,
 system messages become instructions in the system prompt instead, and an
 answer that called tools goes back with its tool calls and their results
-(its tool record): whole or not at all, with long results cut.
+(its tool record): whole or not at all, with long results cut, its images
+again (a note for a text-only model or a file of another user). Images:
+at most a model's images per request, the oldest left out with a note, an
+upload scaled like a tool's image (or as it was with scale_uploads off),
+counted by its size.
 """
 import asyncio
 import json
@@ -44,7 +48,7 @@ file_utils.FILES_DIR = FILES_DIR
 
 
 # Who uploaded which file; the conversations belong to user 1
-FILE_OWNERS = {"img1": 1, "img2": 1, "img3": 2}
+FILE_OWNERS = {"img1": 1, "img2": 1, "img3": 2, "img4": 1, "img5": 1, "img6": 1, "big1": 1}
 
 
 class FakeDB:
@@ -109,11 +113,12 @@ ROWS = [
 async def test_vision_model_gets_image():
     messages, attachments = await ConversationHistoryBuilder(FakeDB(ROWS[:4])).build_history("c", supports_vision=True)
     assert [m["role"] for m in messages] == ["user", "assistant", "user"], messages
-    # Earlier attachment: placeholder; latest: image part
-    assert "[Attachment: red.png (fileId: img1) - Image]" in messages[0]["content"]
-    latest = messages[2]["content"]
-    assert latest[0] == {"type": "text", "text": "And this one?"}
-    assert latest[1]["type"] == "image_url" and latest[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    # Every message keeps its image, the earlier one too (docs/files.md, "Images in the history")
+    for message, text, file_id in ((messages[0], "Look at this", "img1"), (messages[2], "And this one?", "img2")):
+        content = message["content"]
+        assert content[0] == {"type": "text", "text": text}, content
+        assert content[1]["type"] == "image_url" and content[1]["image_url"]["url"].startswith("data:image/")
+        assert content[1]["_file"]["id"] == file_id and content[1]["_file"]["upload"] is True, content[1]["_file"]
     assert len(attachments) == 2
 
 
@@ -294,18 +299,82 @@ async def test_failed_answer_keeps_its_tool_calls():
     assert [m["role"] for m in messages] == ["user", "assistant", "tool", "user"], messages
 
 
+def ref(file_id, **info):
+    return {"type": "image_file", "_file": {"id": file_id, "name": f"{file_id}.png", **info}}
+
+
+async def test_tool_images_come_back():
+    # An answer that looked at two images: its record keeps them as references to their files
+    record = [LOOKED[0], {**LOOKED[1], "content": [{"type": "text", "text": "fox.png. The image follows."},
+                                                   ref("img1", width=8, height=8), ref("img3")]}, LOOKED[2]]
+    builder = ConversationHistoryBuilder(FakeDB(TOOL_ROWS, {3000_500: record}))
+    messages, _ = await builder.build_history("c", supports_vision=True)
+    content = messages[2]["content"]
+    assert content[0]["text"] == "fox.png. The image follows."
+    assert content[1]["type"] == "image_url" and content[1]["image_url"]["url"].startswith("data:image/")
+    assert content[1]["_file"]["id"] == "img1"
+    assert content[2] == {"type": "text", "text": "[img3.png: not available]"}, "another user's file"
+    messages, _ = await builder.build_history("c", supports_vision=False)
+    assert messages[2]["content"][1] == {"type": "text", "text": "[img1.png: an image, which this model doesn't see]"}
+    # Its tokens are counted by the size the model gets
+    entries, _ = await builder.build_entries("c", supports_vision=True)
+    assert entry_tokens(entries[1][1]) >= 1 + estimate_tokens(LOOKED[0]["content"])
+
+
+async def test_history_keeps_the_models_images():
+    rows = [user(4000_000, 4000, "First", [{**IMAGE, "fileId": f"img{n}"} for n in (1, 2)]),
+            assistant(4000_500, 4000, "Two."),
+            user(4001_000, 4001, "More", [{**IMAGE, "fileId": f"img{n}"} for n in (4, 5, 6)])]
+    builder = ConversationHistoryBuilder(FakeDB(rows))
+    messages, _ = await builder.build_history("c", supports_vision=True)
+    assert sum(1 for m in messages if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image_url") == 5
+    # At most 4 (a chunk of 2 goes): the first message's two images become notes that name them
+    messages, _ = await builder.build_history("c", supports_vision=True, max_images=4)
+    first = messages[0]["content"]
+    assert [part["type"] for part in first] == ["text", "text", "text"], first
+    assert first[1]["text"] == "[red.png is left out here: this model gets at most 4 images per request.]", first[1]
+    assert [part["_file"]["id"] for part in messages[2]["content"] if part["type"] == "image_url"] == ["img4", "img5", "img6"]
+
+
+async def test_uploads_are_scaled_for_the_model():
+    big = {"fileId": "big1", "fileName": "photo.png", "mimeType": "image/png", "fileSize": 1000}
+    rows = [user(5000_000, 5000, "A photo", [big])]
+    builder = ConversationHistoryBuilder(FakeDB(rows))
+    entries, _ = await builder.build_entries("c", supports_vision=True)
+    info = entries[0][1]["content"][1]["_file"]
+    assert (info["width"], info["height"]) == (1568, 1045), info
+    assert entry_tokens(entries[0][1]) == estimate_tokens("A photo") + -(-1568 * 1045 // 750)
+    messages, _ = await builder.build_history("c", supports_vision=True)
+    from PIL import Image
+    import base64, io
+    url = messages[0]["content"][1]["image_url"]["url"]
+    assert url.startswith("data:image/jpeg;base64,"), url[:40]
+    with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as sent:
+        assert sent.size == (1568, 1045), sent.size
+    assert os.path.isfile(os.path.join(FILES_DIR, "big1_model.jpg")), "the scaled copy is kept"
+    # scale_uploads off: as it was uploaded
+    messages, _ = await builder.build_history("c", supports_vision=True, scale_uploads=False)
+    url = messages[0]["content"][1]["image_url"]["url"]
+    with open(os.path.join(FILES_DIR, "big1.png"), "rb") as f:
+        assert base64.b64decode(url.split(",", 1)[1]) == f.read()
+    assert messages[0]["content"][1]["_file"]["width"] == 3000
+
+
 TESTS = [test_vision_model_gets_image, test_text_model_gets_placeholder, test_regenerate_cuts_at_message,
          test_other_users_files_are_left_out, test_system_messages_become_instructions, test_history_fits_token_budget,
          test_latest_question_survives_tiny_budget, test_budget_from_context_window,
          test_answer_goes_back_with_its_tool_calls, test_answer_with_tool_calls_fits_whole_or_not,
          test_long_tool_results_are_cut_in_later_turns, test_loaded_skills_are_never_cut,
-         test_failed_answer_keeps_its_tool_calls]
+         test_failed_answer_keeps_its_tool_calls, test_tool_images_come_back, test_history_keeps_the_models_images,
+         test_uploads_are_scaled_for_the_model]
 
 
 async def main() -> int:
-    for file_id in ("img1", "img2", "img3"):
+    for file_id in ("img1", "img2", "img3", "img4", "img5", "img6"):
         with open(os.path.join(FILES_DIR, f"{file_id}.png"), "wb") as f:
             f.write(_png(8, 8, (255, 0, 0)))
+    with open(os.path.join(FILES_DIR, "big1.png"), "wb") as f:
+        f.write(_png(3000, 2000, (0, 128, 255)))
     failures = 0
     for test in TESTS:
         try:

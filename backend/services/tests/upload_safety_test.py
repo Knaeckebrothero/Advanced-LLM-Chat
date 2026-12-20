@@ -680,7 +680,7 @@ async def test_camera_jpeg():
 
 
 async def test_images_as_before():
-    """Normal images: previews as WebP, a model's copy scaled, transparency kept, a small JPEG as it is."""
+    """Normal images: previews as WebP, a model's copy scaled and kept, transparency kept, a small JPEG as it is."""
     file_id, _ = put(picture(2000, 1000, "PNG"), ".png")
     small, large = file_store.thumbnail(file_id, "small"), file_store.thumbnail(file_id, "large")
     assert (small.name, large.name) == (f"{file_id}_thumb_small.webp", f"{file_id}_thumb_large.webp")
@@ -692,7 +692,9 @@ async def test_images_as_before():
     data, mime_type = file_store.image_for_model(file_id)
     with Image.open(io.BytesIO(data)) as image:
         assert (image.size, mime_type) == ((1568, 784), "image/jpeg") and is_orange(image, (700, 300))
-    assert derived(file_id) == ["_thumb_large.webp", "_thumb_small.webp"]
+    # The model's copy is kept next to the file (the history sends it in every later turn), the same bytes
+    assert derived(file_id) == ["_model.jpg", "_thumb_large.webp", "_thumb_small.webp"], derived(file_id)
+    assert file_store.image_for_model(file_id) == (data, mime_type)
 
     # Transparency: an RGBA preview, a PNG for the model; smaller than a preview, it keeps its size
     file_id, _ = put(picture(640, 480, "PNG", "RGBA"), ".png")

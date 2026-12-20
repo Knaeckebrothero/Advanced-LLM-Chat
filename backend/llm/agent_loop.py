@@ -16,6 +16,10 @@ through step_delta events, and sent again complete (same id) when it ends.
 Tool calls become a tool_call and a tool_result step, linked by the model's
 tool call id in their callId.
 
+Each model call gets the history with at most the images the model's provider takes
+(images.limit_images()); one its provider refuses for its images ("At most 20 images ...") is
+made once more with the limit the provider named, which the process then keeps.
+
 complete() is one call without tools or streaming, for titles, speech
 preprocessing and the non-streaming endpoints.
 """
@@ -31,6 +35,7 @@ from ..models.message import AgentStep
 from . import anthropic_chat, openai_chat, openai_responses
 from .client import get_client
 from .common import STOP_MAX_TOKENS, STOP_REFUSAL, TOOL_ERROR_KEY, ModelTurn, ToolCall
+from .images import count_images, image_limit, learn_image_limit, limit_images, reads_files, refused_image_limit
 from .tool_record import record as tool_record
 from .tools import ToolError, ToolInputError, ToolRegistry, ToolText, tool_message_content, with_step_sink
 from .types import API_RESPONSES, KIND_ANTHROPIC, ModelConfig, Usage
@@ -268,34 +273,47 @@ async def run_agent(
             call_text = []
             call_reasoning = ""
             call_message = None
-            async for kind, data in _stream_turn(
-                client, config, history,
-                system_prompt=system_prompt,
-                tools=registry,
-                tool_choice="none" if (last_call and registry) else None,
-            ):
-                if kind == "reasoning":
-                    if reasoning is None:
-                        reasoning = _ReasoningStep()
-                        yield ("step", reasoning.start())
-                    reasoning.parts.append(data)
-                    yield ("step_delta", {"id": reasoning.id, "delta": data})
-                elif kind == "text":
-                    if reasoning is not None:
-                        yield ("step", reasoning.finish())
-                        reasoning = None
-                    if separate_next_text:
-                        yield ("token", "\n\n")
-                        separate_next_text = False
-                    answered = True
-                    call_text.append(data)
-                    yield ("token", data)
-                elif kind == "reasoning_end":
-                    if reasoning is not None:
-                        yield ("step", reasoning.finish())
-                        reasoning = None
-                elif kind == "turn":
-                    turn = data
+            for attempt in range(2):
+                # At most the images the provider takes; the history itself keeps them all
+                sent = limit_images(history, image_limit(config), reads_files(registry))
+                started = False
+                try:
+                    async for kind, data in _stream_turn(
+                        client, config, sent,
+                        system_prompt=system_prompt,
+                        tools=registry,
+                        tool_choice="none" if (last_call and registry) else None,
+                    ):
+                        started = True
+                        if kind == "reasoning":
+                            if reasoning is None:
+                                reasoning = _ReasoningStep()
+                                yield ("step", reasoning.start())
+                            reasoning.parts.append(data)
+                            yield ("step_delta", {"id": reasoning.id, "delta": data})
+                        elif kind == "text":
+                            if reasoning is not None:
+                                yield ("step", reasoning.finish())
+                                reasoning = None
+                            if separate_next_text:
+                                yield ("token", "\n\n")
+                                separate_next_text = False
+                            answered = True
+                            call_text.append(data)
+                            yield ("token", data)
+                        elif kind == "reasoning_end":
+                            if reasoning is not None:
+                                yield ("step", reasoning.finish())
+                                reasoning = None
+                        elif kind == "turn":
+                            turn = data
+                    break
+                except Exception as e:
+                    # Refused for its images before anything came: once more with the limit the provider named
+                    limit = None if started or attempt else refused_image_limit(e, count_images(sent))
+                    if limit is None:
+                        raise
+                    learn_image_limit(config, limit)
             if reasoning is not None:
                 yield ("step", reasoning.finish())
 

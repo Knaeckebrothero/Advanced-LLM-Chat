@@ -37,6 +37,7 @@ from typing import List, Optional, Tuple
 
 from ..config import DEFAULT_CONTEXT_WINDOW
 from ..llm import ModelConfig, Usage, complete
+from ..llm.images import image_info, image_label, is_image
 from .conversation_history import (
     CHARS_PER_TOKEN, OUTPUT_RESERVE, TOOL_RECORD_KEY, HistoryEntry, entry_tokens, estimate_tokens, summary_message
 )
@@ -185,15 +186,22 @@ def messages_to_summarize(
     return start
 
 
+def _part_text(part: dict) -> str:
+    """A content part in the transcript: its text, an image by its file's name (read_file finds it again)."""
+    if part.get("type") == "text":
+        return part.get("text", "")
+    if is_image(part):
+        info = image_info(part)
+        return f"[Image: {image_label(info)}]" if info.get("name") else "[Image]"
+    return f"[{part.get('type', 'attachment')}]"
+
+
 def _content_text(content) -> str:
-    """The text of a message content: a string, or the text parts of a list (other parts named)."""
+    """The text of a message content: a string, or the text parts of a list (images by their names, others named)."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(
-            part.get("text", "") if part.get("type") == "text" else f"[{part.get('type', 'attachment')}]"
-            for part in content if isinstance(part, dict)
-        )
+        return "\n".join(_part_text(part) for part in content if isinstance(part, dict))
     return ""
 
 

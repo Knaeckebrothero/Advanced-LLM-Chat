@@ -21,6 +21,7 @@ import base64
 import logging
 from typing import List, Optional
 
+from backend.llm.images import IMAGE_FILE_KEY
 from backend.llm.tools import ToolInputError, ToolText
 from backend.services import file_store
 from backend.services.file_store import FileStoreError
@@ -68,19 +69,28 @@ def _find(conversation_id: Optional[str], user_id: Optional[int], reference: str
         raise ToolInputError(str(e))
 
 
-def _image_content(data: bytes, mime_type: str) -> dict:
-    """Image data as a tool result carries it for a vision model: an image_url part (OpenAI format)."""
+def _image_content(data: bytes, mime_type: str, info: dict) -> dict:
+    """
+    Image data as a tool result carries it for a vision model: an image_url part (OpenAI format),
+    with the file it shows (backend/llm/images.py), so that later turns send it again.
+    """
     return {"type": "image_url",
-            "image_url": {"url": f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"}}
+            "image_url": {"url": f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"},
+            IMAGE_FILE_KEY: info}
 
 
-async def image_content(file_id: str) -> Optional[dict]:
+async def image_content(row: dict) -> Optional[dict]:
     """
     A stored image as a vision model gets it in a tool's result: the scaled image as an image_url
     part, or None for one that can't be prepared (file_store.image_for_model()).
     """
-    prepared = await asyncio.to_thread(file_store.image_for_model, file_id)
-    return _image_content(*prepared) if prepared else None
+    prepared = await asyncio.to_thread(file_store.image_for_model, row["file_id"])
+    if not prepared:
+        return None
+    info = {"id": row["file_id"], "name": file_store.file_name(row)}
+    if row.get("width") and row.get("height"):
+        info["width"], info["height"] = file_store.model_size(row["width"], row["height"])
+    return _image_content(*prepared, info)
 
 
 def seen_scaled(row: dict) -> str:
@@ -139,7 +149,9 @@ async def _read_region(row: dict, region, query: Optional[str], vision: bool) ->
     where = (f"{name}, the part from {_percent(left)}% to {_percent(right)}% of its width and {_percent(top)}% to "
              f"{_percent(bottom)}% of its height: {part.box[2] - part.box[0]}×{part.box[3] - part.box[1]} px{of}, {scale}.")
     if vision:
-        return ToolText(f"{where} It follows.", images=[_image_content(part.data, part.mime_type)])
+        info = {"id": row["file_id"], "name": name, "region": [left / 100, top / 100, right / 100, bottom / 100],
+                "width": part.width, "height": part.height}
+        return ToolText(f"{where} It follows.", images=[_image_content(part.data, part.mime_type, info)])
     from ..file_retrieval_service import get_file_retrieval_service
     label = ",".join(_percent(edge) for edge in (left, top, right, bottom))
     described = await get_file_retrieval_service().describe_image_part(row["file_id"], part.data, part.mime_type,
@@ -213,7 +225,7 @@ async def read_file(
     if region is not None:
         return await _read_region(row, region, query, vision)
     if file_store.file_type(row).startswith("image/") and vision:
-        image = await image_content(file_id)
+        image = await image_content(row)
         if image:
             closer = seen_scaled(row)
             if closer:

@@ -132,7 +132,7 @@ async def _file(found: web.Fetched, *, user_id: int, conversation_id: str, answe
     images: list[dict] = []
 
     if mime_type.startswith("image/"):
-        image = await file_tools.image_content(row["file_id"]) if vision else None
+        image = await file_tools.image_content(row) if vision else None
         if image:
             images.append(image)
             body = "The image follows." + file_tools.seen_scaled(row)
