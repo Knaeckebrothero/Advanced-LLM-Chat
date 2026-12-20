@@ -90,6 +90,8 @@ async def image_content(row: dict) -> Optional[dict]:
     info = {"id": row["file_id"], "name": file_store.file_name(row)}
     if row.get("width") and row.get("height"):
         info["width"], info["height"] = file_store.model_size(row["width"], row["height"])
+        if (info["width"], info["height"]) != (row["width"], row["height"]):
+            info["full_width"], info["full_height"] = row["width"], row["height"]
     return _image_content(*prepared, info)
 
 

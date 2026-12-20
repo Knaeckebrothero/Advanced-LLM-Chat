@@ -477,8 +477,10 @@ class ConversationHistoryBuilder:
         if not size:
             return None
         width, height = file_store.model_size(*size) if scale_uploads else size
-        return {"type": IMAGE_FILE_TYPE, IMAGE_FILE_KEY: {
-            "id": file_id, "name": name, "upload": True, "scaled": scale_uploads, "width": width, "height": height}}
+        info = {"id": file_id, "name": name, "upload": True, "scaled": scale_uploads, "width": width, "height": height}
+        if (width, height) != tuple(size):
+            info["full_width"], info["full_height"] = size
+        return {"type": IMAGE_FILE_TYPE, IMAGE_FILE_KEY: info}
 
     @staticmethod
     def _page_refs(file_id: str, name: str) -> List[dict]:

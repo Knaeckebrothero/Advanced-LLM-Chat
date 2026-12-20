@@ -332,7 +332,8 @@ async def _answer_parts(
         base_prompt, memory = _memory_prompt(
             with_mcp_servers(with_skills(build_system_prompt(persona_prompt_for_conversation(current_user, conversation),
                                                              tools, hide_definition,
-                                                             persona_auto_memory(current_user, conversation)), skills),
+                                                             persona_auto_memory(current_user, conversation),
+                                                             vision=config.supports_vision), skills),
                              toolset.servers, toolset.unavailable()),
             current_user, conversation, tools, hide)
     return AnswerParts(tools, history_builder, base_prompt, own_prompt,

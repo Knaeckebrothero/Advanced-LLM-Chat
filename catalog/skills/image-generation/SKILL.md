@@ -186,6 +186,7 @@ Before you show an image or say anything about how it turned out:
 
 1. **Open every image of the run** with `read_file`.
 2. **Check it against the request:** the subject, how many people, pose and action, the style, the composition, hands and faces, any text, and whatever the user asked for in particular.
+   - **Look closer where it matters.** You see the whole image scaled down, and faces, hands, eyes and small text are where image models fail and where a scaled-down view hides it. Look at them with `read_file(file="…", region={"left": …, "top": …, "right": …, "bottom": …})`, which shows that part on its own, at up to full resolution, with details the whole image hides (percent of the image's width and height): the face, the hands, any text. A face that takes a tenth of the image needs its own look.
 3. **When an image clearly misses** (a wrong count, broken anatomy, the subject missing, unreadable text), find the cause in the table below, fix it, and run once more; keep the seed if only a setting changed. Each run may ask the user to confirm the Buzz.
 4. **Show the images that pass,** placed in your answer as your instructions for files say. If none passes after the second run, show the best one, say plainly what is still wrong and what you would change, and ask before generating more.
 5. **Describe only what you saw,** never what the prompt asked for. Never call an image done or say it turned out well without having looked at it.
@@ -210,5 +211,6 @@ Fix one thing at a time, and keep the seed while comparing:
 ## 9. The same character in several images
 
 - Reuse one fixed description block word for word, the same checkpoint, and the same character LoRA at the same strength. For close variations, keep the seed too.
+- **Compare with the reference, not with your memory of it.** The images of this conversation stay in it, each named by its caption: before you call a new image consistent, look at it next to the reference image by name (face, hair, eyes, outfit, colours, build), closer with `region` where the details are small. If a note says the reference is left out, or it lives in the knowledge base, `read_file` shows it again. Name what differs and fix it in the next run.
 - Models that edit with reference images (Flux.2 Klein, Qwen-Image Edit) can keep a face or an outfit from an earlier image.
 - If you have the knowledge base tools, save a character's or a style's recipe as a note: the model's AIR, the LoRAs and strengths, the prompt block, the negative prompt, the seed and the settings. Then you can reproduce it in later conversations.

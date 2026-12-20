@@ -432,8 +432,8 @@ def file_tools(user_id: Optional[int] = None, conversation_id: Optional[str] = N
                         "description": "For images: the part to look closer at, to check details such as a face, "
                                        "hands or small text. Its edges in percent of the image's width (left, "
                                        "right) and height (top, bottom), from the top left corner, e.g. "
-                                       f"{tools.REGION_EXAMPLE} for the top right quarter. The smaller the part, "
-                                       "the larger you see it",
+                                       f"{tools.REGION_EXAMPLE} for the top right quarter. A part just around the "
+                                       "detail shows it best",
                         "properties": {
                             "left": {"type": "number", "description": "0 to 100"},
                             "top": {"type": "number", "description": "0 to 100"},

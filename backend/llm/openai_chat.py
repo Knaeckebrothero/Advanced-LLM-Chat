@@ -23,7 +23,7 @@ from .common import (
     ToolCall,
     split_think_tags,
 )
-from .images import sendable_part
+from .images import sendable_part, sendable_parts
 from .tools import ToolRegistry
 from .types import ModelConfig, Usage
 
@@ -81,8 +81,12 @@ def apply_extra_body(config: ModelConfig, kwargs: dict) -> dict:
 
 
 def _split_tool_content(content: list) -> tuple[str, list[dict]]:
-    """The text and the image parts of a tool result with images."""
-    parts = [sendable_part(part) for part in content if isinstance(part, dict)]
+    """
+    The text and the image parts of a tool result with images. The images keep where they come
+    from (images.py), so that each gets its caption where they are sent (prepare_messages()).
+    """
+    parts = [part if part.get("type") == "image_url" else sendable_part(part)
+             for part in content if isinstance(part, dict)]
     texts = [part.get("text", "") for part in parts if part.get("type") == "text"]
     images = [part for part in parts if part.get("type") == "image_url"]
     return "\n".join(text for text in texts if text), images
@@ -95,7 +99,8 @@ def prepare_messages(config: ModelConfig, messages: list[dict], system_prompt: O
 
     A tool message takes only text in this API. The images of a tool result (a
     content list, see tools.tool_message_content()) go into a user message
-    right after the tool results of that model call.
+    right after the tool results of that model call, each after the caption that
+    names its file (images.sendable_parts()): only their order ties them to the results.
     """
     prepared = []
     if system_prompt:
@@ -104,7 +109,8 @@ def prepare_messages(config: ModelConfig, messages: list[dict], system_prompt: O
 
     def flush_images():
         if pending_images:
-            prepared.append({"role": "user", "content": [{"type": "text", "text": TOOL_IMAGES_NOTE}, *pending_images]})
+            prepared.append({"role": "user", "content": [{"type": "text", "text": TOOL_IMAGES_NOTE},
+                                                         *sendable_parts(pending_images)]})
             pending_images.clear()
 
     for message in messages:
@@ -118,8 +124,8 @@ def prepare_messages(config: ModelConfig, messages: list[dict], system_prompt: O
         else:
             flush_images()
             if isinstance(clean.get("content"), list):
-                # Parts carry runtime-only keys too (where an image comes from, images.py)
-                clean["content"] = [sendable_part(part) for part in clean["content"]]
+                # Parts carry runtime-only keys too (where an image comes from, images.py); named images get a caption
+                clean["content"] = sendable_parts(clean["content"])
         prepared.append(clean)
     flush_images()
     return prepared
