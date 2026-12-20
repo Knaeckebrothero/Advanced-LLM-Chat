@@ -47,12 +47,38 @@ WEB_FETCH_PROMPT = ("Use web_fetch to read a page or to look at an image at a we
 # Added when the file tools are enabled (docs/files.md)
 FILE_ACCESS_PROMPT = """## Files:
 This conversation has its own files: what the user attached, and what your tools created in it (e.g. generated images). You only see the files of this conversation.
-- What the user attaches to their latest message is in that message. In later messages it appears as a placeholder like [Attachment: report.pdf (fileId: abc123) - 5 pages, PDF document].
+{attachments}
 - list_files() lists the conversation's files. Use it when the user refers to a file you can't find, e.g. an image from an earlier answer.
 - read_file(file="report.pdf") gives you a file's content; for an image, the image itself or a description of it. read_file(file="report.pdf", query="What is the revenue?") asks a question about a file you can't see yourself, read_file(file="report.pdf", pages=[1, 3]) reads some pages of a PDF.
-- A large image reaches you scaled down. To judge details (a face, hands, small text, sharpness), look closer at a part of it: read_file(file="fox-1.png", region={"left": 50, "top": 0, "right": 100, "bottom": 50}) gives its top right quarter, at up to the image's full resolution. The edges are percent of the image's width and height.
+{images}
 - To show a file to the user, place it in your answer as a Markdown image with the file's name as the address: ![A red fox in the snow](fox-1.png). It appears at that place in your text: an image as the picture, any other file as a card to open. Put it on a line of its own, next to what you say about it; several in a row appear side by side. An image a tool created is only a small preview for the user until you place it: place the ones worth looking at.
 Name a file by its name, or by its fileId when several have the same name. Only files of this conversation can be placed. The chat can't display images from web addresses: give those as links, never as Markdown images."""
+
+# What a model that sees images is told about them (docs/files.md, "Images in the history"): every image of
+# the conversation stays where it was sent, named by its caption (backend/llm/images.py), and it looks closer
+# before it claims a detail. Models rarely zoom on their own, and pushed for detail they make it up, so it says
+# when to look closer and that "I can't make it out" is an answer
+VISION_ATTACHMENTS = (
+    "- What the user attached stays in their message: images you see yourself, documents as their text. Every "
+    "image, also of a tool result, comes after a caption that names it, like [Image: fox-1.png, 4000×2667 px, you "
+    "see it at 1568×1045]. Refer to an image by that name, also when you compare two.")
+VISION_IMAGES = (
+    "- Images reach you scaled down, and fine detail is hard to see in them. Before you state something you can't "
+    "see clearly (small text, a count, hands, a face, whether it matches an earlier image), look closer: "
+    "read_file(file=\"fox-1.png\", region={\"left\": 50, \"top\": 0, \"right\": 100, \"bottom\": 50}) shows "
+    "its top right quarter on its own, at up to the image's full resolution, where you see details that the whole "
+    "image hides. The edges are percent of the image's width and height; a region just around the detail works best. If you still can't make it out, say so instead "
+    "of guessing. What an image shows wins over what was asked for or what you expected.\n"
+    "- Where a note says an image is left out, read_file shows it again.")
+# For a model that doesn't see images: they come as descriptions by a vision model (read_file)
+TEXT_ATTACHMENTS = (
+    "- What the user attached stays in their message: documents as their text, other files as a placeholder like "
+    "[Attachment: photo.jpg (fileId: abc123) - Image].")
+TEXT_IMAGES = (
+    "- You don't see images yourself: read_file gives you a description of one by a vision model. Ask it what "
+    "matters with query, and have a part looked at closer with region, e.g. read_file(file=\"fox-1.png\", "
+    "region={\"left\": 50, \"top\": 0, \"right\": 100, \"bottom\": 50}) for its top right quarter (the edges are "
+    "percent of the image's width and height). A description can be wrong: say what it says, not more.")
 
 # In its place for an agent that also has the knowledge base, whose notes keep files (docs/knowledge_base.md, "Files")
 _ONLY_CONVERSATION_FILES = "Only files of this conversation can be placed."
@@ -62,11 +88,16 @@ _ALSO_KEPT_FILES = ("Only files of this conversation and files that notes of you
 FILE_TOOL_NAMES = set(TOOL_GROUPS["files"])
 
 
-def file_access_prompt(with_knowledge_base: bool = False) -> str:
-    """The section on the conversation's files; with the knowledge base, it also names the files notes keep."""
+def file_access_prompt(with_knowledge_base: bool = False, vision: bool = True) -> str:
+    """
+    The section on the conversation's files, for a model that sees images (vision) or one that gets
+    descriptions of them; with the knowledge base, it also names the files notes keep.
+    """
+    prompt = FILE_ACCESS_PROMPT.format(attachments=VISION_ATTACHMENTS if vision else TEXT_ATTACHMENTS,
+                                       images=VISION_IMAGES if vision else TEXT_IMAGES)
     if not with_knowledge_base:
-        return FILE_ACCESS_PROMPT
-    return FILE_ACCESS_PROMPT.replace(_ONLY_CONVERSATION_FILES, _ALSO_KEPT_FILES)
+        return prompt
+    return prompt.replace(_ONLY_CONVERSATION_FILES, _ALSO_KEPT_FILES)
 
 # Added when the Neo4j knowledge graph tools are enabled
 GRAPH_PROMPT = """## Knowledge Graph:
@@ -224,6 +255,7 @@ def build_system_prompt(
     tools: Union[ToolRegistry, Iterable[str], None],
     hide_definition: Optional[str] = None,
     auto_memory: bool = True,
+    vision: bool = True,
 ) -> str:
     """
     Build the agent's system prompt.
@@ -234,6 +266,8 @@ def build_system_prompt(
         hide_definition: What the agent hides on its own (with hide_chat); the section is left out without it.
         auto_memory: The agent saves on its own (personas.auto_memory, persona_auto_memory()); off, the
             knowledge base and past chat sections tell it to save only when its prompt says so or the user asks.
+        vision: The model sees images (ModelConfig.supports_vision): the files section says how to look
+            at them; otherwise it says that they come as descriptions.
 
     Returns:
         The system prompt.
@@ -256,7 +290,7 @@ def build_system_prompt(
             tool_paragraph += " " + WEB_FETCH_PROMPT
         sections.append(tool_paragraph)
     if names & FILE_TOOL_NAMES:
-        sections.append(file_access_prompt(bool(names & KB_TOOL_NAMES)))
+        sections.append(file_access_prompt(bool(names & KB_TOOL_NAMES), vision))
     if names & GRAPH_TOOL_NAMES:
         sections.append(GRAPH_PROMPT)
     if names & KB_TOOL_NAMES:

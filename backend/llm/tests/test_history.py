@@ -27,6 +27,7 @@ import traceback
 
 from backend import config as settings
 from backend.config import DEFAULT_CONTEXT_WINDOW
+from backend.llm.images import CAPTION_TOKENS
 from backend.llm.prompts import INSTRUCTIONS_HEADING, with_instructions
 from backend.llm.smoke_test import _png
 from backend.llm.types import ModelConfig
@@ -343,7 +344,8 @@ async def test_uploads_are_scaled_for_the_model():
     entries, _ = await builder.build_entries("c", supports_vision=True)
     info = entries[0][1]["content"][1]["_file"]
     assert (info["width"], info["height"]) == (1568, 1045), info
-    assert entry_tokens(entries[0][1]) == estimate_tokens("A photo") + -(-1568 * 1045 // 750)
+    assert (info["full_width"], info["full_height"]) == (3000, 2000), info
+    assert entry_tokens(entries[0][1]) == estimate_tokens("A photo") + -(-1568 * 1045 // 750) + CAPTION_TOKENS
     messages, _ = await builder.build_history("c", supports_vision=True)
     from PIL import Image
     import base64, io
