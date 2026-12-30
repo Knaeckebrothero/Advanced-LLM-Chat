@@ -216,6 +216,45 @@ body.theme-initialized {
   }
 }
 
+// The search over all chats: always as high, so it doesn't jump while the results change; the whole
+// screen on a phone
+.chat-search-dialog-panel {
+  --chat-search-top: 12vh;
+  width: min(640px, calc(100vw - 24px));
+  height: min(600px, 76vh);
+
+  .mat-mdc-dialog-container {
+    --mdc-dialog-container-color: var(--theme-surface);
+    --mdc-dialog-container-shape: 16px;
+  }
+
+  .mat-mdc-dialog-surface {
+    overflow: hidden;
+    border: 1px solid var(--theme-border);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  }
+
+  @media (max-width: 600px) {
+    --chat-search-top: 0;
+    width: 100vw;
+    height: 100dvh;
+
+    .mat-mdc-dialog-container {
+      --mdc-dialog-container-shape: 0;
+    }
+
+    .mat-mdc-dialog-surface {
+      border: 0;
+      padding-top: env(safe-area-inset-top);
+    }
+  }
+}
+
+// The searched words in the message a search opened (src/app/chat-ui/found-message.ts)
+::highlight(chat-search) {
+  background-color: color-mix(in srgb, var(--theme-primary) 40%, transparent);
+}
+
 // Dialogs of the model catalog (persona values, catalog management)
 // The theme only emits Material color tokens, so the typography these dialogs need is set here
 .catalog-dialog-panel {

@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, HostListener, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NavigationEnd, Router } from '@angular/router';
 import { Conversation } from '../data/objects/conversation';
@@ -9,6 +9,7 @@ import { MatDialogModule } from '@angular/material/dialog';
 import { AuthService } from '../auth/auth.service';
 import { ChatStateService } from '../services/chat-state.service';
 import { FamilyModeService } from '../services/family-mode.service';
+import { ChatSearchService } from '../chat-search/chat-search.service';
 import { UIStateService } from '../services/ui-state.service';
 import { Observable, Subject, combineLatest } from 'rxjs';
 import { filter, map, shareReplay, startWith, takeUntil } from 'rxjs/operators';
@@ -73,8 +74,20 @@ export class SidebarComponent implements OnInit, OnDestroy {
     private settingsDialog: SettingsDialogService,
     private authService: AuthService,
     private translate: TranslateService,
-    private familyMode: FamilyModeService
+    private familyMode: FamilyModeService,
+    public chatSearch: ChatSearchService
   ) { }
+
+  /** The shortcut of the search, as this device's keyboard has it. */
+  readonly searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+
+  /** Ctrl+K (or ⌘K) searches the chats, on every page and with the sidebar closed. */
+  @HostListener('document:keydown', ['$event'])
+  onShortcut(event: KeyboardEvent): void {
+    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'k') return;
+    event.preventDefault();  // Firefox's search bar
+    this.chatSearch.open();
+  }
 
   /** Family mode is off on this device: the logo wears sunglasses. */
   showingHidden$: Observable<boolean> = combineLatest([this.familyMode.available$, this.familyMode.active$]).pipe(

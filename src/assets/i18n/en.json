@@ -18,6 +18,25 @@
     "close": "Close sidebar",
     "logoutConfirm": "Do you want to log out?"
   },
+  "chatSearch": {
+    "title": "Search chats",
+    "placeholder": "Search all chats",
+    "clear": "Clear the search",
+    "close": "Close the search",
+    "searching": "Searching",
+    "results": "Chats and messages found",
+    "recent": "Recent chats",
+    "user": "You",
+    "system": "System message",
+    "more": "Show {{count}} more matches",
+    "moreOne": "Show 1 more match",
+    "moreChats": "Only the chats with the newest matches are listed. Add a word to find older ones.",
+    "nothing": "Nothing found for “{{query}}”",
+    "nothingHint": "A message must contain every word. Put quotes around words that stand together.",
+    "onDevice": "The server can't be reached: only what this device has was searched.",
+    "failed": "The messages could not be searched.",
+    "messageGone": "The message isn't there any more."
+  },
   "Type your message...": "Type your message...",
   "composer": {
     "message": "Message",

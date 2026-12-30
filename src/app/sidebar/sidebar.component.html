@@ -29,6 +29,12 @@
     {{ 'New Chat' | translate }}
   </button>
 
+  <button class="nav-button search-button" (click)="chatSearch.open()" [attr.aria-keyshortcuts]="'Control+K Meta+K'">
+    <mat-icon aria-hidden="true">search</mat-icon>
+    <span>{{ 'chatSearch.title' | translate }}</span>
+    <kbd aria-hidden="true">{{ searchShortcut }}</kbd>
+  </button>
+
   <div class="conversation-list">
     <ng-container *ngFor="let label of ['Today', 'Last 7 Days', 'This Month', 'Older']">
       <ng-container *ngIf="groupedConversations[label]?.length">

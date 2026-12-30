@@ -22,7 +22,8 @@ from backend.models.conversation import (
 )
 from backend.models.conversation_file import ConversationFile
 from backend.models.message import ConversationSummary, MessageResponse
-from backend.services import answer_runs, conversation_file, side_chats
+from backend.services import answer_runs, chat_search, conversation_file, side_chats
+from backend.services.hidden_content import family_mode
 from backend.services.speech import runs as speech_runs
 from backend.services.story import runs as story_runs
 from backend.catalog.service import (
@@ -163,6 +164,60 @@ async def get_conversations(
         )
         response.status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         return ErrorResponse(error="Could not load the conversations")
+
+
+class ChatSearchHit(BaseModel):
+    """A message that matches a search."""
+
+    messageId: int
+    role: str
+    snippet: str
+
+
+class ChatSearchConversation(BaseModel):
+    """A chat with messages that match a search, its newest matches first."""
+
+    id: str
+    name: str
+    matches: int
+    hits: List[ChatSearchHit]
+
+
+class ChatSearchResponse(BaseModel):
+    conversations: List[ChatSearchConversation]
+    more: bool
+
+
+# No "async": the search may take seconds, so it runs in a thread and holds up nothing else
+@router.get("/conversations/search", response_model=ChatSearchResponse)
+def search_conversations(
+    q: str = Query(max_length=chat_search.QUERY_MAX_CHARS),
+    conversation: Optional[str] = Query(None),
+    hide: bool = Depends(family_mode),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Search the messages of the user's chats, for the sidebar's search (docs/chat_search.md).
+
+    :param q: The words a message must contain, all of them; text in quotes as it is.
+    :param conversation: Only this chat, with all its matches.
+    :raises HTTPException: 403 for guests, whose chats only their browser has; 503 if the
+        search takes too long.
+    """
+    if current_user.get("is_guest"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Guests' chats are searched in the browser",
+        )
+    try:
+        return chat_search.search(
+            current_user["user_id"], q, conversation_id=conversation, family_mode=hide
+        )
+    except chat_search.SearchTooSlow:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The search took too long. Add a longer word to it.",
+        )
 
 
 @router.get(

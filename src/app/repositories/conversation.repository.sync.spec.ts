@@ -106,6 +106,42 @@ describe('ConversationRepository - sync of messages', () => {
     expect(await localIds()).toEqual([USER, ANSWER, later]);
   });
 
+  it('loads back to an old message a search found, without a gap', async () => {
+    const ids = Array.from({ length: 130 }, (_, i) => USER + i * 1000);
+    server = ids.map(id => text(id, `Message ${id}`));
+    expect(await repository.syncConversation(conversationId)).toBe(true);
+    messageRequests = [];
+
+    expect(await repository.loadThrough(conversationId, ids[40])).toBeTrue();
+    expect(await localIds()).toEqual(ids.slice(10));  // The 20 of the sync, and two pages of 50
+    expect(messageRequests).toEqual([{ count: 50, beforeId: ids[110] }, { count: 50, beforeId: ids[60] }]);
+
+    // It has it now: nothing is asked
+    messageRequests = [];
+    expect(await repository.loadThrough(conversationId, ids[40])).toBeTrue();
+    expect(messageRequests).toEqual([]);
+  });
+
+  it('loads a found message of a chat this browser has no messages of, or has a gap in', async () => {
+    server = [text(USER, 'Hello'), answer(ANSWER, 'Hi there')];
+    expect(await repository.loadThrough(conversationId, USER)).toBeTrue();
+    expect(await localIds()).toEqual([USER, ANSWER]);
+
+    // Written on another device between two messages this browser has
+    server.push(text(ANSWER + 1000, 'In the gap'), text(ANSWER + 2000, 'Later'));
+    await dbService.saveMessage(Message.fromApiResponse(server[3]));
+    expect(await repository.loadThrough(conversationId, ANSWER + 1000)).toBeTrue();
+    expect(await localIds()).toEqual([USER, ANSWER, ANSWER + 1000, ANSWER + 2000]);
+  });
+
+  it('says when a found message is gone, or the server can not be asked', async () => {
+    server = [text(USER, 'Hello')];
+    expect(await repository.loadThrough(conversationId, USER - 5000)).toBeFalse();
+    duringRequest = async () => { throw new Error('offline'); };
+    expect(await repository.loadThrough(conversationId, USER + 5000)).toBeFalse();
+    expect(await localIds()).toEqual([USER]);
+  });
+
   it('writes nothing and leaves the chat alone when the server has what the browser has', async () => {
     // The browser's copies: its own message and the answer it streamed (keys in another order)
     await dbService.saveMessage(Message.createText(

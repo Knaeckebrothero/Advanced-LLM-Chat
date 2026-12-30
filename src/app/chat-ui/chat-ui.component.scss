@@ -91,16 +91,19 @@
   }
 }
 
-// The message the open side chat was forked from, and the one "Forked from" shows for a moment
+// The message the open side chat was forked from, the one "Forked from" shows for a moment, and the
+// one a search opened (docs/chat_search.md)
 app-chat-ui-message.side-chat-fork ::ng-deep .message-content-wrapper,
-app-chat-ui-message.side-chat-fork--flash ::ng-deep .message-content-wrapper {
+app-chat-ui-message.side-chat-fork--flash ::ng-deep .message-content-wrapper,
+app-chat-ui-message.found-message ::ng-deep .message-content-wrapper {
   border-radius: 14px;
   background-color: color-mix(in srgb, var(--theme-primary) 7%, transparent);
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--theme-primary) 7%, transparent);
   transition: background-color 0.3s ease, box-shadow 0.3s ease;
 }
 
-app-chat-ui-message.side-chat-fork--flash ::ng-deep .message-content-wrapper {
+app-chat-ui-message.side-chat-fork--flash ::ng-deep .message-content-wrapper,
+app-chat-ui-message.found-message ::ng-deep .message-content-wrapper {
   background-color: color-mix(in srgb, var(--theme-primary) 16%, transparent);
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--theme-primary) 16%, transparent);
 }

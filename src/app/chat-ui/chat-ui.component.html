@@ -32,6 +32,7 @@
           <app-chat-ui-message [message]="message"
                                [attr.data-message-id]="message.id"
                                [class.side-chat-fork]="side.forkId === message.id"
+                               [class.found-message]="flashedMessageId === message.id"
                                [attr.data-role]="message.roleName === 'user' ? 'user' : (message.roleName === 'system' ? 'system' : 'answer')"
                                [isLastAiMessage]="isLastAiMessage(message, i)"
                                (stepsExpanded)="onAgentStepsExpanded($event)"></app-chat-ui-message>

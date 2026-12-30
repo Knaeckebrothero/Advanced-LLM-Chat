@@ -29,6 +29,7 @@ import {
 } from '../data/models/catalog.model';
 import { IApiConversationCreate, IApiConversationUpdate, IConversationFile } from '../data/models/api.model';
 import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/models/conversation.model';
+import { IChatSearchResult } from '../data/models/chat-search.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
 import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
 import { IStory, IStoryBuilder, IStorySceneChange, IStorySource, IStoryStart } from '../data/models/story.model';
@@ -249,6 +250,17 @@ export class ApiService {
       console.error('Error requesting messages:', error);
       throw error;
     }
+  }
+
+  /** The user's messages that contain every word of the query, of all chats or of one (docs/chat_search.md). */
+  async searchConversations(query: string, conversationId?: string): Promise<IChatSearchResult> {
+    let params = new HttpParams().set('q', query);
+    if (conversationId) {
+      params = params.set('conversation', conversationId);
+    }
+    return lastValueFrom(
+      this.http.get<IChatSearchResult>(`${this.baseUrl}/api/conversations/search`, { ...this.getHttpOptions(), params })
+    );
   }
 
   /** Store a message on the server. Returns the id and time (seconds) the server gave it. */
