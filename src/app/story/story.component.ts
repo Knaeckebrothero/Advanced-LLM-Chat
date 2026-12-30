@@ -17,6 +17,7 @@ import { CatalogService } from '../services/catalog.service';
 import { ChatStateService } from '../services/chat-state.service';
 import { isReady, ListenService } from '../services/listen.service';
 import { StoryBuilderComponent } from './story-builder.component';
+import { StoryListenComponent } from './story-listen.component';
 import { StoryOpenerService } from './story-opener.service';
 import { StorySceneComponent } from './story-scene.component';
 import { about, errorKey, sceneScript } from './story-text';
@@ -40,15 +41,16 @@ interface IStep {
 
 /**
  * The story of a chat (docs/stories.md, route /story/:conversationId, loaded on demand): the steps
- * it is made in, its scenes to read, change and listen to, and beside them the chat with its
- * builder. The server makes it on its own; the page asks how far it is.
+ * it is made in, its scenes to read and change, as the last step the player of the whole story
+ * (?view=listen), and beside them the chat with its builder. The server makes it on its own; the
+ * page asks how far it is.
  */
 @Component({
   selector: 'app-story',
   standalone: true,
   imports: [
     AsyncPipe, FormsModule, MatButtonModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatSnackBarModule,
-    StoryBuilderComponent, StorySceneComponent, TranslateModule
+    StoryBuilderComponent, StoryListenComponent, StorySceneComponent, TranslateModule
   ],
   templateUrl: './story.component.html',
   styleUrls: ['./story.component.scss']
@@ -68,6 +70,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   notesOpen = false;
   notesDraft: string | null = null;
   titleDraft: string | null = null;
+  private atLastStep = false;
   creditsLeft: number | null = null;
   readonly errorKey = errorKey;
 
@@ -104,6 +107,7 @@ export class StoryComponent implements OnInit, OnDestroy {
       this.notesDraft = this.titleDraft = null;
       void this.load();
     }));
+    this.subscriptions.add(route.queryParamMap.subscribe(params => this.atLastStep = params.get('view') === 'listen'));
   }
 
   ngOnInit(): void {
@@ -252,12 +256,22 @@ export class StoryComponent implements OnInit, OnDestroy {
     if (!story.scenes.length || story.unjoined || story.scenes.some(scene => scene.error || scene.status === 'waiting')) return 'go_on';
     if (story.missing.characters && story.hasVoices) return 'voices';
     if (this.isListening) return 'pause';
-    return story.scenes.some(isReady) ? 'listen' : null;
+    return this.canHear ? 'listen' : null;
+  }
+
+  /** The last step is shown: the player, in place of the scenes. */
+  get listening(): boolean {
+    return this.atLastStep && this.canHear;
+  }
+
+  /** There is something to hear. */
+  get canHear(): boolean {
+    return !!this.story?.scenes.some(isReady);
   }
 
   /** Listening is possible besides the main button. */
   get canListen(): boolean {
-    return this.main !== 'listen' && this.main !== 'pause' && this.story!.scenes.some(isReady);
+    return this.main !== 'listen' && this.main !== 'pause' && this.canHear;
   }
 
   get isListening(): boolean {
@@ -342,7 +356,7 @@ export class StoryComponent implements OnInit, OnDestroy {
       case 'stop': void this.run(() => this.api.stopStory(id)); break;
       case 'go_on': void this.run(() => this.api.runStory(id, 'go_on')); break;
       case 'voices': void this.run(() => this.api.runStory(id, 'voices')); break;
-      case 'listen': this.listen.start(this.story!); break;
+      case 'listen': this.listenToAll(); break;
       case 'pause': this.listen.pause(); break;
     }
   }
@@ -364,8 +378,25 @@ export class StoryComponent implements OnInit, OnDestroy {
     this.sceneCards.find(card => card.scene.id === id)?.show();
   }
 
-  startListening(scene?: IStoryScene, offset = 0): void {
-    this.listen.start(this.story!, scene?.id, offset);
+  /** Hear a scene from a second on, where it is. */
+  startListening(scene: IStoryScene, offset: number): void {
+    this.listen.start(this.story!, scene.id, offset);
+  }
+
+  /** Hear the whole story, or go on where it was, at the last step. */
+  listenToAll(): void {
+    this.listen.start(this.story!);  // First, as it must be in the tap
+    this.showListening();
+  }
+
+  showListening(): void {
+    void this.router.navigate(['/story', this.conversationId], { queryParams: { view: 'listen' } });
+  }
+
+  /** @param notes Also open the notes for all of them. */
+  showScenes(notes = false): void {
+    if (notes && this.story!.notes) this.notesOpen = true;
+    if (this.listening) void this.router.navigate(['/story', this.conversationId]);
   }
 
   editNotes(): void {

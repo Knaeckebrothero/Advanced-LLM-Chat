@@ -1,5 +1,5 @@
 import { convertToParamMap } from '@angular/router';
-import { of } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
 import { shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
 import { IStory, IStoryScene } from '../data/models/story.model';
 import { StoryComponent } from './story.component';
@@ -10,6 +10,8 @@ describe('StoryComponent', () => {
   let page: StoryComponent;
   let api: jasmine.SpyObj<any>;
   let listen: any;
+  let router: jasmine.SpyObj<any>;
+  let query: BehaviorSubject<any>;
 
   const scene = (id: number, status: IStoryScene['status'], more: Partial<IStoryScene> = {}): IStoryScene => ({
     id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status, script: status === 'waiting' ? null : 'Ann: Hi.',
@@ -26,11 +28,13 @@ describe('StoryComponent', () => {
   beforeEach(() => {
     api = jasmine.createSpyObj('ApiService', ['getStory', 'getStoryCredits', 'runStory']);
     api.getStory.and.resolveTo(null);
-    listen = { conversationId: null, playing: false, waiting: false, update: () => undefined };
+    listen = { conversationId: null, playing: false, waiting: false, update: () => undefined, start: jasmine.createSpy('start') };
+    router = jasmine.createSpyObj('Router', ['navigate']);
+    query = new BehaviorSubject(convertToParamMap({}));
     const translate = { currentLang: 'en', instant: (key: string, params: object = {}) => [key, ...Object.values(params)].join(' ') };
     page = new StoryComponent(
-      { paramMap: of(convertToParamMap({ conversationId: 'c1' })) } as any, { getModel: () => undefined } as any, listen, api,
-      { conversations$: of([]), visibleConversations$: of([]) } as any, {} as any, {} as any, {} as any, translate as any
+      { paramMap: of(convertToParamMap({ conversationId: 'c1' })), queryParamMap: query } as any, { getModel: () => undefined } as any, listen, api,
+      { conversations$: of([]), visibleConversations$: of([]) } as any, {} as any, router, {} as any, translate as any
     );
   });
   afterEach(() => page.ngOnDestroy());
@@ -93,6 +97,21 @@ describe('StoryComponent', () => {
     const last = scene(1, 'voiced', { parts: [refused] });
     expect(show(story([last])).hint).toBe('story.hint.refused “Scene 1”');
     expect(page.problems).toEqual([last]);
+  });
+
+  it('has the player as its last step, once there is something to hear', () => {
+    query.next(convertToParamMap({ view: 'listen' }));
+    expect(show(story([scene(1, 'written'), scene(2, 'voicing', { duration: 5 })])).listening).toBeFalse();
+    expect(show(story([scene(1, 'written'), scene(2, 'voiced')])).listening).toBeTrue();
+    page.showScenes(true);
+    expect(router.navigate).toHaveBeenCalledOnceWith(['/story', 'c1']);
+    expect(page.notesOpen).toBeTrue();
+    query.next(convertToParamMap({}));
+    expect(page.listening).toBeFalse();
+
+    page.act();  // Listen
+    expect(listen.start).toHaveBeenCalledOnceWith(page.story);
+    expect(router.navigate).toHaveBeenCalledWith(['/story', 'c1'], { queryParams: { view: 'listen' } });
   });
 
   it('gives a character the same color in every scene', () => {

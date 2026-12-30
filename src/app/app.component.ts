@@ -24,6 +24,7 @@ export class AppComponent implements OnInit, OnDestroy {
   isChatPage = false;
   /** Translation key of the current page's name for the top bar; null for the app's name. */
   pageTitleKey: string | null = null;
+  private storyId: string | null = null;  // The conversation whose story is the current page
   /** The open conversation's name; null for a new chat. */
   readonly conversationTitle$: Observable<string | null>;
   private subscriptions = new Subscription();
@@ -109,10 +110,16 @@ export class AppComponent implements OnInit, OnDestroy {
     this.setViewportHeight();
   }
 
+  /** The current page is that of the story that is listened to: it has the player itself. */
+  get isListenPage(): boolean {
+    return !!this.storyId && this.storyId === this.listen.conversationId;
+  }
+
   /** The top bar's title for a page: the chat shows the conversation's name, the other pages their own. */
   private setPageTitle(url: string) {
     const path = url.split(/[?#]/)[0] || '/';
     this.isChatPage = path === '/';
+    this.storyId = path.match(/^\/story\/([^/]+)/)?.[1] ?? null;
     this.pageTitleKey = path.startsWith('/knowledge-base') ? 'knowledgeBase.title'
       : path.startsWith('/agents') ? 'Agents'
       : path === '/mcp' ? 'mcp.title'

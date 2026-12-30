@@ -1,6 +1,6 @@
 <div class="story-main">
   <header class="story-head">
-    <button mat-icon-button type="button" (click)="back()" [title]="'story.back' | translate" [attr.aria-label]="'story.back' | translate">
+    <button mat-icon-button type="button" (click)="listening ? showScenes() : back()" [title]="(listening ? 'story.backToScenes' : 'story.back') | translate" [attr.aria-label]="(listening ? 'story.backToScenes' : 'story.back') | translate">
       <mat-icon>arrow_back</mat-icon>
     </button>
     <div class="story-heading">
@@ -18,8 +18,20 @@
       <ol class="story-steps" [attr.aria-label]="'story.steps.title' | translate">
         @for (step of steps; track step.label; let i = $index) {
           <li [class]="'is-' + step.state" [attr.aria-current]="step.state === 'now' ? 'step' : null">
-            <span aria-hidden="true">{{ step.state === 'done' ? '✓' : i + 1 }}</span>
-            <b>{{ 'story.steps.' + step.label | translate }} {{ step.count }}</b>
+            <button type="button" (click)="showScenes(step.label === 'notes')">
+              <span aria-hidden="true">{{ step.state === 'done' ? '✓' : i + 1 }}</span>
+              <b>{{ 'story.steps.' + step.label | translate }} {{ step.count }}</b>
+            </button>
+          </li>
+        }
+        @if (story.hasVoices || canHear) {
+          <li class="story-step-listen" [class.is-now]="canHear" [class.is-shown]="listening">
+            <button type="button" [disabled]="!canHear" [attr.aria-current]="listening ? 'page' : null" (click)="showListening()">
+              <span aria-hidden="true">
+                @if (canHear) { <mat-icon>{{ isListening ? 'graphic_eq' : 'headphones' }}</mat-icon> } @else { {{ steps.length + 1 }} }
+              </span>
+              <b>{{ 'story.steps.listen' | translate }}</b>
+            </button>
           </li>
         }
       </ol>
@@ -51,7 +63,11 @@
     }
   </header>
 
-  <main class="story-scroll">
+  @if (story && listening) {
+    <app-story-listen role="main" class="story-listen" [story]="story"></app-story-listen>
+  }
+  <!-- Only hidden meanwhile: a scene may be open, or half edited -->
+  <main class="story-scroll" [hidden]="listening">
   <div class="story-page">
     @switch (state) {
       @case ('loading') {
@@ -91,7 +107,7 @@
                 <button mat-stroked-button type="button" (click)="showProblem()">{{ 'story.showIt' | translate }}</button>
               }
               @if (canListen) {
-                <button mat-stroked-button type="button" (click)="isListening ? listen.pause() : startListening()">
+                <button mat-stroked-button type="button" (click)="isListening ? listen.pause() : listenToAll()">
                   <mat-icon>{{ isListening ? 'pause' : 'play_arrow' }}</mat-icon>{{ (isListening ? 'speech.pause' : 'story.listen') | translate }}
                 </button>
               }
@@ -162,7 +178,7 @@
   <app-story-builder role="complementary" [attr.aria-label]="'story.builder.title' | translate" [story]="story"
     (closed)="showBuilder(false)" (acted)="refresh()"></app-story-builder>
 }
-@if (story && !wide && !builderOpen) {
+@if (story && !wide && !builderOpen && !listening) {
   <button mat-flat-button color="primary" type="button" class="story-ask" (click)="showBuilder(true)">
     <mat-icon>forum</mat-icon>{{ 'story.builder.title' | translate }}
   </button>

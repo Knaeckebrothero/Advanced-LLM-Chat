@@ -21,6 +21,7 @@ import { ConversationFilesDialogService } from '../../components/conversation-fi
 import { MatDialog } from '@angular/material/dialog';
 import { SideChatService } from '../../services/side-chat.service';
 import { StoryOpenerService } from '../../story/story-opener.service';
+import { fileNameOf } from '../../utils/download.util';
 import {
   DeleteConversationChoice, DeleteConversationDialogComponent, DeleteConversationDialogData
 } from './delete-conversation-dialog.component';
@@ -362,8 +363,7 @@ export class ConversationComponent implements OnInit, OnDestroy {
   }
 }
 
-/** The conversation's name as a file name, without the characters that file systems reject (also at the end). */
+/** The name of a conversation's exported file. */
 export function exportFileName(name: string): string {
-  const safe = name.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80).replace(/^[\s.]+|[\s.]+$/g, '');
-  return `${safe || 'conversation'}.json`;
+  return `${fileNameOf(name) || 'conversation'}.json`;
 }

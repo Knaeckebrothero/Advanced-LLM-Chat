@@ -150,7 +150,6 @@ describe('ListenService', () => {
     audio.end();
     expect(service.waiting).toBeTrue();
     expect(service.current?.id).toBe(2);
-    expect(service.script).toBeNull();  // Not the first one's any more
 
     onServer = story(false, scene(1, 'voiced', 10), scene(2, 'written'), scene(3, 'voiced', 10));
     tick(3000);

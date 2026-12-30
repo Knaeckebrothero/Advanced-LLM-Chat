@@ -8,7 +8,7 @@
   </app-sidebar>
 
   <div class="content-wrapper" [class.sidebar-open]="shell.sidebarOpen && showMenuIcon"
-    [class.no-sidebar]="!showMenuIcon" [class.listening]="showMenuIcon && !!listen.story">
+    [class.no-sidebar]="!showMenuIcon" [class.listening]="showMenuIcon && !!listen.story && !isListenPage">
     <!-- Top bar while the sidebar is hidden: always on phones, on wider screens when it is collapsed -->
     <header *ngIf="showMenuIcon" class="app-topbar">
       <button class="sidebar-toggle-btn" (click)="uiState.toggleSidebar()"
@@ -23,8 +23,8 @@
         <span class="app-topbar-title">{{ pageTitleKey ? (pageTitleKey | translate) : 'LLM Chat' }}</span>
       </ng-template>
     </header>
-    <!-- The story that is listened to (docs/stories.md), on every page -->
-    <app-listen-bar *ngIf="showMenuIcon"></app-listen-bar>
+    <!-- The story that is listened to (docs/stories.md), on every page but its own -->
+    <app-listen-bar *ngIf="showMenuIcon" [shown]="!isListenPage"></app-listen-bar>
     <router-outlet></router-outlet>
   </div>
 </div>

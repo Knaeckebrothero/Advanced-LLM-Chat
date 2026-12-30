@@ -1,0 +1,117 @@
+<div class="listen-text" #text>
+  <div class="listen-column">
+    @for (heard of scenes; track heard.scene.id) {
+      <section class="listen-scene" [class.listen-scene--now]="heard.scene.id === sceneId">
+        <h2>
+          <button type="button" class="listen-scene-row" [disabled]="!heard.ready" [class.is-now]="heard.scene.id === sceneId && line < 0"
+            [title]="heard.ready ? ('listen.fromHere' | translate) : ''" (click)="playFrom(heard.scene, 0)">
+            <span class="listen-number">{{ heard.scene.number }}</span>
+            <span class="listen-name">
+              <strong>{{ heard.scene.title }}</strong>
+              @if (heard.scene.place) {
+                <span>{{ heard.scene.place }}</span>
+              }
+            </span>
+            <span class="listen-length">
+              @if (heard.ready) {
+                {{ time(heard.scene.duration ?? 0) }}
+              } @else {
+                {{ (heard.scene.status === 'voicing' ? 'story.status.voicing' : 'listen.silent') | translate }}
+              }
+            </span>
+          </button>
+        </h2>
+        @if (heard.lines.length) {
+          <div class="listen-lines">
+            @for (entry of heard.lines; track $index) {
+              <p [class]="'speaker-' + entry.color" [class.is-narrator]="!entry.color" [class.is-silent]="entry.silent"
+                [class.is-now]="heard.scene.id === sceneId && $index === line" [class.jumps]="heard.ready && entry.start !== null"
+                (click)="playFrom(heard.scene, entry.start)">
+                @if (entry.named) {
+                  <strong>{{ entry.speaker }}</strong>
+                }
+                @for (part of entry.parts; track $index) {
+                  @if (part.tag) { <em>{{ part.text }}</em> } @else { <span>{{ part.text }}</span> }
+                }
+              </p>
+            }
+          </div>
+        }
+      </section>
+    }
+  </div>
+</div>
+
+<div class="player-dock">
+<section class="player" [attr.aria-label]="'listen.title' | translate">
+  <button type="button" class="player-now" [disabled]="!sceneId" [title]="sceneId ? ('listen.open' | translate) : ''" (click)="showCurrent()">
+    <strong>{{ current?.title || story.title || ('story.title' | translate) }}</strong>
+    <span role="status">
+      @if (mine && listen.failure && !listen.playing) {
+        {{ 'speech.errors.' + listen.failure | translate }}
+      } @else if (mine && listen.waiting) {
+        {{ (current?.status === 'voicing' ? 'listen.making' : 'speech.scriptLoading') | translate }}
+      } @else if (current) {
+        {{ 'listen.scene' | translate: { number: current.number, count: story.scenes.length } }}
+      }
+      @if (readyCount < story.scenes.length) {
+        @if (current) { · }
+        {{ 'listen.progress' | translate: { ready: readyCount, count: story.scenes.length } }}
+      }
+    </span>
+  </button>
+  <div class="player-line">
+    <span>{{ time(played) }}</span>
+    <div class="player-seek" [style.--played]="part(played)">
+      <input type="range" min="0" [max]="total || 1" step="1" [value]="played" [disabled]="!total"
+        (input)="drag($event)" (change)="seek($event)"
+        [attr.aria-label]="'speech.position' | translate" [attr.aria-valuetext]="time(played) + ' / ' + time(total)">
+      @for (heard of scenes; track heard.scene.id) {
+        @if (heard.ready && heard.start) {
+          <i aria-hidden="true" [style.--at]="part(heard.start)"></i>
+        }
+      }
+    </div>
+    <span>{{ time(total) }}</span>
+  </div>
+  <div class="player-controls">
+    <button type="button" class="player-rate" (click)="nextRate()" [title]="'speech.rate' | translate"
+      [attr.aria-label]="('speech.rate' | translate) + ': ' + rate + '×'">{{ rate }}×</button>
+    <div>
+      <button mat-icon-button type="button" [disabled]="!mine" (click)="step(-1)"
+        [title]="'listen.previous' | translate" [attr.aria-label]="'listen.previous' | translate">
+        <mat-icon>skip_previous</mat-icon>
+      </button>
+      <button mat-icon-button type="button" [disabled]="!mine" (click)="skip(-10)"
+        [title]="'speech.back' | translate" [attr.aria-label]="'speech.back' | translate">
+        <mat-icon>replay_10</mat-icon>
+      </button>
+      <button mat-icon-button type="button" class="player-play" (click)="toggle()"
+        [attr.aria-label]="(mine && (listen.playing || listen.waiting) ? 'speech.pause' : 'speech.play') | translate">
+        @if (mine && listen.waiting) {
+          <mat-spinner diameter="26" strokeWidth="3"></mat-spinner>
+        } @else {
+          <mat-icon>{{ mine && listen.playing ? 'pause' : 'play_arrow' }}</mat-icon>
+        }
+      </button>
+      <button mat-icon-button type="button" [disabled]="!mine" (click)="skip(10)"
+        [title]="'speech.forward' | translate" [attr.aria-label]="'speech.forward' | translate">
+        <mat-icon>forward_10</mat-icon>
+      </button>
+      <button mat-icon-button type="button" [disabled]="!nextIsReady" (click)="step(1)"
+        [title]="'listen.next' | translate" [attr.aria-label]="'listen.next' | translate">
+        <mat-icon>skip_next</mat-icon>
+      </button>
+    </div>
+    @let downloadText = (readyCount < story.scenes.length ? 'listen.downloadReady' : 'listen.download') | translate: { ready: readyCount, count: story.scenes.length };
+    <button mat-icon-button type="button" class="player-download" [disabled]="saving || !readyCount" (click)="download()"
+      [title]="downloadText" [attr.aria-label]="downloadText">
+      @if (saving) {
+        <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
+      } @else {
+        <mat-icon>download</mat-icon>
+      }
+    </button>
+  </div>
+</section>
+</div>
