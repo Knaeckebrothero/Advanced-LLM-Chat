@@ -174,8 +174,8 @@
   </main>
 </div>
 
-@if (story && builderOpen) {
-  <app-story-builder role="complementary" [attr.aria-label]="'story.builder.title' | translate" [story]="story"
+@if (story && builderUsed) {
+  <app-story-builder role="complementary" [style.display]="builderOpen ? null : 'none'" [attr.aria-label]="'story.builder.title' | translate" [story]="story"
     (closed)="showBuilder(false)" (acted)="refresh()"></app-story-builder>
 }
 @if (story && !wide && !builderOpen && !listening) {

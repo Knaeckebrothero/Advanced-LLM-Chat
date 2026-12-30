@@ -66,6 +66,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   error = '';
   busy = false;  // A change is on its way
   builderOpen = false;  // Beside the story, or on a phone a sheet over it
+  builderUsed = false;  // Closed again it stays there unseen, with what is typed or waits to be sent
   wide = false;
   notesOpen = false;
   notesDraft: string | null = null;
@@ -82,7 +83,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   private media = window.matchMedia(WIDE);
   private onMedia = () => {
     this.wide = this.media.matches;
-    this.builderOpen = this.wide && !localStorage.getItem(BUILDER_CLOSED_KEY);
+    this.openBuilder(this.wide && !localStorage.getItem(BUILDER_CLOSED_KEY));
   };
   private onVisible = () => {
     if (!document.hidden) void this.refresh();
@@ -421,17 +422,22 @@ export class StoryComponent implements OnInit, OnDestroy {
 
   /** Open or close the builder; beside the story it stays so on this device. */
   showBuilder(open: boolean): void {
-    this.builderOpen = open;
+    this.openBuilder(open);
     if (!this.wide) return;
     if (open) localStorage.removeItem(BUILDER_CLOSED_KEY);
     else localStorage.setItem(BUILDER_CLOSED_KEY, '1');
   }
 
+  private openBuilder(open: boolean): void {
+    this.builderOpen = open;
+    this.builderUsed ||= open;
+  }
+
   /** Ask the builder about a scene: a key under story.builder. */
   ask(scene: IStoryScene, key: string): void {
-    this.builderOpen = true;
+    this.openBuilder(true);
     const text = this.translate.instant(`story.builder.${key}`, { number: scene.number, title: scene.title });
-    setTimeout(() => void this.builder?.send(text));  // Once it is there
+    setTimeout(() => void this.builder?.ask(text));  // Once it is there
   }
 
   async deleteStory(): Promise<void> {

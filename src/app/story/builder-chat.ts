@@ -48,6 +48,7 @@ export class BuilderChat {
   /** Send a message and have it answered. One the server doesn't take stays, marked "Not sent". */
   async send(text: string, files: FilePreview[] = []): Promise<void> {
     const api = this.deps.apiService;
+    await this.answers.stopped;
     await uploadPending(files, api);
     const message: MessageWithSyncStatus = Message.createText(
       { id: Message.localId(), conversationId: this.id, roleName: 'user', time: new Date() }, text, files);

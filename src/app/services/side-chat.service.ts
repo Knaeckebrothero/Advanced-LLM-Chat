@@ -81,6 +81,9 @@ export class SideChatService implements OnDestroy {
     distinctUntilChanged()
   );
 
+  /** What is typed in the composers of side chats that aren't shown now, by their key in the panel. */
+  readonly drafts = new Map<string, string>();
+
   // The side chat's answer: started here, or followed while it is written
   private answers = new AnswerFollower(
     {
@@ -282,6 +285,7 @@ export class SideChatService implements OnDestroy {
     const state = this.state$.getValue();
     const content = text.trim();
     if (!state || state.view !== 'chat' || (!content && !files.length) || this.answers.isStreaming$.getValue()) return;
+    await this.answers.stopped;
 
     let sideId = state.sideId;
     if (!sideId) {

@@ -1,6 +1,6 @@
 # The story's agent: from start to finish
 
-**Status: designed and researched on 2026-12-30, nothing of it is built.** What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
+**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). Of the [work packages](#work-packages), 1 is built but for one point, the others aren't.** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
 
 ## Goal
 
@@ -55,7 +55,7 @@ A chat is retold as an audio play on a page of its own, and an agent sits beside
 | Q12 | What makes a play good? | A short core that professionals agree on, and two checklists | Q12 [P] | Answered |
 | Q13 | Why would the draft fail? | By its order: more power before a way back | Q13 [V] | Answered, taken over |
 | Q14 | How is it proven? | Tests with a fake voice service, twelve tasks for the real agent, and ten blind pairs for the owner's ear | Q14 | Answered |
-| – | Who may hear the story, when to ask before spending, and four more | – | – | [Decisions for the owner](#decisions-for-the-owner) |
+| – | Who may hear the story, when to ask before spending, and four more | – | – | [Decided by the owner](#decided-by-the-owner) |
 
 ## The design
 
@@ -84,7 +84,7 @@ No tool opens a place for the user: the agent writes a link, as it does for file
 - **Pieces of about a minute,** cut at lines, with a neighbouring line on each side. Places come from the voice service's line starts, since the model's own times drift by up to 2 seconds. [M]
 - **It never changes anything.** A finding is a reason for a proposal. What it found is kept with the take, so asking again costs nothing.
 - **A refusal is a result:** "not checked", with the scene. It isn't tried again in other words.
-- **Off until the user picks a listening model** in the settings, which name the provider ([decision 2](#decisions-for-the-owner)).
+- **A switch per model says who may listen** ("Understands audio" on the Agents page, `llm_models.supports_audio`, off until an admin turns it on; [decision 2](#decided-by-the-owner)). The model of the builder's chat listens if it has the switch. If it hasn't, the agent says so and names the models that have it, and no audio is sent.
 
 ### Speak again (takes)
 
@@ -97,10 +97,10 @@ No tool opens a place for the user: the agent writes a link, as it does for file
 
 ### Money: the server asks, once
 
-- `story_voice` compares the price with what the agent may spend without asking in this story ([decision 3](#decisions-for-the-owner)). Within it, it works. Above it, it stores a proposal (which scenes or lines, minutes, credits) and returns "the user has to say yes, end your answer".
+- `story_voice` compares the price with what the agent may spend without asking in this story: `STORY_CREDITS_WITHOUT_ASKING` in the `.env`, 1,000 without it ([decision 3](#decided-by-the-owner)). Within it, it works. Above it, it stores a proposal (which scenes or lines, minutes, credits) and returns "the user has to say yes, end your answer".
 - The proposal is a card in the builder's chat with **Make the voices** and **No**. It belongs to the story and not to the answer: it doesn't block, survives a restart and is the same on another device. Writing something else ("only scene 3") simply leads to a new one.
 - The page's own buttons ask nothing new: they show the price already.
-- Rewording after a refusal counts against the same amount, and after the second refusal of the same place the agent asks.
+- **After a refusal nothing is sent again by itself** ([decision 4](#decided-by-the-owner)). The page and the agent show the error, and the user and the agent talk about what to do: other words, another voice, the narrator, or leaving it out. What they agree on counts against the same amount.
 
 ### A way back (versions)
 
@@ -155,8 +155,7 @@ No model, no other service, shown in `story_read` and used before anything is pa
 | `backend/llm/openai_responses.py` | `_request()`: the system prompt as the first `developer` message. `_input_content()`: a branch for `input_audio`, to `audio_url` with a data URL |
 | `backend/llm/openai_chat.py`, `anthropic_chat.py` | An audio part that can't be sent becomes a note, never nothing. Today a tool's audio is dropped by all three adapters, at most with a line in the log |
 | `backend/llm/agent_loop.py` | The tool record also when the answer is stopped. `complete()` is used as it is |
-| `backend/catalog/`, `schema.sql` | `llm_models.supports_audio` **without a default** and in `FILLED_COLUMNS`: with `DEFAULT FALSE`, models that exist would stay deaf |
-| `backend/catalog/resolver.py` | `resolve_listening_model()`, like `resolve_speech_model()` but without a fallback; `user_settings.listening_model_id` |
+| `backend/catalog/`, `src/app/catalog-admin/`, `schema.sql` | The switch per model, `llm_models.supports_audio`, **without a default** and in `FILLED_COLUMNS`: with `DEFAULT FALSE`, models that exist would stay deaf |
 | `backend/services/story/voices.py` | `split_part()`; takes in `plan_scene()` and `make_part()`; `settings()` reads the story's cast, and is the only place that has to |
 | `backend/services/story/runs.py` | `_tidy_files()` keeps the audio of takes and versions; `edit_script()` and `undo()` with `expected=`; Stop; refusals by text for the whole story |
 | `backend/services/story/versions.py`, `listen.py` | **New:** save, go back; cut the audio, ask, compare |
@@ -188,17 +187,17 @@ Each is of use on its own and can be released alone.
 
 | # | What | Gate |
 |---|---|---|
-| **1. Repairs** | Astra's system prompt into the cache; the price; `remove`; Stop ends the voices too; a message written during an answer is kept (builder and side chats); the record of a stopped answer | `run_all`, `story_test`, `side_chats_test`, `background_answers_test`; the second turn of a real chat with GPT-6.3 Astra reads its system prompt from the cache; the credits billed for one real part are within 10 % of those shown |
+| **1. Repairs** (built 2026-12-30, but for the record of a stopped answer, which goes with package 2) | Astra's system prompt into the cache; the price; `remove`; Stop ends the voices too; a message written during an answer is kept (builder and side chats); the record of a stopped answer | `run_all`, `story_test`, `side_chats_test`, `background_answers_test`; the second turn of a real chat with GPT-6.3 Astra reads its system prompt from the cache; the credits billed for one real part are within 10 % of those shown |
 | **2. A way back** | Versions, going back, `expected=` with a 409 on the page, refusals by text (`story_takes` with only those) | `test_versions`: a turn merges scenes, changes notes and voices; going back gives the same state with all files and **no request to the voice service**; a scene the user edited afterwards stays. `test_conflict`. The version before starts on this database, plays the story, edits and deletes it |
 | **3. Speak again** | Takes, one line, neighbours, free checks, price and proposal | `test_takes` with a fake voice service whose audio differs by text, voice and take; a refused text is never sent twice in any way. Real: the owner listens to three spliced lines and hears no joint |
-| **4. It listens** | `supports_audio`, the listening model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. No listening model set: no request with audio at all |
+| **4. It listens** | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
 | **5. The page and the agent** | Marks, the note with the message, the line's menu also on the phone, links | A clickable mockup of the phone first, seen by the owner. "This one is too loud" while listening changes the right line in 3 of 3, and "go through my marks" only the marked ones |
 | **6. Voices per story** | `stories.speech`, `story_cast`, the page's cast | `test_cast`: only parts with that voice become missing; the price is shown before |
 | **7. From start to finish** | What is good in both prompts, the order of work, progress, long answers | The twelve tasks of Q14: nothing that must not happen in any of the 36 runs, the right end state in 2 of 3 per task. The owner prefers the new way in 7 of 8 blind pairs, or in 12 of 16 after a second round |
 
 Before package 7, ten requests to a roleplay agent as the builder: does it stay out of its role? If not, the builder answers itself and gets the agent's knowledge base and memory without its prompt.
 
-Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 either and changes nothing in a story, so it can come first if the owner wants the agent to listen soon ([decision 1](#decisions-for-the-owner)).
+Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 either and changes nothing in a story, but the owner wants all of it, in this order ([decision 1](#decided-by-the-owner)).
 
 ## What can go wrong
 
@@ -207,12 +206,12 @@ Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 eit
 | The listener invents a fault, and a good line is lost | It reports only. A new take is added, never put in place without the old one |
 | The agent asks "which is better?" until something wins | Both orders, "no clear difference" as an answer, a new take only for a named fault or the user's wish |
 | It spends in a loop | The amount per story in the server, the proposal, Stop |
-| Refused texts pile up, and the account is at risk (the service counts attempts, Q7 E56 [P]) | Refusals by text for the whole story; after the second one at the same place the agent asks |
+| Refused texts pile up, and the account is at risk (the service counts attempts, Q7 E56 [P]) | Refusals by text for the whole story; nothing is sent again before the user has agreed |
 | The user and the agent change the same scene | `expected=`; the page shows both texts, the tool says "read it again" |
 | Going back removes the user's own work | Scenes the user changed since stay, the present is kept first |
 | The agent says "done" and it isn't | The tools answer from the story as it is afterwards and with what changed, not from what was asked. The prompt has it say if it heard the audio or only read the text |
 | Another voice for a main character makes most of the play missing | The parts and the price before the change |
-| The private story goes to one more company without the user knowing | Off by default, the provider named in the setting, a line in the chat at the first use in a story |
+| The private story goes to one more company without the user knowing | The switch is off by default and says what it means; only the model the user picked for the chat listens, so no other company gets the story |
 | The listener refuses an explicit scene | "Not checked", shown as such. Not tried yet how often [I] |
 | Another listening model hears worse | `supports_audio` is set only for models that passed the check of package 4 |
 | A line that overlaps another can't be cut out cleanly [I] | The whole part is spoken again when there is no gap before or after the line |
@@ -242,16 +241,20 @@ Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 eit
 | **Only buttons** (Speak again, marks, going back), no more for the agent | The nearest simple one, and better for every fault the user can name (Q9). It loses where the user can't say what is wrong, where the text is at fault, or in twenty places at once. Packages 2 and 3 are of use alone, so if the agent then goes unused, the rest can wait |
 | Doing nothing | Right for a story that is heard once. The owner wants to make something great of it |
 
-## Decisions for the owner
+## Decided by the owner
 
-| # | Decision | Options | Recommendation | Why | What would settle it |
-|---|---|---|---|---|---|
-| 1 | What comes first after the repairs? | (a) way back → speak again → listening; (b) listening at once | (a) | An agent that hears a fault but can't have the line spoken again can only reword it. (b) is harmless, as listening changes nothing | The owner's wish |
-| 2 | Who may hear the story? | (a) GPT-6.3 Astra at OpenAI; (b) Gemini 4 over Cortecs in the EU; (c) only a model at home; off until picked in every case | Off until picked, and (a) as the suggestion | Best measured. OpenAI keeps inputs up to 30 days and doesn't forbid fiction between adults. Google's rules on explicit content are the strictest (Q5, section 8). Models at home weren't tried | A try with an explicit scene, and with a small Gemma 4 |
-| 3 | What may the agent spend without asking? | (a) nothing; (b) an amount per story; (c) anything | (b), 1,000 credits, about 20 cents or 2:45 minutes of speech; every larger job asks once | Repairs of single lines go on without a question, a whole play doesn't | A few weeks of use |
-| 4 | May a refused text be sent again with another voice? | (a) never; (b) once, by the user's own tap; (c) as today, freely | (b) | Some voices are checked more strictly than others (Q7 E48), but every attempt counts for the service | – |
-| 5 | Who may change the voices of a story? | (a) admins; (b) everybody for their own story, from the account's voices; (c) also new ones from the shared library | (b) | The cast is part of the play. New voices go into the account that all users share, so they stay with admins | – |
-| 6 | What does **Regenerate** do when the answer has changed the story? | (a) works on from there; (b) goes back first | (b), unless the user changed something since; then it asks | Another try should start where the first one did | – |
+On 2026-12-30, after the research. The options and the reasons for the recommendations are in this file's version `95fd7f3`.
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | What comes after the repairs? | Everything, in the order recommended: way back, speak again, listening, then the rest |
+| 2 | Who may hear the story? | A switch per model that says it understands audio. Recommended had been a listening model that the user picks in the settings. With the switch the model of the chat listens itself, and nobody else |
+| 3 | What may the agent spend without asking? | An amount per story, set in the `.env`, 1,000 credits without it. Every larger job asks once |
+| 4 | May a refused text be sent again with another voice? | Never by itself. The refusal shows its error, and the user talks with the agent about what to do, which can be another voice or another text |
+| 5 | Who may change a story's voices? | Everybody for their own story, from the account's voices |
+| 6 | Does **Regenerate** take back what the answer changed? | Yes. If the user changed something since, it asks first |
+
+Still open: how a listener takes an explicit scene. OpenAI keeps inputs up to 30 days and doesn't forbid fiction between adults (Q5, section 8), but it wasn't tried.
 
 ## Out of scope
 
@@ -270,7 +273,7 @@ Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 eit
 8. "A transcript against the script" (Proposal): left out, it hides wrong names. [M] probe E10
 9. "A skill … so that any agent can use it" (Proposal): a skill reaches only agents an admin gave it to, and is often not loaded. [V] [skills.md](skills.md)
 10. "Proposals before what costs money or replaces much" (Proposal): only for what costs money. The rest can be taken back once there are versions.
-11. In [stories.md](stories.md), "0.22 credits per character": 0.40, measured with two requests and equal to the service's list price of $0.08 per 1,000 characters. The 0.22 was measured earlier the same day; why it was lower isn't known, so the first real story after the change should be checked. The voices of an hour cost about 21,600 credits, most of a month of its smallest plan. [M] probe E26, [P] Q7 E52
+11. In [stories.md](stories.md), "0.22 credits per character": 0.40, measured with two requests and equal to the service's list price of $0.08 per 1,000 characters. Two more requests through the app's own code gave the same (227 characters 91 credits, 123 characters 49). Why 0.22 was measured earlier the same day isn't known. The voices of an hour cost about 21,600 credits, most of a month of its smallest plan. [M] probe E26, [P] Q7 E52
 
 ## Where the reports disagreed
 
@@ -280,18 +283,18 @@ Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 eit
 - **A check without a model: build it (Q8, Q10) or not (Q13).** Split: the free and certain ones, but no transcript. The probe showed that the listener finds more.
 - **A tool's wait: one minute (Q13) or four (Q11).** Four, as the provider's cache lives five and the text of nine scenes takes about 100 seconds.
 - **The craft as a skill (Q11, Q12) or in the prompt (Q13).** In the prompt, for the reasons above.
-- **Listening early (Q14) or last (Q13).** After the way back and takes, but free to move: decision 1.
+- **Listening early (Q14) or last (Q13).** After the way back and takes: decision 1.
 - **Suggestions in the empty chat (Q9) or none.** None: the owner had them removed ([stories.md](stories.md)).
 
 ## Side-findings
 
 Not part of this design. Those marked **checked** were read again in the code or measured, the others are as the reports say.
 
-- **Checked:** every chat with GPT-6.3 Astra pays its whole system prompt again with every model call, since it goes as `instructions` (Q1, Q11, Q13; probe E27; OpenAI's caching guide). In package 1.
-- **Checked:** the price shown before the voices is too low by almost half (probe E26). In package 1.
-- **Checked:** text typed while an answer is written is lost in the builder's chat; the side chat panel has the same pattern (Q3, Q13). In package 1.
+- **Checked:** every chat with GPT-6.3 Astra pays its whole system prompt again with every model call, since it goes as `instructions` (Q1, Q11, Q13; probe E27; OpenAI's caching guide). Repaired.
+- **Checked:** the price shown before the voices was too low by almost half (probe E26). Repaired.
+- **Checked:** text typed while an answer is written is lost in the builder's chat; the side chat panel had the same pattern (Q3, Q13). Repaired.
 - `MAX_REFUSED` counts per run, so an agent that rewords can collect more refusals (Q13). In package 2.
-- The notes say three scenes get voices at once, but `ElevenLabs.PARALLEL` is 2 (**checked**; Q4).
+- The notes say three scenes get voices at once, but `ElevenLabs.PARALLEL` is 2 (**checked**; Q4). Now both are 2, or a third part would wait there and be sent after a Stop.
 - `whisper-1`, the default for voice messages, ends on 2027-02-26 (Q8). OpenAI's `tts-1` models end on 2027-01-06 (Q5).
 - Voice messages send `OPENAI_API_KEY` to whatever address `WHISPER_BASE_URL` names (Q4).
 - `requirements.txt` takes any `openai` from 2.14 on; the newest is a major version further (Q1).

@@ -12,10 +12,12 @@ from typing import Callable, Optional
 
 from backend.database import db
 from backend.llm.tools import Tool, ToolError, ToolInputError
+from backend.services import answer_runs
 from backend.services.speech.script import parse_script
 from backend.services.story import prompts, runs, voices
 from backend.services.story import state as states
 from backend.services.story.transcript import Transcript
+from backend.services.story.transcript import bounds as places
 
 # How long a tool waits for the story's task; it goes on after that
 WAIT_SECONDS = 900
@@ -141,12 +143,78 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
             said.append("")
         return "\n".join(said).strip()
 
+    def named(scenes: list[dict]) -> str:
+        return ", ".join(f"{scene['number']}. {scene['title']}" for scene in scenes)
+
+    def cuts_of(story: dict, scenes: list[dict]) -> list[prompts.SceneCut]:
+        """The new list of scenes, checked."""
+        if story["step"] == "cut":
+            raise ToolError("The chat is just being cut into scenes. Try again soon.")
+        transcript = Transcript.load(conversation_id)
+        cuts: list[prompts.SceneCut] = []
+        for number, scene in enumerate(scenes, 1):
+            first = transcript.find(str(scene.get("first") or ""))
+            last = transcript.find_end(str(scene.get("last") or ""))
+            if first is None or last is None or first.place > last.place:
+                raise ToolInputError(
+                    f"Scene {number}: first and last have to be paragraphs of the chat, such as 4.1 and 6.3."
+                )
+            if cuts and first.place <= cuts[-1].last:
+                raise ToolInputError(
+                    f"Scene {number} begins before scene {number - 1} ends."
+                )
+            cuts.append(
+                prompts.SceneCut(
+                    first.place,
+                    last.place,
+                    str(scene.get("title") or f"Scene {number}")[:80],
+                    str(scene.get("place") or "")[:120],
+                    str(scene.get("happens") or "")[:300],
+                    scene.get("goesOn"),
+                )
+            )
+        return cuts
+
+    def going(
+        story: dict, cuts: list[prompts.SceneCut], remove: list[int]
+    ) -> list[dict]:
+        """
+        The scenes whose text and voices go with the new list. There is no way back from that, so
+        each has to be named in remove: a scene that was only forgotten, or whose bounds were
+        copied wrongly, would be lost without a word.
+        """
+        named_ones = {scene_of(story, number)["number"] for number in remove}
+        bounds = {(cut.first, cut.last) for cut in cuts}
+        rows = db.get_story_scenes(conversation_id)
+        stay = {row["id"] for row in rows if places(row) in bounds}
+        written = {row["id"] for row in rows if row["script"]}
+        kept = [s for s in story["scenes"] if s["id"] in stay]
+        gone = [s for s in story["scenes"] if s["id"] in written - stay]
+        wrong = [scene for scene in kept if scene["number"] in named_ones]
+        if wrong:
+            raise ToolInputError(
+                f"In remove, but still in the list with the same bounds: {named(wrong)}. Nothing was changed."
+            )
+        missing = [scene for scene in gone if scene["number"] not in named_ones]
+        if missing:
+            raise ToolInputError(
+                f"These scenes would lose their text and voices for good: {named(missing)}. The list has no scene "
+                "with the same first and last paragraph. If one should stay, put it in the list with its bounds as "
+                "they are. If it should go, or be merged, split or cut elsewhere, name its number in remove. "
+                "Nothing was changed."
+            )
+        return gone
+
     async def change(
         title: Optional[str] = None,
         notes: Optional[str] = None,
         scenes: Optional[list[dict]] = None,
+        remove: Optional[list[int]] = None,
     ) -> str:
         story, said = load(), []
+        # Checked before anything is changed
+        cuts = cuts_of(story, scenes) if scenes else []
+        gone = going(story, cuts, remove or []) if scenes else []
         if title and title.strip():
             db.update_story(conversation_id, title=title.strip()[:120])
             said.append("The title is changed.")
@@ -157,35 +225,10 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                 "written stay as they are until story_write."
             )
         if scenes:
-            if story["step"] == "cut":
-                raise ToolError(
-                    "The chat is just being cut into scenes. Try again soon."
-                )
-            transcript = Transcript.load(conversation_id)
-            cuts = []
-            for number, scene in enumerate(scenes, 1):
-                first = transcript.find(str(scene.get("first") or ""))
-                last = transcript.find_end(str(scene.get("last") or ""))
-                if first is None or last is None or first.place > last.place:
-                    raise ToolInputError(
-                        f"Scene {number}: first and last have to be paragraphs of the chat, such as 4.1 and 6.3."
-                    )
-                if cuts and first.place <= cuts[-1].last:
-                    raise ToolInputError(
-                        f"Scene {number} begins before scene {number - 1} ends."
-                    )
-                cuts.append(
-                    prompts.SceneCut(
-                        first.place,
-                        last.place,
-                        str(scene.get("title") or f"Scene {number}")[:80],
-                        str(scene.get("place") or "")[:120],
-                        str(scene.get("happens") or "")[:300],
-                        scene.get("goesOn"),
-                    )
-                )
             new = runs.set_cut(conversation_id, cuts)
             said.append(f"The story has {len(cuts)} scenes now.")
+            if gone:
+                said.append(f"Gone, with their text and voices: {named(gone)}.")
             joining = load()["unjoined"]
             if new or joining:
                 runs.start(conversation_id, user)
@@ -248,12 +291,19 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
             raise ToolError(PROBLEMS["unavailable"].capitalize() + ".")
         numbers = scenes or [scene["number"] for scene in story["scenes"]]
         ids = [scene_of(story, n)["id"] for n in numbers]
-        runs.want_voices(conversation_id, ids)
+        asked = runs.want_voices(conversation_id, ids)
         runs.start(conversation_id, user)
         busy = (states.WAITING, states.WRITING, states.VOICING)
-        story = await wait_until(
-            lambda s: all(s["scenes"][n - 1]["status"] not in busy for n in numbers)
-        )
+        try:
+            story = await wait_until(
+                lambda s: all(s["scenes"][n - 1]["status"] not in busy for n in numbers)
+            )
+        except asyncio.CancelledError:
+            # Stop in the chat: what this answer asked for costs money. What the user started on the
+            # page goes on, and a restart of the server only interrupts the voices
+            if not answer_runs.server_closing():
+                runs.unwant_voices(conversation_id, asked)
+            raise
         return outcome(story, numbers)
 
     number = {"type": "integer", "description": "The scene's number, from 1"}
@@ -342,7 +392,8 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                 "Change the title, the notes for all scenes, or the list of scenes. scenes is the whole new list in "
                 "order, also with those that stay: this is how you merge, split, move the bounds of, rename or delete "
                 "scenes. A scene whose first and last paragraph stay the same keeps its script and voices, the others "
-                "are written, and you get how that went. If goesOn changes, only the end of the scene before and the "
+                "are written, and you get how that went. Every scene that doesn't stay loses its script and voices for "
+                "good, so its number has to be in remove. If goesOn changes, only the end of the scene before and the "
                 "start of the scene are written anew: use it when a scene should or shouldn't have an introduction."
             ),
             parameters={
@@ -385,6 +436,10 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                             },
                             "required": ["first", "last", "title", "place", "happens"],
                         },
+                    },
+                    "remove": {
+                        **numbers,
+                        "description": "With scenes: the numbers, as they are now, of the scenes that don't stay, because they are deleted, merged, split or get other bounds",
                     },
                 },
                 "required": [],

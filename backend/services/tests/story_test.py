@@ -322,7 +322,7 @@ async def test_story():
         assert not base.speech.requests and parts(first) == ["none"], first
         assert story["missing"]["characters"] > 100, story["missing"]
         assert story["missing"]["credits"] == round(
-            story["missing"]["characters"] * 0.22
+            story["missing"]["characters"] * 0.4
         )
 
         # Every request begins with the same chat, for the provider's cache
@@ -1030,22 +1030,40 @@ async def test_builder():
         )
         assert "written, with its voices, 0:02" in results[-1], results
 
-        # Both scenes as one: the last bounds are new, so it is written
+        # A list without the second scene, forgotten or with a bound copied wrongly: nothing changes
+        before, had = await browser.story(conversation), files(conversation)
         scenes = [
             {
                 "first": "1.1",
-                "last": "4.1",
+                "last": last,
                 "title": "One Night",
                 "place": "Lighthouse",
                 "happens": "All",
             }
+            for last in ("2.1", "4.1")
         ]
+        for wrong, named in (
+            ({"scenes": scenes[:1]}, "for good: 2. The Lamp."),
+            ({"scenes": scenes[1:]}, "for good: 1. On the Stairs, 2. The Lamp."),
+            ({"scenes": scenes[1:], "remove": [1]}, "for good: 2. The Lamp."),
+            ({"scenes": scenes[:1], "remove": [1, 2]}, "bounds: 1. On the Stairs."),
+            ({"scenes": scenes[1:], "remove": [3]}, "There is no scene 3"),
+        ):
+            results, _ = await ask(
+                "Change it", calls("story_change", {**wrong, "title": "Lost"})
+            )
+            assert named in results[-1], (wrong, results)
+            assert await browser.story(conversation) == before, wrong
+        assert files(conversation) == had and had, had
+
+        # Both scenes as one: the last bounds are new, so it is written
+        scenes = scenes[1:]
+        merge = {"scenes": scenes, "remove": [1, 2], "title": "Night"}
         results, _ = await ask(
-            "Merge them",
-            calls("story_change", {"scenes": scenes, "title": "Night"}),
-            ONE + "\n" + TWO,
+            "Merge them", calls("story_change", merge), ONE + "\n" + TWO
         )
         assert "The story has 1 scenes now." in results[-1], results
+        assert "voices: 1. On the Stairs, 2. The Lamp." in results[-1], results
         story = await browser.story(conversation)
         assert story["title"] == "Night" and len(story["scenes"]) == 1, story
         assert story["scenes"][0]["script"] == ONE + "\n" + TWO, story
@@ -1108,6 +1126,75 @@ async def test_builder():
         assert await browser.story(conversation) is None
         assert base.db.get_conversation_by_id(builder) is None
         assert base.db.get_conversation_by_id(conversation) is not None
+
+
+async def test_stop_in_the_chat():
+    """Stop in the builder's chat: the voices the answer asked for end, those of the page go on."""
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        for scene in story["scenes"]:
+            story = await browser.change(
+                conversation, scene, script=lines(12, scene["title"])
+            )
+        assert [parts(scene) for scene in story["scenes"]] == [["none"] * 3] * 2, story
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+
+        async def stopped_while(sent: int, scenes: list[int]) -> dict:
+            """Has the builder make voices and stops it while the service speaks."""
+            rewrites(calls("story_voice", {"scenes": scenes}))
+            await browser.call(
+                "POST",
+                "/api/message/send",
+                json={
+                    "conversationId": builder,
+                    "roleName": "user",
+                    "type": "text",
+                    "content": "Speak it",
+                },
+            )
+            answer = asyncio.create_task(
+                browser.call(
+                    "POST",
+                    "/api/message/stream-generate",
+                    json={"conversationId": builder, "modelId": writer()},
+                )
+            )
+            for _ in range(300):
+                if len(base.speech.requests) >= sent and all(
+                    scene["voice"]
+                    for scene in base.db.get_story_scenes(conversation)[: max(scenes)]
+                ):
+                    break
+                await asyncio.sleep(0.02)
+            assert len(base.speech.requests) == sent, len(base.speech.requests)
+            response = await browser.call(
+                "POST", "/api/message/stop", json={"conversationId": builder}
+            )
+            assert response.json()["stopped"], response.text
+            await answer
+            base.speech.hold.set()
+            return await browser.settled(conversation)
+
+        # Both scenes: what the service was speaking is kept, and nothing else is sent
+        base.speech.requests.clear()
+        base.speech.hold.clear()
+        story = await stopped_while(2, [1, 2])
+        assert len(base.speech.requests) == 2, len(base.speech.requests)
+        assert [parts(s) for s in story["scenes"]] == [["ready", "none", "none"]] * 2
+        assert statuses(story) == ["written"] * 2 and not story["error"], story
+
+        # The page has the first scene made already, the builder is asked for both
+        base.speech.requests.clear()
+        base.speech.hold.clear()
+        ids = [scene["id"] for scene in story["scenes"]]
+        await browser.story(
+            conversation, "POST", "/run", json={"what": "voices", "scenes": ids[:1]}
+        )
+        story = await stopped_while(1, [1, 2])
+        assert parts(story["scenes"][0]) == ["ready"] * 3, story
+        assert parts(story["scenes"][1]) == ["ready", "none", "none"], story
 
 
 async def test_stop_restart_delete():
@@ -1225,6 +1312,7 @@ TESTS = [
     test_voices_refuse,
     test_new_messages,
     test_builder,
+    test_stop_in_the_chat,
     test_stop_restart_delete,
     test_who,
 ]

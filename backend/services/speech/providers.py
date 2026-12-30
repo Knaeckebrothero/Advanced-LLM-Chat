@@ -221,8 +221,9 @@ class ElevenLabs(Provider):
     id = "elevenlabs"
     name = "ElevenLabs"
     acts = True
-    # Measured with this model on 2026-12-30. A voice with a higher rate costs more
-    credits_per_char = 0.22
+    # Billed for this model on 2026-12-30, tags included, as its list price says. A voice with a
+    # higher rate costs more
+    credits_per_char = 0.40
     default_voice = "JBFqnCBsd6RMkjVDRZzb"  # George, a storyteller every account has
 
     # "Keep the total at or below 2,000 characters per request for reliable generation"

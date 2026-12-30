@@ -6,8 +6,8 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { BehaviorSubject, combineLatest, Observable, Subscription } from 'rxjs';
-import { map, shareReplay } from 'rxjs/operators';
+import { BehaviorSubject, combineLatest, firstValueFrom, Observable, Subscription } from 'rxjs';
+import { filter, map, shareReplay } from 'rxjs/operators';
 import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
 import { ChatUiInputfieldComponent } from '../chat-ui/chat-ui-inputfield/chat-ui-inputfield.component';
 import { ChatUiMessageComponent } from '../chat-ui/chat-ui-message/chat-ui-message.component';
@@ -52,6 +52,7 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   /** The builder did something: the story may be another one. */
   @Output() acted = new EventEmitter<void>();
   @ViewChild('talk') private talk?: ElementRef<HTMLElement>;
+  @ViewChild(ChatUiInputfieldComponent) private composer?: ChatUiInputfieldComponent;
 
   chat: BuilderChat | null = null;
   error: string | null = null;  // The chat couldn't be opened
@@ -127,8 +128,18 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
 
   // Writing
 
-  /** Say something to the builder. */
-  async send(text: string, files: FilePreview[] = []): Promise<void> {
+  /** It takes no message now: the composer keeps what is sent until it does. */
+  get busy(): boolean {
+    return this.sending || this.transcribing || this.isStreaming;
+  }
+
+  /** Say something to the builder, after what it is doing now. */
+  ask(text: string): void {
+    if (this.busy) this.composer?.queue(text);
+    else void this.send(text);
+  }
+
+  private async send(text: string, files: FilePreview[] = []): Promise<void> {
     text = text.trim();
     if ((!text && !files.length) || this.sending || this.isStreaming) return;
     this.sending = true;
@@ -145,7 +156,6 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   }
 
   onMessageSent(text: string): void {
-    if (this.sending || this.isStreaming) return;
     const files = this.pendingFiles;
     this.pendingFiles = [];
     void this.send(text, files);
@@ -161,6 +171,8 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
     if (this.transcribing) return;
     this.transcribing = true;
     const transcript = await transcriptOf(voice);
+    // An answer may have begun while it was recorded
+    if (this.chat) await firstValueFrom(this.chat.answers.isStreaming$.pipe(filter(writing => !writing)));
     this.transcribing = false;
     await this.send(transcript, [voice]);
   }

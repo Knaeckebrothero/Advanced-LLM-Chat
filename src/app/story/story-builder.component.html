@@ -31,7 +31,7 @@
       <p class="side-panel__transcribing" role="status">{{ 'sideChat.transcribing' | translate }}</p>
     }
     <app-chat-ui-inputfield [ownDrops]="true" placeholderKey="story.builder.placeholder" [externalFiles]="pendingFiles"
-      [isMobile]="uiState.isMobile" [isStreaming]="isStreaming" (messageSent)="onMessageSent($event)"
+      [isMobile]="uiState.isMobile" [isStreaming]="isStreaming" [busy]="busy" (messageSent)="onMessageSent($event)"
       (filesSelected)="onFilesSelected($event)" (stopRequested)="chat?.stop()">
       @if (chat) {
         <app-model-picker composerTools [source]="this"></app-model-picker>

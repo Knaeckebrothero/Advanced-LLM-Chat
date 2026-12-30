@@ -82,6 +82,9 @@
     </textarea>
   </div>
 
+  <!-- A message that waits for the end of an answer -->
+  <p class="queued-note" role="status" *ngIf="sendQueued && !uploading && !isRecording">{{ 'composer.sendsAfterAnswer' | translate }}</p>
+
   <!-- Voice recording info area (shown during recording) -->
   <div class="voice-recording-info" *ngIf="isRecording">
     <!-- Cancel recording button -->
@@ -174,14 +177,14 @@
         class="action-button send-button"
         (click)="sendMessage()"
         [class.is-queued]="sendQueued"
-        [attr.aria-label]="(sendQueued ? 'composer.sendsAfterUpload' : 'composer.send') | translate"
-        [matTooltip]="(sendQueued ? 'composer.sendsAfterUpload' : 'composer.send') | translate">
+        [attr.aria-label]="sendLabel | translate"
+        [matTooltip]="sendLabel | translate">
         <mat-icon>{{ sendQueued ? 'schedule_send' : 'send' }}</mat-icon>
       </button>
 
-      <!-- Stop button when AI is streaming -->
+      <!-- Stop button when AI is streaming; also beside a message that waits, which goes out then -->
       <button
-        *ngIf="!hasContent && isStreaming"
+        *ngIf="(!hasContent || sendQueued) && isStreaming"
         mat-icon-button
         class="action-button stop-button"
         (click)="stopRequested.emit()"
