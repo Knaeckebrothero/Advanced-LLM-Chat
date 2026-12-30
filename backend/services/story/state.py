@@ -153,6 +153,8 @@ def state(conversation_id: str) -> Optional[dict]:
             else 0
         ),
         "messages": len(transcript.messages),
+        # Scenes that were written without each other, and don't lead over to each other yet
+        "unjoined": len(runs.open_seams(rows)),
         "hasVoices": provider is not None,
         "missing": {
             "characters": missing,

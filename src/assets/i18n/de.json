@@ -1169,6 +1169,7 @@
       "scenes": "Szenen",
       "notes": "Notizen",
       "text": "Text",
+      "join": "Übergänge",
       "voices": "Stimmen"
     },
     "main": {
@@ -1184,6 +1185,9 @@
       "extend": "Die neuen Nachrichten werden in Szenen geteilt.",
       "notes": "{{count}} Szenen gefunden. Jetzt wird notiert, was jede von ihnen wissen muss.",
       "write": "Szene {{number}} von {{count}} wird geschrieben. Die fertigen kannst du schon lesen, oder du schließt die App.",
+      "writeAll": "{{count}} Szenen werden gleichzeitig geschrieben. Du kannst die App schließen, es läuft weiter.",
+      "writeOthers": "Die Szenen werden geschrieben, {{ready}} von {{count}} sind fertig. Die kannst du schon lesen, oder du schließt die App.",
+      "join": "Ende und Anfang der Szenen werden aufeinander abgestimmt, damit eine zur nächsten führt. Du kannst die App schließen.",
       "firstVoices": "Die Stimmen werden erstellt. Du kannst die App schließen, es läuft weiter.",
       "voices": "Die Stimmen werden erstellt, {{ready}} von {{count}} Szenen sind fertig. Die kannst du schon anhören, oder du schließt die App.",
       "oneFailed": "„{{title}}“ wurde nicht geschrieben.",

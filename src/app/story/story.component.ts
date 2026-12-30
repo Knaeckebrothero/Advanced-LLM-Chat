@@ -212,7 +212,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   // What is shown
 
   get steps(): IStep[] {
-    const { scenes, notes, step, running } = this.story!;
+    const { scenes, notes, step, running, unjoined } = this.story!;
     const written = scenes.filter(scene => scene.script && scene.status !== 'waiting' && scene.status !== 'writing').length;
     const voiced = scenes.filter(scene => scene.status === 'voiced').length;
     const all = scenes.length;
@@ -222,6 +222,8 @@ export class StoryComponent implements OnInit, OnDestroy {
       { label: 'scenes', state: now('cut') ? 'now' : state(all > 0, false) },
       { label: 'notes', state: state(!!notes, now('notes')) },
       { label: 'text', state: state(all > 0 && written === all, now('write')), count: all && written < all ? `${written}/${all}` : '' },
+      // A single scene has no other one to lead over to
+      ...(all === 1 ? [] : [{ label: 'join', state: state(all > 0 && written === all && !unjoined, now('join')) }]),
       ...(this.story!.hasVoices ? [{
         label: 'voices', state: state(all > 0 && voiced === all, now('voices')),
         count: voiced && voiced < all ? `${voiced}/${all}` : ''
@@ -242,7 +244,7 @@ export class StoryComponent implements OnInit, OnDestroy {
     const story = this.story!;
     if (story.running) return 'stop';
     if (story.error && !['refused_often'].includes(story.error) && !this.onlyVoicesMissing) return 'go_on';
-    if (!story.scenes.length || story.scenes.some(scene => scene.error || scene.status === 'waiting')) return 'go_on';
+    if (!story.scenes.length || story.unjoined || story.scenes.some(scene => scene.error || scene.status === 'waiting')) return 'go_on';
     if (story.missing.characters && story.hasVoices) return 'voices';
     if (this.isListening) return 'pause';
     return story.scenes.some(isReady) ? 'listen' : null;
@@ -258,8 +260,8 @@ export class StoryComponent implements OnInit, OnDestroy {
   }
 
   private get onlyVoicesMissing(): boolean {
-    const { scenes, notes } = this.story!;
-    return !!notes && scenes.length > 0 && scenes.every(scene => scene.script && !scene.error && scene.status !== 'waiting');
+    const { scenes, notes, unjoined } = this.story!;
+    return !!notes && !unjoined && scenes.length > 0 && scenes.every(scene => scene.script && !scene.error && scene.status !== 'waiting');
   }
 
   /** What happens, or what comes next. */
@@ -268,10 +270,14 @@ export class StoryComponent implements OnInit, OnDestroy {
     const say = (key: string, params = {}) => this.translate.instant(`story.hint.${key}`, params) as string;
     const count = story.scenes.length;
     if (story.running) {
-      const at = story.scenes.find(scene => scene.status === (story.step === 'voices' ? 'voicing' : 'writing'));
       switch (story.step) {
         case 'notes': return say('notes', { count });
-        case 'write': return say('write', { number: at?.number ?? '', count });
+        case 'write': {
+          const open = story.scenes.filter(scene => scene.status === 'waiting' || scene.status === 'writing');
+          if (open.length === 1) return say('write', { number: open[0].number, count });
+          return say(open.length < count ? 'writeOthers' : 'writeAll', { ready: count - open.length, count });
+        }
+        case 'join': return say('join');
         case 'voices': {
           const ready = story.scenes.filter(isReady).length;
           return say(ready ? 'voices' : 'firstVoices', { ready, count });
@@ -283,7 +289,7 @@ export class StoryComponent implements OnInit, OnDestroy {
     if (story.error) return this.translate.instant(errorKey(story.error));
     const failed = story.scenes.filter(scene => scene.error);
     if (failed.length) return say(failed.length === 1 ? 'oneFailed' : 'someFailed', { title: failed[0].title, count: failed.length });
-    if (story.scenes.some(scene => scene.status === 'waiting')) return say('stopped');
+    if (story.unjoined || story.scenes.some(scene => scene.status === 'waiting')) return say('stopped');
     if (!story.hasVoices) return say('noVoices');
     if (story.missing.characters) return this.costs(story);
     if (this.problems.length) return say('refused', { titles: this.problemTitles });

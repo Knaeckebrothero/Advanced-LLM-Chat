@@ -1169,6 +1169,7 @@
       "scenes": "Scenes",
       "notes": "Notes",
       "text": "Text",
+      "join": "Transitions",
       "voices": "Voices"
     },
     "main": {
@@ -1184,6 +1185,9 @@
       "extend": "Cutting the new messages into scenes.",
       "notes": "Found {{count}} scenes. Now writing down what each of them has to know.",
       "write": "Writing scene {{number}} of {{count}}. You can read the finished ones, or close the app.",
+      "writeAll": "Writing {{count}} scenes at the same time. You can close the app, it goes on.",
+      "writeOthers": "Writing the scenes, {{ready}} of {{count}} are ready. You can already read those, or close the app.",
+      "join": "Writing the ends and beginnings of the scenes together, so that one leads to the next. You can close the app.",
       "firstVoices": "Making the voices. You can close the app, it goes on.",
       "voices": "Making the voices, {{ready}} of {{count}} scenes are ready. You can already listen to those, or close the app.",
       "oneFailed": "“{{title}}” wasn't written.",
