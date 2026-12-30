@@ -27,7 +27,13 @@ from backend.database import db
 from backend.services import answer_runs
 from backend.services.speech import audio, providers
 from backend.services.speech.providers import Provider, SpeechError, VoiceLine
-from backend.services.speech.script import NARRATOR, Line, write_script
+from backend.services.speech.script import (
+    NARRATOR,
+    USER,
+    Line,
+    Player,
+    write_script,
+)
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +49,9 @@ class SpeechRun:
     task: Optional[asyncio.Task] = None
     part: int = 0  # Parts that are spoken
     parts: int = 0
+    for_chat: bool = (
+        False  # Made because somebody listens to the whole chat (listen.py)
+    )
     begun: float = field(default_factory=time.monotonic)
 
 
@@ -93,7 +102,25 @@ def _state(row: dict) -> Optional[dict]:
         "duration": row["duration"],
         "error": error if status == "failed" else None,
         "madeAt": int(row["updated_at"].timestamp() * 1000),
+        "forChat": run.for_chat if run else False,
     }
+
+
+async def wait_for(message_id: int) -> None:
+    """Until the speech of a message isn't being made any more, however that ends."""
+    run = _runs.get(message_id)
+    if run and run.task:
+        await asyncio.wait({run.task})
+
+
+async def read_audio(conversation_id: str, message_id: int) -> bytes:
+    """The finished speech; one from before audio.standard() is brought into that format."""
+    path = audio_path(conversation_id, message_id)
+    data = path.read_bytes()
+    plain = await audio.standard(data)
+    if plain != data and path.is_file():
+        path.write_bytes(plain)
+    return plain
 
 
 def state(message_id: int) -> Optional[dict]:
@@ -127,12 +154,19 @@ def script(conversation_id: str, message_id: int) -> Optional[dict]:
 # =========================================================================
 
 
-def _speech_settings(conversation_id: str) -> dict:
+def speech_settings(conversation_id: str) -> dict:
     """How the conversation's agent is read aloud (personas.speech); {} without an agent."""
     conversation = db.get_conversation_by_id(conversation_id)
     persona_id = (conversation or {}).get("persona_id")
     persona = db.get_persona_by_id(persona_id) if persona_id is not None else None
     return (persona or {}).get("speech") or {}
+
+
+def _members(settings: dict) -> list[dict]:
+    """The agent's cast, with the user's character (by the name USER if it has none)."""
+    members = [m for m in settings.get("cast") or [] if m["name"].strip()]
+    user = settings.get("user") or {}
+    return [*members, {**user, "name": (user.get("name") or "").strip() or USER}]
 
 
 def _cast_voice(name: str, cast: dict[str, str]) -> Optional[str]:
@@ -145,20 +179,29 @@ def _cast_voice(name: str, cast: dict[str, str]) -> Optional[str]:
 
 
 async def give_voices(
-    lines: list[Line], settings: dict, provider: Provider, voice: str
+    lines: list[Line],
+    settings: dict,
+    provider: Provider,
+    voice: str,
+    by_user: bool = False,
 ) -> list[VoiceLine]:
     """
     Every line with the voice that says it. In roleplay mode the agent's voice is the narrator's;
     a character outside the cast gets a voice picked from its name, so it keeps it in every message.
+
+    :param by_user: A message of the user: with one voice per message, theirs is another one.
     """
-    if settings.get("mode") != "roleplay":
-        return [VoiceLine(voice, line.text, n) for n, line in enumerate(lines)]
     # Voices belong to a provider: if the agent's isn't set up any more, its voices don't count
     own = provider.id == settings.get("provider")
+    if settings.get("mode") != "roleplay":
+        if by_user:
+            theirs = (settings.get("user") or {}).get("voice") if own else None
+            voice = theirs or await provider.voice_for_stranger(USER, None, {voice})
+        return [VoiceLine(voice, line.text, n) for n, line in enumerate(lines)]
     cast = {
         member["name"].strip().casefold(): member["voice"]
-        for member in settings.get("cast") or []
-        if own and member.get("voice") and member["name"].strip()
+        for member in _members(settings)
+        if own and member.get("voice")
     }
     others = (settings.get("otherVoices") or {}) if own else {}
     kinds = {line.speaker.casefold(): line.kind for line in lines if line.kind}
@@ -225,6 +268,7 @@ class SpeechPlan:
     user: dict
     script: Optional[dict]  # What an earlier try left
     ask_chat: Optional[Callable[[str], Awaitable[str]]]  # The chat's model, see plan()
+    player: Optional[Player]  # The user, if they wrote the message
 
 
 def plan(
@@ -253,7 +297,7 @@ def plan(
         raise SpeechError("empty")
     if len(text) > max_chars(user):
         raise SpeechError("too_long")
-    settings = _speech_settings(conversation_id)
+    settings = speech_settings(conversation_id)
     chosen = providers.choose(settings.get("provider"), settings.get("voice"))
     if chosen is None:
         raise SpeechError("unavailable")
@@ -268,10 +312,24 @@ def plan(
         user,
         (earlier or {}).get("script"),
         ask_chat,
+        _player(message, conversation_id, settings),
     )
 
 
-def start(planned: SpeechPlan) -> dict:
+def _player(message: dict, conversation_id: str, settings: dict) -> Optional[Player]:
+    """The user's part, if the message is theirs."""
+    if message.get("roleName") != "user":
+        return None
+    before = [
+        earlier
+        for earlier in db.get_newest_messages(conversation_id, 5, message["id"])
+        if earlier["roleName"] != "system"
+    ]
+    name = ((settings.get("user") or {}).get("name") or "").strip()
+    return Player(name or None, message_text(before[-1]) if before else "")
+
+
+def start(planned: SpeechPlan, for_chat: bool = False) -> dict:
     """Start making the speech, in place of an earlier one; its state."""
     message_id, conversation_id = planned.message_id, planned.conversation_id
     forget(conversation_id, message_id)
@@ -282,11 +340,17 @@ def start(planned: SpeechPlan) -> dict:
         planned.provider.id,
         script=planned.script,
     )
-    run = SpeechRun(message_id, conversation_id)
+    run = SpeechRun(message_id, conversation_id, for_chat=for_chat)
     _runs[message_id] = run
     run.task = asyncio.create_task(_make(run, planned), name=f"speech-{message_id}")
     answer_runs.wait_at_shutdown(run.task)
     return state(message_id)
+
+
+def leave_out(conversation_id: str, message_id: int, error: str) -> None:
+    """Keep that a message can't be read, for a chat that is read as a whole."""
+    db.save_message_speech(message_id, conversation_id, "failed", None)
+    db.update_message_speech(message_id, error=error)
 
 
 async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
@@ -303,7 +367,13 @@ async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
         lines = [_line(line) for line in script["lines"]]
         if not lines:
             raise SpeechError("empty")
-        voiced = await give_voices(lines, planned.settings, provider, planned.voice)
+        voiced = await give_voices(
+            lines,
+            planned.settings,
+            provider,
+            planned.voice,
+            planned.player is not None,
+        )
         script["voices"] = await _voice_names(lines, voiced, provider)
         store("speaking", script=script)
 
@@ -311,14 +381,15 @@ async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
             run.part, run.parts = done, parts
 
         made = await provider.speak(voiced, progress)
+        sound = await audio.standard(made.audio)
         for number, line in enumerate(script["lines"]):
             line["start"] = made.starts.get(number)
         path = audio_path(run.conversation_id, run.message_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         new = path.with_suffix(".new")
-        new.write_bytes(made.audio)
+        new.write_bytes(sound)
         try:
-            seconds = await audio.duration(new)
+            seconds = audio.length(sound)
             # No await from here on: a message that is changed or deleted now is seen by forget()
             if store("ready", duration=seconds, error=None, script=script):
                 os.replace(new, path)
@@ -329,7 +400,10 @@ async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
         finally:
             new.unlink(missing_ok=True)
     except asyncio.CancelledError:
-        store("failed", error="interrupted")  # The server shuts down
+        # The server shuts down. The one that takes over may have made it anew meanwhile
+        row = db.get_message_speech(run.message_id)
+        if row and row["status"] in RUNNING:
+            store("failed", error="interrupted")
         raise
     except SpeechError as e:
         log.warning(f"Speech of message {run.message_id} failed ({e.code}): {e}")
@@ -353,22 +427,33 @@ async def _script(planned: SpeechPlan) -> dict:
     mode = "roleplay" if settings.get("mode") == "roleplay" else "single"
     cast = {
         member["name"].strip(): " ".join((member.get("manner") or "").split()) or None
-        for member in settings.get("cast") or []
-        if member["name"].strip()
+        for member in _members(settings)
     }
+    if not (settings.get("user") or {}).get("name") and planned.player is None:
+        cast.pop(USER)  # Nobody the storyteller would write
     own = None if user.get("is_guest") else db.get_user_settings(user["user_id"])
     rules = (own or {}).get(f"speech_prompt_{mode}")
     model = resolve_speech_model(user)
     ask_chat = planned.ask_chat if (own or {}).get("speech_chat_model") else None
     basis = hashlib.sha256(
         json.dumps(
-            [text, mode, cast, rules, model.id if model else None, ask_chat is not None]
+            [
+                text,
+                mode,
+                cast,
+                rules,
+                model.id if model else None,
+                ask_chat is not None,
+                planned.player is not None,
+            ]
         ).encode()
     ).hexdigest()
     if earlier and earlier.get("basis") == basis:
         lines = [_line(line) for line in earlier["lines"]]
     else:
-        lines = await write_script(text, mode, model, rules, cast, ask_chat)
+        lines = await write_script(
+            text, mode, model, rules, cast, ask_chat, planned.player
+        )
     return {
         "basis": basis,
         "mode": mode,

@@ -144,3 +144,43 @@
     </div>
   }
 }
+
+<!-- Who reads the user's own messages, when a whole chat is read -->
+@if (mode === 'roleplay' || provider) {
+  <h4 class="voice-heading">{{ (mode === 'roleplay' ? 'speech.agent.userCharacter' : 'speech.agent.userMessages') | translate }}</h4>
+  <p class="empty-hint">{{ (mode === 'roleplay' ? 'speech.agent.userCharacterHint' : 'speech.agent.userMessagesHint') | translate }}</p>
+  <div class="cast-row cast-row--user" [class.cast-row--named]="!provider" [class.cast-row--voice]="mode === 'single'">
+    @if (mode === 'roleplay') {
+      <mat-form-field appearance="outline" class="cast-name">
+        <mat-label>{{ 'speech.agent.character' | translate }}</mat-label>
+        <input matInput maxlength="60" [value]="user.name" (input)="setUser({ name: $any($event.target).value })">
+      </mat-form-field>
+    }
+    @if (provider) {
+      <mat-form-field appearance="outline">
+        <mat-label>{{ 'speech.agent.voice' | translate }}</mat-label>
+        <mat-select [value]="user.voice ?? ''" (selectionChange)="setUser({ voice: $event.value || null })">
+          <mat-select-trigger>{{ user.voice ? voiceName(user.voice) : ('speech.agent.automatic' | translate) }}</mat-select-trigger>
+          <mat-option value="">{{ 'speech.agent.automatic' | translate }}</mat-option>
+          @for (option of options([user.voice]); track option.id) {
+            <mat-option [value]="option.id">
+              <ng-container *ngTemplateOutlet="voiceOption; context: { $implicit: option }"></ng-container>
+            </mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+      <button mat-icon-button type="button" (click)="playSample(user.voice)" [disabled]="!current || !user.voice"
+              [attr.aria-label]="sampleLabel(user.voice) | translate" [title]="sampleLabel(user.voice) | translate">
+        <ng-container *ngTemplateOutlet="sampleIcon; context: { $implicit: !!user.voice && isSampling(user.voice) }"></ng-container>
+      </button>
+    }
+    @if (mode === 'roleplay') {
+      <mat-form-field appearance="outline" class="cast-manner">
+        <mat-label>{{ 'speech.agent.manner' | translate }}</mat-label>
+        <textarea matInput cdkTextareaAutosize maxlength="300" [value]="user.manner"
+                  [placeholder]="'speech.agent.mannerExample' | translate"
+                  (input)="setUser({ manner: $any($event.target).value })"></textarea>
+      </mat-form-field>
+    }
+  </div>
+}

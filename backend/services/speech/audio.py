@@ -1,8 +1,11 @@
 """
-Joins the parts of a speech into one MP3 with ffmpeg (docs/read_aloud.md).
+Joins the parts of a speech into one MP3 with ffmpeg, and keeps every speech in a format whose
+files can be put one after the other (docs/read_aloud.md).
 
-The parts are decoded and encoded once: copied frame by frame, the joined file has wrong
-timestamps and players show a wrong length.
+The parts are decoded and encoded once: copied as files, the joined one has wrong timestamps and
+players show a wrong length, since each file begins with a frame that says how long it is.
+standard() takes that frame out. What is left has the same number of bytes for every second, so
+speeches joined byte by byte are one right MP3: that is how the app plays a whole chat.
 """
 
 import asyncio
@@ -14,6 +17,11 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 FFMPEG_TIMEOUT = 300
+
+# The format of every speech: 128 kbit/s MP3, 44.1 kHz, mono
+RATE = 44100
+KBITS = 128
+BYTES_PER_SECOND = KBITS * 1000 // 8
 
 
 async def _run(*command: str) -> bytes:
@@ -84,6 +92,57 @@ async def join(
         return out.read_bytes(), starts[:-1]
 
 
+def _frames(data: bytes) -> Optional[list[bytes]]:
+    """The frames of an MP3 without its tags; None if one of them isn't in the format above."""
+    position = 0
+    if data[:3] == b"ID3" and len(data) > 10:
+        size = 0
+        for byte in data[6:10]:
+            size = size << 7 | byte & 0x7F
+        position = 10 + size
+    end = len(data) - (128 if data[-128:-125] == b"TAG" else 0)
+    frames = []
+    while position + 4 <= end:
+        # MPEG 1 layer 3 (with or without a checksum), 128 kbit/s, 44.1 kHz, mono
+        head = data[position : position + 4]
+        if (
+            head[0] != 0xFF
+            or head[1] | 1 != 0xFB
+            or head[2] & 0xFC != 0x90
+            or head[3] >> 6 != 3
+        ):
+            return None
+        size = 144 * KBITS * 1000 // RATE + (head[2] >> 1 & 1)
+        frame = data[position : position + size]
+        if len(frame) == size:  # The last one can be cut off
+            frames.append(frame)
+        position += size
+    return frames
+
+
+async def standard(data: bytes) -> bytes:
+    """A speech in the format above, without a frame that says how long the file is."""
+    frames = _frames(data)
+    if not frames:
+        with tempfile.TemporaryDirectory(prefix="speech-") as folder:
+            source, target = Path(folder) / "in", Path(folder) / "out.mp3"
+            source.write_bytes(data)
+            command = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(source)]
+            command += ["-ar", str(RATE), "-ac", "1", "-b:a", f"{KBITS}k", str(target)]
+            await _run(*command)
+            frames = _frames(target.read_bytes())
+        if not frames:
+            raise RuntimeError("ffmpeg made another format than the one asked for")
+    if any(mark in frames[0][:64] for mark in (b"Xing", b"Info", b"VBRI")):
+        frames = frames[1:]
+    return b"".join(frames)
+
+
+def length(data: bytes) -> float:
+    """The seconds of a speech in the format above."""
+    return round(len(data) / BYTES_PER_SECOND, 1)
+
+
 async def _seconds(path: Path) -> Optional[float]:
     try:
         out = await _run(
@@ -100,9 +159,3 @@ async def _seconds(path: Path) -> Optional[float]:
     except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as e:
         log.warning(f"Could not read the length of {path.name}: {e}")
         return None
-
-
-async def duration(path: Path) -> Optional[float]:
-    """The length of an audio file in seconds, or None if it can't be read."""
-    seconds = await _seconds(path)
-    return None if seconds is None else round(seconds, 1)

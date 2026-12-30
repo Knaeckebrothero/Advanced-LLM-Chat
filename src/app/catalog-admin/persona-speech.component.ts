@@ -12,13 +12,10 @@ import {
   IPersonaSpeech, ISpeechProvider, ISpeechVoice, ISpeechVoices, SpeechMode, SpeechProviderId, VoiceKind
 } from '../data/models/speech.model';
 import { ApiService } from '../services/api.service';
+import { SILENCE } from '../utils/silence';
 import { describeHttpError } from './catalog-admin.utils';
 
 const PROVIDER_NAMES: Record<SpeechProviderId, string> = { elevenlabs: 'ElevenLabs', openai: 'OpenAI', local: 'Local' };
-
-// A moment of silence, see playSample()
-const SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICA'
-  + 'gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
 
 /**
  * How an agent's messages are read aloud (docs/read_aloud.md): one voice, or in roleplay a voice
@@ -46,6 +43,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
       female: [...speech?.otherVoices?.female ?? []],
       male: [...speech?.otherVoices?.male ?? []]
     };
+    this.user = { name: speech?.user?.name ?? '', voice: speech?.user?.voice ?? null, manner: speech?.user?.manner ?? '' };
   }
   @Output() speechChange = new EventEmitter<IPersonaSpeech | null>();
 
@@ -55,6 +53,8 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   voice: string | null = null;
   cast: { name: string; voice: string | null; manner: string }[] = [];
   others: Record<VoiceKind, string[]> = { female: [], male: [] };
+  // Who reads the user's own messages, when a whole chat is read
+  user: { name: string; voice: string | null; manner: string } = { name: '', voice: null, manner: '' };
 
   voices: ISpeechVoices | null = null;
   loadError: string | null = null;
@@ -133,6 +133,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
     this.voice = null;
     this.cast.forEach(member => member.voice = null);
     this.others = { female: [], male: [] };
+    this.user.voice = null;
     this.emit();
   }
 
@@ -155,6 +156,11 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
     this.emit();
   }
 
+  setUser(change: { name?: string; voice?: string | null; manner?: string }): void {
+    Object.assign(this.user, change);
+    this.emit();
+  }
+
   setOthers(kind: VoiceKind, voices: string[]): void {
     this.others[kind] = voices;
     this.emit();
@@ -163,9 +169,11 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   private emit(): void {
     const cast = this.cast.map(({ name, voice, manner }) => ({ name: name.trim(), voice, manner: manner.trim() || null }))
       .filter(member => member.name);
-    const isDefault = this.mode === 'single' && !this.provider && cast.length === 0;
+    const { name, voice, manner } = this.user;
+    const user = name.trim() || voice || manner.trim() ? { name: name.trim() || null, voice, manner: manner.trim() || null } : null;
+    const isDefault = this.mode === 'single' && !this.provider && cast.length === 0 && !user;
     this.speechChange.emit(isDefault ? null : {
-      mode: this.mode, provider: this.provider, voice: this.voice, cast, otherVoices: this.others
+      mode: this.mode, provider: this.provider, voice: this.voice, cast, otherVoices: this.others, user
     });
   }
 
@@ -183,8 +191,6 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
     this.sampling = wanted;
     this.sampleLoading = true;
     if (!this.audio) {
-      // Safari plays only in a tap, and the sample isn't here yet: an element that played in a tap
-      // may play again later
       this.audio = new Audio(SILENCE);
       this.audio.play().catch(() => undefined);
     }

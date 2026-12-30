@@ -53,6 +53,10 @@
       <mat-icon>perm_media</mat-icon>
       <span>{{ 'conversationMenu.files' | translate }}</span>
     </button>
+    <button mat-menu-item *ngIf="canListen" (click)="listenToChat()">
+      <mat-icon>headphones</mat-icon>
+      <span>{{ 'listen.title' | translate }}</span>
+    </button>
     <button mat-menu-item [disabled]="summarizing" (click)="summarizeConversation()"
             [title]="'conversationMenu.summarizeHint' | translate">
       <mat-icon>summarize</mat-icon>
