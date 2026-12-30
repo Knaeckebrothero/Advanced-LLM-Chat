@@ -20,6 +20,7 @@ Usage:
     # Skip seeding (just verify connection)
     python -m backend.database.neo4j_init --no-seed
 """
+
 import argparse
 import logging
 import os
@@ -127,7 +128,9 @@ def get_driver(uri: str, user: str, password: str, logger: logging.Logger):
     except ServiceUnavailable as e:
         logger.error(f"  ✗ Neo4j service unavailable at {uri}")
         logger.info("  Hint: Make sure Neo4j is running.")
-        logger.info("  Start with: cd docker && docker compose --profile graph up -d neo4j")
+        logger.info(
+            "  Start with: cd docker && docker compose --profile graph up -d neo4j"
+        )
         raise
     except AuthError as e:
         logger.error(f"  ✗ Neo4j authentication failed for user '{user}'")
@@ -188,7 +191,9 @@ def clear_all_data(driver, logger: logging.Logger) -> None:
         result = session.run("MATCH (n) DETACH DELETE n")
         summary = result.consume()
         logger.info(f"  ✓ Deleted {summary.counters.nodes_deleted} nodes")
-        logger.info(f"  ✓ Deleted {summary.counters.relationships_deleted} relationships")
+        logger.info(
+            f"  ✓ Deleted {summary.counters.relationships_deleted} relationships"
+        )
 
 
 def execute_seed_cypher(driver, seed_path: Path, logger: logging.Logger) -> bool:
@@ -220,16 +225,16 @@ def execute_seed_cypher(driver, seed_path: Path, logger: logging.Logger) -> bool
         statements = []
         current = []
 
-        for line in seed_content.split('\n'):
+        for line in seed_content.split("\n"):
             stripped = line.strip()
             # Skip empty lines and comments
-            if not stripped or stripped.startswith('//'):
+            if not stripped or stripped.startswith("//"):
                 continue
             current.append(line)
             # Check if this line ends a statement
-            if stripped.endswith(';'):
-                statement = '\n'.join(current).strip()
-                if statement.endswith(';'):
+            if stripped.endswith(";"):
+                statement = "\n".join(current).strip()
+                if statement.endswith(";"):
                     statement = statement[:-1]  # Remove trailing semicolon
                 if statement:
                     statements.append(statement)
@@ -237,7 +242,7 @@ def execute_seed_cypher(driver, seed_path: Path, logger: logging.Logger) -> bool
 
         # Handle any remaining statement without semicolon
         if current:
-            statement = '\n'.join(current).strip()
+            statement = "\n".join(current).strip()
             if statement:
                 statements.append(statement)
 
@@ -254,7 +259,7 @@ def execute_seed_cypher(driver, seed_path: Path, logger: logging.Logger) -> bool
                     nodes_created += summary.counters.nodes_created
                     relationships_created += summary.counters.relationships_created
                 except Exception as e:
-                    logger.warning(f"  ⚠ Statement {i+1} warning: {str(e)[:50]}")
+                    logger.warning(f"  ⚠ Statement {i + 1} warning: {str(e)[:50]}")
 
         logger.info(f"  ✓ Created {nodes_created} nodes")
         logger.info(f"  ✓ Created {relationships_created} relationships")
@@ -323,14 +328,18 @@ def initialize_neo4j(args: argparse.Namespace, logger: logging.Logger) -> bool:
             clear_all_data(driver, logger)
             total_nodes = 0  # Reset count for seeding check
         else:
-            logger.info(f"[2/4] Found {total_nodes} existing nodes (use --force-reset to clear)")
+            logger.info(
+                f"[2/4] Found {total_nodes} existing nodes (use --force-reset to clear)"
+            )
 
         # Step 3: Seed data if empty or after reset
         logger.info("")
         if args.no_seed:
             logger.info("[3/4] Skipping seed data (--no-seed flag)")
         elif not args.seed_file:
-            logger.info("[3/4] No seed file configured, skipping seed (set NEO4J_SEED_FILE or use --seed-file)")
+            logger.info(
+                "[3/4] No seed file configured, skipping seed (set NEO4J_SEED_FILE or use --seed-file)"
+            )
         elif total_nodes == 0 or args.force_reset:
             seed_path = Path(args.seed_file)
             if not seed_path.is_absolute():
@@ -339,7 +348,9 @@ def initialize_neo4j(args: argparse.Namespace, logger: logging.Logger) -> bool:
             if not execute_seed_cypher(driver, seed_path, logger):
                 logger.warning("  ⚠ Seed data insertion had issues, but continuing...")
         else:
-            logger.info(f"[3/4] Graph already contains data, skipping seed (use --force-reset to re-seed)")
+            logger.info(
+                f"[3/4] Graph already contains data, skipping seed (use --force-reset to re-seed)"
+            )
 
         # Step 4: Summarize graph
         logger.info("")

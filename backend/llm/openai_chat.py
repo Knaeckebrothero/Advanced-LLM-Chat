@@ -7,6 +7,7 @@ DeepSeek, Qwen), a reasoning field (some routers), or <think> tags at the start
 of the content. The SDK keeps unknown fields in model_extra, and extra keys on
 outgoing messages are sent as-is, which is how reasoning_content is passed back.
 """
+
 import logging
 import uuid
 from typing import Any, AsyncIterator, Optional
@@ -56,7 +57,9 @@ def max_tokens_param(config: ModelConfig) -> str:
     return "max_tokens"
 
 
-def request_options(config: ModelConfig, max_output_tokens: Optional[int] = None) -> dict:
+def request_options(
+    config: ModelConfig, max_output_tokens: Optional[int] = None
+) -> dict:
     """Request settings from the config; only the ones that are set, plus extra_body."""
     options: dict[str, Any] = {}
     if config.temperature is not None:
@@ -85,14 +88,19 @@ def _split_tool_content(content: list) -> tuple[str, list[dict]]:
     The text and the image parts of a tool result with images. The images keep where they come
     from (images.py), so that each gets its caption where they are sent (prepare_messages()).
     """
-    parts = [part if part.get("type") == "image_url" else sendable_part(part)
-             for part in content if isinstance(part, dict)]
+    parts = [
+        part if part.get("type") == "image_url" else sendable_part(part)
+        for part in content
+        if isinstance(part, dict)
+    ]
     texts = [part.get("text", "") for part in parts if part.get("type") == "text"]
     images = [part for part in parts if part.get("type") == "image_url"]
     return "\n".join(text for text in texts if text), images
 
 
-def prepare_messages(config: ModelConfig, messages: list[dict], system_prompt: Optional[str]) -> list[dict]:
+def prepare_messages(
+    config: ModelConfig, messages: list[dict], system_prompt: Optional[str]
+) -> list[dict]:
     """
     The messages as sent: system prompt first, runtime-only keys removed, and
     reasoning_content only when the model wants it passed back.
@@ -105,16 +113,27 @@ def prepare_messages(config: ModelConfig, messages: list[dict], system_prompt: O
     prepared = []
     if system_prompt:
         prepared.append({"role": "system", "content": system_prompt})
-    pending_images: list[dict] = []  # Of the tool results since the last assistant message
+    pending_images: list[
+        dict
+    ] = []  # Of the tool results since the last assistant message
 
     def flush_images():
         if pending_images:
-            prepared.append({"role": "user", "content": [{"type": "text", "text": TOOL_IMAGES_NOTE},
-                                                         *sendable_parts(pending_images)]})
+            prepared.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": TOOL_IMAGES_NOTE},
+                        *sendable_parts(pending_images),
+                    ],
+                }
+            )
             pending_images.clear()
 
     for message in messages:
-        clean = {key: value for key, value in message.items() if not key.startswith("_")}
+        clean = {
+            key: value for key, value in message.items() if not key.startswith("_")
+        }
         if not config.reasoning_passback:
             clean.pop("reasoning_content", None)
         if clean.get("role") == "tool":
@@ -158,7 +177,9 @@ def _usage_of(usage: Any) -> Usage:
     cost = getattr(usage, "cost", None)
     if cost is None:
         cost = (getattr(usage, "model_extra", None) or {}).get("cost")
-    reported = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+    reported = (
+        isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+    )
     return Usage(
         input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
         output_tokens=getattr(usage, "completion_tokens", 0) or 0,
@@ -181,9 +202,20 @@ class _ToolCallAssembler:
         call_id = getattr(delta_call, "id", None)
         if index is None:
             # Some providers leave out the index: match by id, else start a new call or continue the last
-            index = next((i for i, slot in self._slots.items() if call_id and slot["id"] == call_id), None)
+            index = next(
+                (
+                    i
+                    for i, slot in self._slots.items()
+                    if call_id and slot["id"] == call_id
+                ),
+                None,
+            )
             if index is None:
-                index = len(self._slots) if (call_id or not self._slots) else max(self._slots)
+                index = (
+                    len(self._slots)
+                    if (call_id or not self._slots)
+                    else max(self._slots)
+                )
         slot = self._slots.setdefault(index, {"id": None, "name": "", "arguments": ""})
         if call_id:
             slot["id"] = call_id
@@ -201,22 +233,32 @@ class _ToolCallAssembler:
         for index in sorted(self._slots):
             slot = self._slots[index]
             if not slot["name"]:
-                log.warning(f"Dropping a streamed tool call without a name (index {index})")
+                log.warning(
+                    f"Dropping a streamed tool call without a name (index {index})"
+                )
                 continue
-            calls.append(ToolCall(
-                id=slot["id"] or f"call_{uuid.uuid4().hex[:24]}",
-                name=slot["name"],
-                arguments=slot["arguments"] or "{}",
-            ))
+            calls.append(
+                ToolCall(
+                    id=slot["id"] or f"call_{uuid.uuid4().hex[:24]}",
+                    name=slot["name"],
+                    arguments=slot["arguments"] or "{}",
+                )
+            )
         return calls
 
 
-def build_assistant_message(config: ModelConfig, text: str, reasoning: str, tool_calls: list[ToolCall]) -> dict:
+def build_assistant_message(
+    config: ModelConfig, text: str, reasoning: str, tool_calls: list[ToolCall]
+) -> dict:
     """The assistant message to append to the history after a model call."""
     message: dict[str, Any] = {"role": "assistant", "content": text}
     if tool_calls:
         message["tool_calls"] = [
-            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
             for call in tool_calls
         ]
     if config.reasoning_passback and reasoning:
@@ -251,8 +293,10 @@ async def stream_turn(
             kwargs["tool_choice"] = tool_choice
     apply_extra_body(config, kwargs)
 
-    log.debug(f"OpenAI-compatible request: model={config.model_id}, messages={len(kwargs['messages'])}, "
-              f"tools={len(tools) if tools else 0}, settings={[k for k in kwargs if k not in ('model', 'messages', 'tools')]}")
+    log.debug(
+        f"OpenAI-compatible request: model={config.model_id}, messages={len(kwargs['messages'])}, "
+        f"tools={len(tools) if tools else 0}, settings={[k for k in kwargs if k not in ('model', 'messages', 'tools')]}"
+    )
 
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
@@ -294,16 +338,21 @@ async def stream_turn(
     tool_calls = assembler.calls()
     stop_reason = _STOP_REASONS.get(finish_reason, STOP_END)
     if tool_calls and stop_reason == STOP_END:
-        stop_reason = STOP_TOOL_CALLS   # some providers report "stop" with tool calls
+        stop_reason = STOP_TOOL_CALLS  # some providers report "stop" with tool calls
 
-    yield ("turn", ModelTurn(
-        text=text,
-        reasoning=reasoning,
-        tool_calls=tool_calls,
-        assistant_message=build_assistant_message(config, text, reasoning, tool_calls),
-        usage=_usage_of(usage),
-        stop_reason=stop_reason,
-    ))
+    yield (
+        "turn",
+        ModelTurn(
+            text=text,
+            reasoning=reasoning,
+            tool_calls=tool_calls,
+            assistant_message=build_assistant_message(
+                config, text, reasoning, tool_calls
+            ),
+            usage=_usage_of(usage),
+            stop_reason=stop_reason,
+        ),
+    )
 
 
 async def complete_once(
@@ -328,4 +377,8 @@ async def complete_once(
         content = response.choices[0].message.content or ""
         finish_reason = response.choices[0].finish_reason
     _, answer = split_think_tags(content)
-    return answer.strip(), _usage_of(response.usage), _STOP_REASONS.get(finish_reason, STOP_END)
+    return (
+        answer.strip(),
+        _usage_of(response.usage),
+        _STOP_REASONS.get(finish_reason, STOP_END),
+    )

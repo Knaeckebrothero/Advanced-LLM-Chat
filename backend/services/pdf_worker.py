@@ -11,6 +11,7 @@ kills both when they take too long.
 It writes the text and the page images into the output directory, then RESULT_FILE: only a run
 that got that far and exits with 0 counts. It prints nothing: a PDF could make it print without end.
 """
+
 import json
 import os
 import sys
@@ -70,8 +71,11 @@ def main(arguments: list[str]) -> int:
     try:
         # Imported under the limits: what it loads counts too
         from backend.services.document_handler import process_pdf
+
         result = process_pdf(pdf, file_id, output_dir)
-        (output_dir / RESULT_FILE).write_text(json.dumps({"error": result["error"]}), encoding="utf-8")
+        (output_dir / RESULT_FILE).write_text(
+            json.dumps({"error": result["error"]}), encoding="utf-8"
+        )
     except MemoryError:
         # At once: with no memory left, even the interpreter's shutdown can fail (and abort)
         os._exit(OUT_OF_MEMORY)

@@ -39,24 +39,34 @@ from ..config import DEFAULT_CONTEXT_WINDOW
 from ..llm import ModelConfig, Usage, complete
 from ..llm.images import image_info, image_label, is_image
 from .conversation_history import (
-    CHARS_PER_TOKEN, OUTPUT_RESERVE, TOOL_RECORD_KEY, HistoryEntry, entry_tokens, estimate_tokens, summary_message
+    CHARS_PER_TOKEN,
+    OUTPUT_RESERVE,
+    TOOL_RECORD_KEY,
+    HistoryEntry,
+    entry_tokens,
+    estimate_tokens,
+    summary_message,
 )
 
 logger = logging.getLogger(__name__)
 
-SUMMARY_TRIGGER = 0.8      # Share of the history budget at which the oldest messages are summarized
-SUMMARY_KEEP = 0.5         # Share of the budget the newest messages keep at most (with the new summary)
-SUMMARY_SHARE = 0.1        # Length asked of the summary, as a share of the budget ...
-MIN_SUMMARY_TOKENS = 500   # ... at least
+SUMMARY_TRIGGER = (
+    0.8  # Share of the history budget at which the oldest messages are summarized
+)
+SUMMARY_KEEP = (
+    0.5  # Share of the budget the newest messages keep at most (with the new summary)
+)
+SUMMARY_SHARE = 0.1  # Length asked of the summary, as a share of the budget ...
+MIN_SUMMARY_TOKENS = 500  # ... at least
 MAX_SUMMARY_TOKENS = 4000  # ... at most
 # On request (POST /api/message/summarize) the messages may be few: asked for more, a model fills
 # the length, so the summary is asked for at most this share of what it covers ...
 REQUESTED_SUMMARY_SHARE = 1 / 3
 MIN_REQUESTED_SUMMARY_TOKENS = 250  # ... at least
-MAX_SUMMARY_RATIO = 2      # A summary longer than this times the asked length is rejected
+MAX_SUMMARY_RATIO = 2  # A summary longer than this times the asked length is rejected
 
-SAFETY_MARGIN = 0.85       # Share of the window a summary call plans to use (the token estimate is rough)
-MIN_CHUNK_TOKENS = 1000    # Below this, the window is too small to summarize in
+SAFETY_MARGIN = 0.85  # Share of the window a summary call plans to use (the token estimate is rough)
+MIN_CHUNK_TOKENS = 1000  # Below this, the window is too small to summarize in
 
 # Retries of one fold pass: rides out a provider hiccup, and sampling differs between attempts
 MAX_ATTEMPTS = 3
@@ -138,15 +148,25 @@ class SummaryRejected(Exception):
         self.reason = reason
 
 
-def summary_target_tokens(token_budget: int, covered_tokens: Optional[int] = None) -> int:
+def summary_target_tokens(
+    token_budget: int, covered_tokens: Optional[int] = None
+) -> int:
     """
     How long the summary may be, for a history of token_budget tokens.
 
     With covered_tokens (a summary on request), also at most REQUESTED_SUMMARY_SHARE of what it covers.
     """
-    target = max(MIN_SUMMARY_TOKENS, min(MAX_SUMMARY_TOKENS, int(token_budget * SUMMARY_SHARE)))
+    target = max(
+        MIN_SUMMARY_TOKENS, min(MAX_SUMMARY_TOKENS, int(token_budget * SUMMARY_SHARE))
+    )
     if covered_tokens is not None:
-        target = min(target, max(MIN_REQUESTED_SUMMARY_TOKENS, int(covered_tokens * REQUESTED_SUMMARY_SHARE)))
+        target = min(
+            target,
+            max(
+                MIN_REQUESTED_SUMMARY_TOKENS,
+                int(covered_tokens * REQUESTED_SUMMARY_SHARE),
+            ),
+        )
     return target
 
 
@@ -154,7 +174,7 @@ def messages_to_summarize(
     entries: List[HistoryEntry],
     summary: Optional[dict],
     token_budget: int,
-    message_cap: Optional[int] = None
+    message_cap: Optional[int] = None,
 ) -> int:
     """
     How many of the oldest entries to fold into the summary before answering; 0 when the history still fits.
@@ -167,12 +187,19 @@ def messages_to_summarize(
             how much of the newest messages stays word for word; None: SUMMARY_KEEP of the budget.
     """
     costs = [entry_tokens(message, message_cap) for _, message in entries]
-    summary_tokens = estimate_tokens(summary_message(summary['content'])["content"]) if summary else 0
+    summary_tokens = (
+        estimate_tokens(summary_message(summary["content"])["content"])
+        if summary
+        else 0
+    )
     if summary_tokens + sum(costs) <= token_budget * SUMMARY_TRIGGER:
         return 0
 
     # Keep the newest messages word for word, at least the latest user message and what follows it
-    start = max((i for i, (_, message) in enumerate(entries) if message["role"] == "user"), default=len(entries))
+    start = max(
+        (i for i, (_, message) in enumerate(entries) if message["role"] == "user"),
+        default=len(entries),
+    )
     kept = sum(costs[start:])
     keep_budget = token_budget * SUMMARY_KEEP - summary_target_tokens(token_budget)
     if message_cap:
@@ -215,7 +242,9 @@ def _tool_record_parts(tool_record: List[dict]) -> List[str]:
                 parts.append(f"[Assistant]: {text}")
             for call in message.get("tool_calls") or []:
                 function = call.get("function") or {}
-                parts.append(f"[Assistant called the tool {function.get('name')}]: {function.get('arguments') or '{}'}")
+                parts.append(
+                    f"[Assistant called the tool {function.get('name')}]: {function.get('arguments') or '{}'}"
+                )
         elif message.get("role") == "tool":
             if len(text) > TOOL_RESULT_CHARS:
                 text = text[:TOOL_RESULT_CHARS] + " […]"
@@ -237,7 +266,7 @@ def transcript_parts(entries: List[HistoryEntry]) -> List[str]:
         if message.get(TOOL_RECORD_KEY):
             parts.extend(_tool_record_parts(message[TOOL_RECORD_KEY]))
         else:
-            tag = tags.get(message['role'], '[' + message['role'] + ']')
+            tag = tags.get(message["role"], "[" + message["role"] + "]")
             parts.append(f"{tag}: {_content_text(message['content']).strip()}")
     return parts
 
@@ -249,10 +278,19 @@ def chunk_budget(config: ModelConfig, target_tokens: int) -> int:
     """
     window = config.context_window or DEFAULT_CONTEXT_WINDOW
     output = min(config.max_output_tokens or OUTPUT_RESERVE, window // 4)
-    overhead = estimate_tokens(SUMMARY_PROMPT) + estimate_tokens(SUMMARY_MERGE_RULES) + 300
-    budget = int(window * SAFETY_MARGIN) - output - overhead - MAX_SUMMARY_RATIO * target_tokens
+    overhead = (
+        estimate_tokens(SUMMARY_PROMPT) + estimate_tokens(SUMMARY_MERGE_RULES) + 300
+    )
+    budget = (
+        int(window * SAFETY_MARGIN)
+        - output
+        - overhead
+        - MAX_SUMMARY_RATIO * target_tokens
+    )
     if budget < MIN_CHUNK_TOKENS:
-        raise SummaryFailed("window_too_small", f"{window} tokens leave {budget} for the transcript")
+        raise SummaryFailed(
+            "window_too_small", f"{window} tokens leave {budget} for the transcript"
+        )
     return budget
 
 
@@ -271,7 +309,10 @@ def plan_chunks(parts: List[str], budget: int) -> List[str]:
         # Room for the marker
         size = max_chars - 40
         count = -(-len(part) // size)
-        pieces.extend(f"[part {i + 1}/{count}] {part[i * size:(i + 1) * size]}" for i in range(count))
+        pieces.extend(
+            f"[part {i + 1}/{count}] {part[i * size : (i + 1) * size]}"
+            for i in range(count)
+        )
 
     chunks: List[str] = []
     current: List[str] = []
@@ -288,7 +329,9 @@ def plan_chunks(parts: List[str], budget: int) -> List[str]:
     return chunks
 
 
-def build_request(transcript: str, prior_summary: Optional[str], target_tokens: int) -> str:
+def build_request(
+    transcript: str, prior_summary: Optional[str], target_tokens: int
+) -> str:
     """
     The user message of one fold pass: the transcript first, then the prior summary
     with the merge rules, then the instruction, which repeats the no-continuation rule.
@@ -331,7 +374,9 @@ def _repetition(text: str) -> Optional[str]:
     return None
 
 
-def validate_summary(text: str, target_tokens: int, max_tokens: Optional[int] = None) -> str:
+def validate_summary(
+    text: str, target_tokens: int, max_tokens: Optional[int] = None
+) -> str:
     """
     The summary in a fold pass's reply, or SummaryRejected; too long past max_tokens
     (by default MAX_SUMMARY_RATIO times the asked length).
@@ -348,7 +393,10 @@ def validate_summary(text: str, target_tokens: int, max_tokens: Optional[int] = 
     if loop:
         raise SummaryRejected("repetition", loop)
     if estimate_tokens(text) > (max_tokens or MAX_SUMMARY_RATIO * target_tokens):
-        raise SummaryRejected("too_long", f"about {estimate_tokens(text)} tokens, asked for {target_tokens}")
+        raise SummaryRejected(
+            "too_long",
+            f"about {estimate_tokens(text)} tokens, asked for {target_tokens}",
+        )
     return text
 
 
@@ -358,14 +406,21 @@ async def _fold_pass(
     prior_summary: Optional[str],
     target_tokens: int,
     max_tokens: int,
-    usage: Usage
+    usage: Usage,
 ) -> str:
     """One fold pass with its retries; the usage of every attempt is added to usage."""
-    request = [{"role": "user", "content": build_request(transcript, prior_summary, target_tokens)}]
+    request = [
+        {
+            "role": "user",
+            "content": build_request(transcript, prior_summary, target_tokens),
+        }
+    ]
     last_error: Optional[Exception] = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            text, call_usage = await complete(config, request, system_prompt=SUMMARY_PROMPT, require_complete=True)
+            text, call_usage = await complete(
+                config, request, system_prompt=SUMMARY_PROMPT, require_complete=True
+            )
             usage.add(call_usage)
             return validate_summary(text, target_tokens, max_tokens)
         except asyncio.CancelledError:
@@ -376,11 +431,17 @@ async def _fold_pass(
             last_error = e
             if attempt < MAX_ATTEMPTS:
                 delay = BACKOFF_SECONDS[min(attempt - 1, len(BACKOFF_SECONDS) - 1)]
-                logger.warning(f"Summary pass attempt {attempt}/{MAX_ATTEMPTS} with {config.model_id} failed "
-                               f"({type(e).__name__}: {e}); retrying in {delay}s")
+                logger.warning(
+                    f"Summary pass attempt {attempt}/{MAX_ATTEMPTS} with {config.model_id} failed "
+                    f"({type(e).__name__}: {e}); retrying in {delay}s"
+                )
                 await asyncio.sleep(delay)
-    reason = last_error.reason if isinstance(last_error, SummaryRejected) else "model_failed"
-    raise SummaryFailed(reason, f"{type(last_error).__name__}: {last_error}") from last_error
+    reason = (
+        last_error.reason if isinstance(last_error, SummaryRejected) else "model_failed"
+    )
+    raise SummaryFailed(
+        reason, f"{type(last_error).__name__}: {last_error}"
+    ) from last_error
 
 
 async def summarize(
@@ -388,7 +449,7 @@ async def summarize(
     entries: List[HistoryEntry],
     prior_summary: Optional[str],
     token_budget: int,
-    on_request: bool = False
+    on_request: bool = False,
 ) -> Tuple[str, Usage]:
     """
     Fold entries (the oldest messages after the prior summary) into a new summary.
@@ -420,20 +481,33 @@ async def summarize(
     # past the limit for the budget is rejected: asked for little, models often write more, and
     # being shorter than the messages is what counts (not_smaller below)
     budget_target = summary_target_tokens(token_budget)
-    target = summary_target_tokens(token_budget, original_tokens) if on_request else budget_target
+    target = (
+        summary_target_tokens(token_budget, original_tokens)
+        if on_request
+        else budget_target
+    )
     max_tokens = MAX_SUMMARY_RATIO * budget_target
     chunks = plan_chunks(transcript_parts(entries), chunk_budget(config, budget_target))
-    logger.info(f"Summarizing {len(entries)} messages (about {original_tokens} tokens) with {config.model_id} "
-                f"in {len(chunks)} pass(es){', merging the prior summary' if prior_summary else ''}")
+    logger.info(
+        f"Summarizing {len(entries)} messages (about {original_tokens} tokens) with {config.model_id} "
+        f"in {len(chunks)} pass(es){', merging the prior summary' if prior_summary else ''}"
+    )
 
     usage = Usage()
     summary = prior_summary
     try:
         for index, chunk in enumerate(chunks, start=1):
-            logger.debug(f"Summary pass {index}/{len(chunks)}: about {estimate_tokens(chunk)} tokens")
-            summary = await _fold_pass(config, chunk, summary, target, max_tokens, usage)
+            logger.debug(
+                f"Summary pass {index}/{len(chunks)}: about {estimate_tokens(chunk)} tokens"
+            )
+            summary = await _fold_pass(
+                config, chunk, summary, target, max_tokens, usage
+            )
         if estimate_tokens(summary) >= original_tokens:
-            raise SummaryFailed("not_smaller", f"about {estimate_tokens(summary)} tokens for {original_tokens}")
+            raise SummaryFailed(
+                "not_smaller",
+                f"about {estimate_tokens(summary)} tokens for {original_tokens}",
+            )
     except SummaryFailed as e:
         e.usage = usage
         raise

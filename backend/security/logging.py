@@ -1,14 +1,19 @@
 """
 Security logging functionality.
 """
+
 import json
 import logging
 import os
 from datetime import datetime, UTC
 from fastapi import Request
 from backend.config import (
-    LOG_LEVEL, LOG_FILE_LEVEL, LOG_FORMAT,
-    LOG_DATE_FORMAT, LOG_DIRECTORY, LOG_FILE
+    LOG_LEVEL,
+    LOG_FILE_LEVEL,
+    LOG_FORMAT,
+    LOG_DATE_FORMAT,
+    LOG_DIRECTORY,
+    LOG_FILE,
 )
 
 
@@ -82,7 +87,7 @@ def log_security_event(event_type: str, details: dict, request: Request = None):
     log_entry = {
         "event_type": event_type,
         "timestamp": datetime.now(UTC).isoformat(),
-        "details": details
+        "details": details,
     }
 
     if request:
@@ -92,8 +97,8 @@ def log_security_event(event_type: str, details: dict, request: Request = None):
             "client_host": request.client.host if request.client else "unknown",
             "headers": {
                 "user-agent": request.headers.get("user-agent", "unknown"),
-                "origin": request.headers.get("origin", "unknown")
-            }
+                "origin": request.headers.get("origin", "unknown"),
+            },
         }
 
     security_logger.warning(json.dumps(log_entry))

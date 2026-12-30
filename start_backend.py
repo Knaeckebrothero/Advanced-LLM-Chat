@@ -8,11 +8,19 @@ Usage:
 Or with custom options:
     python start_backend.py --host 0.0.0.0 --port 8443
 """
+
 import argparse
 import logging
 import uvicorn
 
-from backend.config import USE_DEV_CERTS, SSL_CERTFILE, SSL_KEYFILE, HOST, PORT, ANSWER_SHUTDOWN_WAIT
+from backend.config import (
+    USE_DEV_CERTS,
+    SSL_CERTFILE,
+    SSL_KEYFILE,
+    HOST,
+    PORT,
+    ANSWER_SHUTDOWN_WAIT,
+)
 from backend.security.logging import get_uvicorn_log_config
 from backend.utils.certificates import setup_development_certificates
 
@@ -20,11 +28,21 @@ logger = logging.getLogger(__name__)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Start the Advanced LLM Chat backend server")
-    parser.add_argument("--host", default=HOST, help=f"Host to bind to (default: {HOST})")
-    parser.add_argument("--port", type=int, default=PORT, help=f"Port to bind to (default: {PORT})")
-    parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
-    parser.add_argument("--no-ssl", action="store_true", help="Disable SSL (not recommended)")
+    parser = argparse.ArgumentParser(
+        description="Start the Advanced LLM Chat backend server"
+    )
+    parser.add_argument(
+        "--host", default=HOST, help=f"Host to bind to (default: {HOST})"
+    )
+    parser.add_argument(
+        "--port", type=int, default=PORT, help=f"Port to bind to (default: {PORT})"
+    )
+    parser.add_argument(
+        "--reload", action="store_true", help="Enable auto-reload for development"
+    )
+    parser.add_argument(
+        "--no-ssl", action="store_true", help="Disable SSL (not recommended)"
+    )
     args = parser.parse_args()
 
     ssl_config = {}
@@ -62,7 +80,7 @@ def main():
         # open meanwhile (backend/services/answer_runs.py); a connection still open after that
         # is closed, so the app's shutdown stores the stopped answers before the process is killed
         timeout_graceful_shutdown=int(ANSWER_SHUTDOWN_WAIT) + 10,
-        **ssl_config
+        **ssl_config,
     )
 
 

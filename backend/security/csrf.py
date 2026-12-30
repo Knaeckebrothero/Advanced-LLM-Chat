@@ -1,6 +1,7 @@
 """
 CSRF (Cross-Site Request Forgery) protection.
 """
+
 import logging
 import secrets
 from fastapi import Request
@@ -11,8 +12,12 @@ log = logging.getLogger(__name__)
 
 # Logins, logout and the session refresh carry no CSRF token: a browser may have no session
 # and so no token yet. They are checked by where the request comes from instead (from_own_page)
-TOKENLESS_PATHS = {"/api/auth/mock-login", "/api/auth/guest-login", "/api/auth/logout",
-                   "/api/auth/refresh-session"}
+TOKENLESS_PATHS = {
+    "/api/auth/mock-login",
+    "/api/auth/guest-login",
+    "/api/auth/logout",
+    "/api/auth/refresh-session",
+}
 
 
 def generate_csrf_token() -> str:
@@ -46,7 +51,10 @@ def from_own_page(request: Request) -> bool:
     origin = request.headers.get("origin")
     if origin is None:
         return True
-    return origin.rstrip("/") in {FRONTEND_URL, *(allowed.rstrip("/") for allowed in CORS_ORIGINS)}
+    return origin.rstrip("/") in {
+        FRONTEND_URL,
+        *(allowed.rstrip("/") for allowed in CORS_ORIGINS),
+    }
 
 
 async def validate_csrf_token(request: Request) -> bool:
@@ -75,40 +83,56 @@ async def validate_csrf_token(request: Request) -> bool:
     # Authentication endpoints: no token, but only from the app's own pages
     if request.url.path in TOKENLESS_PATHS:
         if not from_own_page(request):
-            log_security_event("csrf_validation_failed", {
-                "reason": "foreign_origin",
-                "origin": request.headers.get("origin", "")[:200]
-            }, request)
+            log_security_event(
+                "csrf_validation_failed",
+                {
+                    "reason": "foreign_origin",
+                    "origin": request.headers.get("origin", "")[:200],
+                },
+                request,
+            )
             return False
         return True
 
     # Get CSRF token from cookie
     csrf_token_cookie = request.cookies.get("csrf_token")
     if not csrf_token_cookie:
-        log_security_event("csrf_validation_failed", {
-            "reason": "missing_csrf_cookie",
-            "session_cookie_present": "session" in request.cookies
-        }, request)
+        log_security_event(
+            "csrf_validation_failed",
+            {
+                "reason": "missing_csrf_cookie",
+                "session_cookie_present": "session" in request.cookies,
+            },
+            request,
+        )
         return False
 
     # Get CSRF token from header
     csrf_token_header = request.headers.get("X-CSRF-Token")
     if not csrf_token_header:
-        log_security_event("csrf_validation_failed", {
-            "reason": "missing_csrf_header",
-            "session_cookie_present": "session" in request.cookies
-        }, request)
+        log_security_event(
+            "csrf_validation_failed",
+            {
+                "reason": "missing_csrf_header",
+                "session_cookie_present": "session" in request.cookies,
+            },
+            request,
+        )
         return False
 
     # Compare tokens (double-submit pattern)
     is_valid = csrf_token_cookie == csrf_token_header
     if not is_valid:
-        log_security_event("csrf_validation_failed", {
-            "reason": "token_mismatch",
-            "cookie_token_length": len(csrf_token_cookie),
-            "header_token_length": len(csrf_token_header),
-            "session_cookie_present": "session" in request.cookies
-        }, request)
+        log_security_event(
+            "csrf_validation_failed",
+            {
+                "reason": "token_mismatch",
+                "cookie_token_length": len(csrf_token_cookie),
+                "header_token_length": len(csrf_token_header),
+                "session_cookie_present": "session" in request.cookies,
+            },
+            request,
+        )
     else:
         log.debug(f"CSRF validation passed: {request.method} {request.url.path}")
 

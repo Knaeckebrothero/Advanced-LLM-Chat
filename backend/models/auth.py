@@ -1,6 +1,7 @@
 """
 Authentication-related models.
 """
+
 from pydantic import BaseModel
 
 
@@ -15,6 +16,7 @@ class MockLoginRequest(BaseModel):
     :ivar email: The email address of the user attempting to login.
     :type email: str
     """
+
     email: str
     # In real implementation, this might include IDP tokens, SAML response, etc.
 
@@ -32,5 +34,6 @@ class LoginResponse(BaseModel):
     :ivar message: A message conveying information about the login operation.
     :type message: str
     """
+
     user: dict
     message: str

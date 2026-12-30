@@ -14,6 +14,7 @@ hidden parameter of the knowledge base tools). A mark records who set it (hidden
 what the user decided. Best effort, not a lock: the data stays where it is, and what a model writes in
 its own words is only marked where the code or the model can tell.
 """
+
 import difflib
 import re
 from typing import Optional
@@ -32,12 +33,16 @@ _TRAILING_TAG_RE = re.compile(r"\s*(?<!\S)#hidden(?![\w/-])\s*$", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:\s|$)")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 # Lines that a tag at the end would break: a rule (---), a table's delimiter row (| --- | :-: |)
-_STRUCTURE_RE = re.compile(r"^\s*(?:([-*_])(?:\s*\1){2,}|\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)\s*$")
+_STRUCTURE_RE = re.compile(
+    r"^\s*(?:([-*_])(?:\s*\1){2,}|\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)\s*$"
+)
 
 # A conversation (alias c) that is hidden: marked, or its agent is, or it is a side chat of a hidden one
-CONVERSATION_SQL = ("(c.hidden OR EXISTS (SELECT 1 FROM personas np WHERE np.id = c.persona_id AND np.hidden)"
-                    " OR (c.side_chat AND EXISTS (SELECT 1 FROM conversations pc WHERE pc.id = c.parent_id"
-                    " AND (pc.hidden OR EXISTS (SELECT 1 FROM personas pp WHERE pp.id = pc.persona_id AND pp.hidden)))))")
+CONVERSATION_SQL = (
+    "(c.hidden OR EXISTS (SELECT 1 FROM personas np WHERE np.id = c.persona_id AND np.hidden)"
+    " OR (c.side_chat AND EXISTS (SELECT 1 FROM conversations pc WHERE pc.id = c.parent_id"
+    " AND (pc.hidden OR EXISTS (SELECT 1 FROM personas pp WHERE pp.id = pc.persona_id AND pp.hidden)))))"
+)
 
 
 def family_mode(request: Request) -> bool:
@@ -48,6 +53,7 @@ def family_mode(request: Request) -> bool:
 # =========================================================================
 # Lines
 # =========================================================================
+
 
 def has_tag(line: str) -> bool:
     return bool(_TAG_RE.search(line))
@@ -91,7 +97,9 @@ def visible(content: Optional[str]) -> Optional[str]:
     if not has_hidden(content):
         return content
     lines = content.split("\n")
-    return "\n".join(line for line, hidden in zip(lines, hidden_mask(lines)) if not hidden)
+    return "\n".join(
+        line for line, hidden in zip(lines, hidden_mask(lines)) if not hidden
+    )
 
 
 def restore_hidden(old: str, new_visible: str) -> str:
@@ -121,7 +129,9 @@ def restore_hidden(old: str, new_visible: str) -> str:
 
     # Where the old visible lines are in the new text: the position to insert after old line k
     after: dict[int, int] = {-1: 0}
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, shown, new_lines, autojunk=False).get_opcodes():
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, shown, new_lines, autojunk=False
+    ).get_opcodes():
         for i in range(i1, i2):
             if tag == "equal":
                 after[i] = j1 + (i - i1) + 1
@@ -139,8 +149,12 @@ def restore_hidden(old: str, new_visible: str) -> str:
 
 
 def _taggable(line: str) -> bool:
-    return bool(line.strip()) and _heading_level(line) is None and not _STRUCTURE_RE.match(line) \
+    return (
+        bool(line.strip())
+        and _heading_level(line) is None
+        and not _STRUCTURE_RE.match(line)
         and not has_tag(line)
+    )
 
 
 def _tagged(line: str) -> str:
@@ -175,13 +189,20 @@ def tag_new_lines(old: str, new: str) -> str:
 # Conversations and agents
 # =========================================================================
 
+
 def conversation_is_hidden(conversation_id: Optional[str]) -> bool:
     """The conversation is hidden, or its agent is."""
     if not conversation_id:
         return False
     with db.connection() as conn:
-        return bool(conn.execute(text(f"SELECT {CONVERSATION_SQL} FROM conversations c WHERE c.id = :id"),
-                                 {"id": conversation_id}).scalar())
+        return bool(
+            conn.execute(
+                text(
+                    f"SELECT {CONVERSATION_SQL} FROM conversations c WHERE c.id = :id"
+                ),
+                {"id": conversation_id},
+            ).scalar()
+        )
 
 
 def vault_is_hidden(vault: int) -> bool:
@@ -189,7 +210,11 @@ def vault_is_hidden(vault: int) -> bool:
     if not vault:
         return False
     with db.connection() as conn:
-        return bool(conn.execute(text("SELECT hidden FROM personas WHERE id = :id"), {"id": vault}).scalar())
+        return bool(
+            conn.execute(
+                text("SELECT hidden FROM personas WHERE id = :id"), {"id": vault}
+            ).scalar()
+        )
 
 
 def mark_conversation(conversation_id: str, hidden: bool = True) -> tuple[bool, str]:
@@ -202,26 +227,52 @@ def mark_conversation(conversation_id: str, hidden: bool = True) -> tuple[bool, 
         only a mark an agent set (a mark of unknown origin, e.g. imported, counts as the user's).
     """
     with db.connection() as conn:
-        row = conn.execute(text(
-            "SELECT c.hidden, c.hidden_by, coalesce(p.hidden, false) AS agent_hidden FROM conversations c "
-            "LEFT JOIN personas p ON p.id = c.persona_id WHERE c.id = :id FOR UPDATE OF c"
-        ), {"id": conversation_id}).mappings().first()
+        row = (
+            conn.execute(
+                text(
+                    "SELECT c.hidden, c.hidden_by, coalesce(p.hidden, false) AS agent_hidden FROM conversations c "
+                    "LEFT JOIN personas p ON p.id = c.persona_id WHERE c.id = :id FOR UPDATE OF c"
+                ),
+                {"id": conversation_id},
+            )
+            .mappings()
+            .first()
+        )
         if row is None:
             return False, "This conversation isn't stored yet; nothing was marked."
         if row["agent_hidden"]:
-            return False, "This conversation is hidden already, because you, its agent, are."
+            return (
+                False,
+                "This conversation is hidden already, because you, its agent, are.",
+            )
         if row["hidden"] == hidden:
-            return False, ("The conversation is hidden already." if hidden
-                           else "The conversation isn't hidden; nothing to take back.")
+            return False, (
+                "The conversation is hidden already."
+                if hidden
+                else "The conversation isn't hidden; nothing to take back."
+            )
         if row["hidden_by"] == "user":
-            return False, (f"The user decided this conversation is {'not ' if not row['hidden'] else ''}hidden, so "
-                           f"it stays as it is. Don't mark it again.")
+            return False, (
+                f"The user decided this conversation is {'not ' if not row['hidden'] else ''}hidden, so "
+                f"it stays as it is. Don't mark it again."
+            )
         if not hidden and row["hidden_by"] != "agent":
-            return False, "The conversation was hidden by the user, not by you, so the mark stays."
-        conn.execute(text("UPDATE conversations SET hidden = :hidden, hidden_by = 'agent' WHERE id = :id"),
-                     {"id": conversation_id, "hidden": hidden})
-    return True, ("Hid the conversation. Family mode hides it now; the user can take "
-                  "the mark back." if hidden else "Took your hidden mark of the conversation back.")
+            return (
+                False,
+                "The conversation was hidden by the user, not by you, so the mark stays.",
+            )
+        conn.execute(
+            text(
+                "UPDATE conversations SET hidden = :hidden, hidden_by = 'agent' WHERE id = :id"
+            ),
+            {"id": conversation_id, "hidden": hidden},
+        )
+    return True, (
+        "Hid the conversation. Family mode hides it now; the user can take "
+        "the mark back."
+        if hidden
+        else "Took your hidden mark of the conversation back."
+    )
 
 
 def auto_hide_definition_of(settings: Optional[dict]) -> str:
@@ -237,13 +288,25 @@ def auto_hide_definition(user_id: Optional[int]) -> str:
     if user_id is None:
         return AUTO_HIDE_DEFINITION
     with db.connection() as conn:
-        row = conn.execute(text("SELECT auto_hide_prompt FROM user_settings WHERE user_id = :id"),
-                           {"id": user_id}).mappings().first()
+        row = (
+            conn.execute(
+                text("SELECT auto_hide_prompt FROM user_settings WHERE user_id = :id"),
+                {"id": user_id},
+            )
+            .mappings()
+            .first()
+        )
     return auto_hide_definition_of(dict(row) if row else None)
 
 
 def hidden_conversations(user_id: int) -> set[str]:
     """The ids of the user's hidden conversations (marked, or of a hidden agent)."""
     with db.connection() as conn:
-        return set(conn.execute(text(f'SELECT c.id FROM conversations c WHERE c."userId" = :user_id AND {CONVERSATION_SQL}'),
-                                {"user_id": user_id}).scalars())
+        return set(
+            conn.execute(
+                text(
+                    f'SELECT c.id FROM conversations c WHERE c."userId" = :user_id AND {CONVERSATION_SQL}'
+                ),
+                {"user_id": user_id},
+            ).scalars()
+        )

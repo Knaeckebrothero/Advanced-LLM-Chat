@@ -24,6 +24,7 @@ shuts the app down. sse-starlette would end its streams at a shutdown, but its h
 comes too late (uvicorn takes the signals before it imports the app), so watch_exit_signals()
 notes the signal itself.
 """
+
 import asyncio
 import json
 import logging
@@ -52,7 +53,9 @@ class AnswerRun:
         self.id = uuid.uuid4().hex
         self.conversation_id = conversation_id
         self.user_id = user_id
-        self.events: list[dict] = []  # {"id", "event", "data"}, the id is the place in the list + 1
+        self.events: list[
+            dict
+        ] = []  # {"id", "event", "data"}, the id is the place in the list + 1
         self.task: Optional[asyncio.Task] = None
         self.finished_at: Optional[float] = None  # time.monotonic() when the task ended
         self._changed = asyncio.Event()
@@ -88,7 +91,9 @@ class AnswerRun:
                 continue
             if not self.running:
                 return
-            changed = self._changed  # Taken after the check, so no event can come in between
+            changed = (
+                self._changed
+            )  # Taken after the check, so no event can come in between
             await changed.wait()
 
 
@@ -121,7 +126,11 @@ _runs: dict[str, AnswerRun] = {}
 def current(conversation_id: str) -> Optional[AnswerRun]:
     """The conversation's running answer, or its last one if it ended less than KEEP_SECONDS ago."""
     run = _runs.get(conversation_id)
-    if run is not None and not run.running and time.monotonic() - run.finished_at > KEEP_SECONDS:
+    if (
+        run is not None
+        and not run.running
+        and time.monotonic() - run.finished_at > KEEP_SECONDS
+    ):
         _forget(run)
         return None
     return run
@@ -133,8 +142,11 @@ def running(conversation_id: str) -> Optional[AnswerRun]:
     return run if run is not None and run.running else None
 
 
-def start(conversation_id: str, user_id: int,
-          produce: Callable[[AnswerRun], AsyncIterator[dict]]) -> AnswerRun:
+def start(
+    conversation_id: str,
+    user_id: int,
+    produce: Callable[[AnswerRun], AsyncIterator[dict]],
+) -> AnswerRun:
     """
     Run an answer as a task of its own: produce(run) gives its events.
 
@@ -146,7 +158,9 @@ def start(conversation_id: str, user_id: int,
     run = AnswerRun(conversation_id, user_id)
     _runs[conversation_id] = run
     # The registry holds the task: the event loop keeps only a weak reference to it
-    run.task = asyncio.create_task(_drive(run, produce(run)), name=f"answer-{conversation_id}")
+    run.task = asyncio.create_task(
+        _drive(run, produce(run)), name=f"answer-{conversation_id}"
+    )
     return run
 
 
@@ -157,7 +171,9 @@ async def _drive(run: AnswerRun, events: AsyncIterator[dict]) -> None:
             run.emit(event)
     except asyncio.CancelledError:
         pass  # Stopped: the answer kept what was written (stream-generate stores it)
-    except Exception as e:  # stream-generate turns its errors into error events; this is a bug
+    except (
+        Exception
+    ) as e:  # stream-generate turns its errors into error events; this is a bug
         log.error(f"Answer in {run.conversation_id} failed: {e}", exc_info=True)
     finally:
         run.finished_at = time.monotonic()
@@ -224,7 +240,9 @@ def server_closing() -> bool:
     return _exit_signal
 
 
-async def drain_on_shutdown(wait: float, closing: Callable[[], bool] = server_closing) -> None:
+async def drain_on_shutdown(
+    wait: float, closing: Callable[[], bool] = server_closing
+) -> None:
     """
     Started with the app: once the server shuts down, let the running answers end (up to `wait`
     seconds), then stop the others. Their streams end with them, so uvicorn, which waits for open

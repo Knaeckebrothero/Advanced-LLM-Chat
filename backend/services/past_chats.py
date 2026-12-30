@@ -14,6 +14,7 @@ Superhuman-Remote-Worker), adapted: Postgres picks the candidate messages (the t
 message_search_text(content)) and also takes out their matching lines with the lines around them,
 so one regex engine does both and the statement timeout covers all of it.
 """
+
 import json
 import logging
 import re
@@ -30,14 +31,16 @@ from backend.services import hidden_content
 
 log = logging.getLogger(__name__)
 
-PATTERN_MAX_CHARS = 256          # From SRW: a longer pattern is an easy way to make Postgres work hard
-STATEMENT_TIMEOUT_MS = 5000      # Per search, both queries
-LINE_CHARS = 300                 # A matching line, cut around the match
-CONTEXT_CHARS = 150              # The line before and after it
-OPENING_CHARS = 300              # How a conversation starts, or its summary, in a list
+PATTERN_MAX_CHARS = (
+    256  # From SRW: a longer pattern is an easy way to make Postgres work hard
+)
+STATEMENT_TIMEOUT_MS = 5000  # Per search, both queries
+LINE_CHARS = 300  # A matching line, cut around the match
+CONTEXT_CHARS = 150  # The line before and after it
+OPENING_CHARS = 300  # How a conversation starts, or its summary, in a list
 READ_MAX_MESSAGES = 30
-READ_MAX_CHARS = 15_000          # Per chat_read call, also for one message in full
-READ_MESSAGE_CHARS = 3_000       # A message among others
+READ_MAX_CHARS = 15_000  # Per chat_read call, also for one message in full
+READ_MESSAGE_CHARS = 3_000  # A message among others
 
 # Postgres error codes
 _INVALID_REGEX = "2201B"
@@ -56,6 +59,7 @@ class ChatSearchError(ValueError):
 @dataclass(frozen=True)
 class Scope:
     """Whose chats, of which memory: what the tools bind; family_mode leaves out hidden conversations."""
+
     user_id: int
     vault: int
     family_mode: bool = False
@@ -64,6 +68,7 @@ class Scope:
 # =========================================================================
 # Patterns and dates
 # =========================================================================
+
 
 def postgres_regex(pattern: str) -> str:
     """
@@ -77,19 +82,23 @@ def postgres_regex(pattern: str) -> str:
         char = pattern[i]
         if char == "\\" and i + 1 < len(pattern):
             escaped = pattern[i + 1]
-            out.append({"b": "\\y", "B": "\\Y"}[escaped] if escaped in "bB" and not in_bracket else char + escaped)
+            out.append(
+                {"b": "\\y", "B": "\\Y"}[escaped]
+                if escaped in "bB" and not in_bracket
+                else char + escaped
+            )
             i += 2
         elif not in_bracket and char == "[":
             # A ] right after [ or [^ is a literal ]
-            start = i + 1 + (pattern[i + 1:i + 2] == "^")
-            start += pattern[start:start + 1] == "]"
+            start = i + 1 + (pattern[i + 1 : i + 2] == "^")
+            start += pattern[start : start + 1] == "]"
             out.append(pattern[i:start])
             i, in_bracket = start, True
-        elif in_bracket and char == "[" and pattern[i + 1:i + 2] in (":", ".", "="):
+        elif in_bracket and char == "[" and pattern[i + 1 : i + 2] in (":", ".", "="):
             # [:alpha:], [.x.], [=e=] inside a bracket
             end = pattern.find(pattern[i + 1] + "]", i + 2)
             end = len(pattern) - 2 if end < 0 else end
-            out.append(pattern[i:end + 2])
+            out.append(pattern[i : end + 2])
             i = end + 2
         else:
             in_bracket = in_bracket and char != "]"
@@ -107,10 +116,14 @@ def _search_regex(pattern: Optional[str], literal: bool) -> str:
     """The pattern as the Postgres regular expression the search runs, per line ((?n))."""
     pattern = (pattern or "").strip()
     if not pattern:
-        raise ChatSearchError("Give a pattern: a regular expression such as \"lisbon|lissabon\", or a text with literal")
+        raise ChatSearchError(
+            'Give a pattern: a regular expression such as "lisbon|lissabon", or a text with literal'
+        )
     if len(pattern) > PATTERN_MAX_CHARS:
-        raise ChatSearchError(f"The pattern is longer than {PATTERN_MAX_CHARS} characters; search for its "
-                              f"most telling part")
+        raise ChatSearchError(
+            f"The pattern is longer than {PATTERN_MAX_CHARS} characters; search for its "
+            f"most telling part"
+        )
     return "(?n)" + (literal_regex(pattern) if literal else postgres_regex(pattern))
 
 
@@ -121,7 +134,9 @@ def _moment(value: Optional[str], name: str) -> Optional[int]:
     try:
         moment = datetime.fromisoformat(str(value).strip())
     except ValueError:
-        raise ChatSearchError(f"{name} must be a date or time like 2026-11-03 or 2026-11-03T18:00, not {value!r}")
+        raise ChatSearchError(
+            f"{name} must be a date or time like 2026-11-03 or 2026-11-03T18:00, not {value!r}"
+        )
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=memory_time_zone())
     return int(moment.timestamp() * 1000)
@@ -131,18 +146,29 @@ def when(message_id: Optional[int]) -> str:
     """A message's time (its id) in the memory's time zone."""
     if not message_id:
         return "?"
-    return datetime.fromtimestamp(message_id / 1000, memory_time_zone()).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(message_id / 1000, memory_time_zone()).strftime(
+        "%Y-%m-%d %H:%M"
+    )
 
 
-def _period(after: Optional[str], before: Optional[str], params: dict, column: str = "m.id") -> str:
+def _period(
+    after: Optional[str], before: Optional[str], params: dict, column: str = "m.id"
+) -> str:
     """The SQL conditions of a period (after: from then on; before: until before then), with their parameters."""
     conditions = []
-    params["after"], params["before"] = _moment(after, "after"), _moment(before, "before")
+    params["after"], params["before"] = (
+        _moment(after, "after"),
+        _moment(before, "before"),
+    )
     if params["after"] is not None:
         conditions.append(f"{column} >= :after")
     if params["before"] is not None:
         conditions.append(f"{column} < :before")
-    if params["after"] is not None and params["before"] is not None and params["after"] >= params["before"]:
+    if (
+        params["after"] is not None
+        and params["before"] is not None
+        and params["after"] >= params["before"]
+    ):
         raise ChatSearchError("after must be earlier than before")
     return "".join(f" AND {condition}" for condition in conditions)
 
@@ -150,6 +176,7 @@ def _period(after: Optional[str], before: Optional[str], params: dict, column: s
 # =========================================================================
 # Messages
 # =========================================================================
+
 
 def message_parts(content: Optional[str]) -> tuple[str, list[str]]:
     """
@@ -163,10 +190,19 @@ def message_parts(content: Optional[str]) -> tuple[str, list[str]]:
         except ValueError:
             return content, []
         if isinstance(parsed, dict) and "content" in parsed:
-            names = [att.get("name") or att.get("fileName") or "file" for att in parsed.get("attachments") or []
-                     if isinstance(att, dict)]
+            names = [
+                att.get("name") or att.get("fileName") or "file"
+                for att in parsed.get("attachments") or []
+                if isinstance(att, dict)
+            ]
             body = parsed.get("content")
-            return (body if isinstance(body, str) else "" if body is None else json.dumps(body)), names
+            return (
+                body
+                if isinstance(body, str)
+                else ""
+                if body is None
+                else json.dumps(body)
+            ), names
     return content, []
 
 
@@ -190,8 +226,10 @@ def _around(line: str, position: int, width: int = LINE_CHARS) -> str:
     if len(line) <= width:
         return " ".join(line.split())
     start = max(0, min(max(position - 1, 0) - width // 3, len(line) - width))
-    part = " ".join(line[start:start + width].split())
-    return ("…" if start > 0 else "") + part + ("…" if start + width < len(line) else "")
+    part = " ".join(line[start : start + width].split())
+    return (
+        ("…" if start > 0 else "") + part + ("…" if start + width < len(line) else "")
+    )
 
 
 def _hidden(scope: Scope) -> str:
@@ -206,6 +244,8 @@ def _scope(scope: Scope) -> str:
     JOIN conversations c ON c.id = m."conversationId"
     WHERE c."userId" = :user_id AND m.memory_vault = :vault{_hidden(scope)}
 """
+
+
 _NOT_SYSTEM = """ AND lower(m."roleName") <> 'system'"""
 
 
@@ -213,7 +253,8 @@ def _conversation_info(conn, scope: Scope, ids: list[str]) -> dict[str, dict]:
     """Title, agent, number of messages and first and last message of conversations, in the memory."""
     if not ids:
         return {}
-    rows = conn.execute(text(f"""
+    rows = conn.execute(
+        text(f"""
         SELECT c.id, c.name, c.persona_id, p.name AS agent, count(*) AS messages,
                    (c.side_chat AND c.parent_id IS NOT NULL) AS side_chat, c.parent_id,
                    (SELECT pc.name FROM conversations pc WHERE pc.id = c.parent_id) AS parent_name,
@@ -223,14 +264,24 @@ def _conversation_info(conn, scope: Scope, ids: list[str]) -> dict[str, dict]:
         LEFT JOIN personas p ON p.id = c.persona_id
         WHERE c."userId" = :user_id AND m.memory_vault = :vault AND c.id = ANY(:ids){_hidden(scope)}
         GROUP BY c.id, p.name
-    """), {"user_id": scope.user_id, "vault": scope.vault, "ids": ids}).mappings()
+    """),
+        {"user_id": scope.user_id, "vault": scope.vault, "ids": ids},
+    ).mappings()
     return {row["id"]: _info(row) for row in rows}
 
 
 def _info(row) -> dict:
-    agent = row["agent"] or ("a deleted agent" if row["persona_id"] is not None else None)
-    info = {"id": row["id"], "title": row["name"], "agent": agent, "message_count": row["messages"],
-            "first": row["first_id"], "last": row["last_id"]}
+    agent = row["agent"] or (
+        "a deleted agent" if row["persona_id"] is not None else None
+    )
+    info = {
+        "id": row["id"],
+        "title": row["name"],
+        "agent": agent,
+        "message_count": row["messages"],
+        "first": row["first_id"],
+        "last": row["last_id"],
+    }
     if row["side_chat"]:
         # A side chat (docs/side_chats.md): its messages follow its conversation's up to where it was forked
         info["side_chat_of"] = {"id": row["parent_id"], "title": row["parent_name"]}
@@ -241,8 +292,15 @@ def _info(row) -> dict:
 # The tools' work
 # =========================================================================
 
-def search(scope: Scope, pattern: str, literal: bool = False, after: Optional[str] = None,
-           before: Optional[str] = None, limit: int = 30) -> dict:
+
+def search(
+    scope: Scope,
+    pattern: str,
+    literal: bool = False,
+    after: Optional[str] = None,
+    before: Optional[str] = None,
+    limit: int = 30,
+) -> dict:
     """
     The lines of the memory's messages (not system messages) that match a regular expression,
     case-insensitive, newest first, with the non-empty lines before and after.
@@ -260,8 +318,12 @@ def search(scope: Scope, pattern: str, literal: bool = False, after: Optional[st
     Raises:
         ChatSearchError: No pattern, too long, invalid, too slow, or a bad date.
     """
-    params = {"user_id": scope.user_id, "vault": scope.vault, "regex": _search_regex(pattern, literal),
-              "limit": limit}
+    params = {
+        "user_id": scope.user_id,
+        "vault": scope.vault,
+        "regex": _search_regex(pattern, literal),
+        "limit": limit,
+    }
     period = _period(after, before, params)
     match = "message_search_text(m.content) ~* :regex"
     lines_sql = rf"""
@@ -292,32 +354,49 @@ def search(scope: Scope, pattern: str, literal: bool = False, after: Optional[st
     """
     try:
         with db.connection() as conn:
-            conn.execute(text(f"SET LOCAL statement_timeout = {int(STATEMENT_TIMEOUT_MS)}"))
+            conn.execute(
+                text(f"SET LOCAL statement_timeout = {int(STATEMENT_TIMEOUT_MS)}")
+            )
             rows = conn.execute(text(lines_sql), params).mappings().all()
             totals = conn.execute(text(count_sql), params).mappings().one()
-            info = _conversation_info(conn, scope, list(dict.fromkeys(row["conversation_id"] for row in rows)))
+            info = _conversation_info(
+                conn, scope, list(dict.fromkeys(row["conversation_id"] for row in rows))
+            )
     except DBAPIError as e:
         failure = _search_failed(e)
         if failure is None:
             raise
         raise failure from e
 
-    result ={"conversations": [], "lines": len(rows), "messages": totals["messages"],
-              "matching_conversations": totals["conversations"]}
+    result = {
+        "conversations": [],
+        "lines": len(rows),
+        "messages": totals["messages"],
+        "matching_conversations": totals["conversations"],
+    }
     grouped: dict[str, dict] = {}
     for row in rows:
         conversation = grouped.get(row["conversation_id"])
         if conversation is None:
-            conversation = grouped[row["conversation_id"]] = {**info[row["conversation_id"]], "hits": []}
+            conversation = grouped[row["conversation_id"]] = {
+                **info[row["conversation_id"]],
+                "hits": [],
+            }
             result["conversations"].append(conversation)
-        conversation["hits"].append({
-            "id": row["id"],
-            "role": role_of(row["role_name"]),
-            "k": row["k"],  # The line's number among the message's non-empty lines
-            "line": _around(row["body"], row["position"] or 0),
-            "before": _cut(row["line_before"], CONTEXT_CHARS, keep_end=True) if row["line_before"] else None,
-            "after": _cut(row["line_after"], CONTEXT_CHARS) if row["line_after"] else None,
-        })
+        conversation["hits"].append(
+            {
+                "id": row["id"],
+                "role": role_of(row["role_name"]),
+                "k": row["k"],  # The line's number among the message's non-empty lines
+                "line": _around(row["body"], row["position"] or 0),
+                "before": _cut(row["line_before"], CONTEXT_CHARS, keep_end=True)
+                if row["line_before"]
+                else None,
+                "after": _cut(row["line_after"], CONTEXT_CHARS)
+                if row["line_after"]
+                else None,
+            }
+        )
     return result
 
 
@@ -328,16 +407,27 @@ def _search_failed(error: DBAPIError) -> Optional[ChatSearchError]:
     if code == _INVALID_REGEX:
         diag = getattr(original, "diag", None)
         detail = (getattr(diag, "message_primary", None) or str(original)).strip()
-        return ChatSearchError(f"The pattern is not a valid regular expression ({detail}). Escape special "
-                               f"characters with a backslash, or set literal to search for the text as it is.")
+        return ChatSearchError(
+            f"The pattern is not a valid regular expression ({detail}). Escape special "
+            f"characters with a backslash, or set literal to search for the text as it is."
+        )
     if code == _QUERY_CANCELED:
-        log.warning(f"A search over past chats took longer than {STATEMENT_TIMEOUT_MS} ms")
-        return ChatSearchError("The search took too long. Make the pattern more specific, e.g. with a word of "
-                               "three or more letters, or limit it with after and before.")
+        log.warning(
+            f"A search over past chats took longer than {STATEMENT_TIMEOUT_MS} ms"
+        )
+        return ChatSearchError(
+            "The search took too long. Make the pattern more specific, e.g. with a word of "
+            "three or more letters, or limit it with after and before."
+        )
     return None
 
 
-def list_chats(scope: Scope, after: Optional[str] = None, before: Optional[str] = None, limit: int = 10) -> dict:
+def list_chats(
+    scope: Scope,
+    after: Optional[str] = None,
+    before: Optional[str] = None,
+    limit: int = 10,
+) -> dict:
     """
     The memory's conversations with messages in the period, most recent first, with how they start:
     the summary of their earlier part (if every message it covers is in the memory), else the first
@@ -350,7 +440,9 @@ def list_chats(scope: Scope, after: Optional[str] = None, before: Optional[str] 
     period = _period(after, before, params)
     in_period = f"bool_or(TRUE{period})" if period else "TRUE"
     with db.connection() as conn:
-        rows = conn.execute(text(f"""
+        rows = (
+            conn.execute(
+                text(f"""
             SELECT c.id, c.name, c.persona_id, p.name AS agent, count(*) AS messages,
                    (c.side_chat AND c.parent_id IS NOT NULL) AS side_chat, c.parent_id,
                    (SELECT pc.name FROM conversations pc WHERE pc.id = c.parent_id) AS parent_name,
@@ -371,10 +463,18 @@ def list_chats(scope: Scope, after: Optional[str] = None, before: Optional[str] 
             HAVING {in_period}
             ORDER BY max(m.id) DESC
             LIMIT :limit
-        """), params).mappings().all()
-        total = conn.execute(text(f"""
+        """),
+                params,
+            )
+            .mappings()
+            .all()
+        )
+        total = conn.execute(
+            text(f"""
             SELECT count(DISTINCT m."conversationId") {_scope(scope)}{period}
-        """), params).scalar_one()
+        """),
+            params,
+        ).scalar_one()
     conversations = []
     for row in rows:
         conversation = _info(row)
@@ -386,8 +486,13 @@ def list_chats(scope: Scope, after: Optional[str] = None, before: Optional[str] 
     return {"conversations": conversations, "total": total}
 
 
-def read_chat(scope: Scope, conversation: str, message: Optional[int] = None,
-              messages_before: Optional[int] = None, messages_after: Optional[int] = None) -> dict:
+def read_chat(
+    scope: Scope,
+    conversation: str,
+    message: Optional[int] = None,
+    messages_before: Optional[int] = None,
+    messages_after: Optional[int] = None,
+) -> dict:
     """
     Messages of one conversation in the memory: around a message, or from the start. Long messages
     are cut, one message alone (0 before and after) only at READ_MAX_CHARS.
@@ -402,29 +507,51 @@ def read_chat(scope: Scope, conversation: str, message: Optional[int] = None,
     """
     conversation = (conversation or "").strip()
     with db.connection() as conn:
-        ids = conn.execute(text(f"""
+        ids = (
+            conn.execute(
+                text(f"""
             SELECT m.id {_scope(scope)} AND c.id = :conversation ORDER BY m.id
-        """), {"user_id": scope.user_id, "vault": scope.vault, "conversation": conversation}).scalars().all()
+        """),
+                {
+                    "user_id": scope.user_id,
+                    "vault": scope.vault,
+                    "conversation": conversation,
+                },
+            )
+            .scalars()
+            .all()
+        )
         if not ids:
-            raise ChatSearchError(f"No conversation {conversation!r} among your past chats; take the id from "
-                                  f"chat_search or chat_list")
+            raise ChatSearchError(
+                f"No conversation {conversation!r} among your past chats; take the id from "
+                f"chat_search or chat_list"
+            )
         if message is None:
             index, before = 0, 0
             after = 10 if messages_after is None else messages_after
         else:
             if message not in ids:
-                raise ChatSearchError(f"The conversation has no message {message}; read it from the start "
-                                      f"without message, or take a message id from chat_search")
+                raise ChatSearchError(
+                    f"The conversation has no message {message}; read it from the start "
+                    f"without message, or take a message id from chat_search"
+                )
             index = ids.index(message)
             before = 3 if messages_before is None else messages_before
             after = 8 if messages_after is None else messages_after
         # No more before it than there are, so near the start the rest of the 30 go after it
         before = max(0, min(int(before), index, READ_MAX_MESSAGES - 1))
         after = max(0, min(int(after), READ_MAX_MESSAGES - 1 - before))
-        window = ids[index - before:index + after + 1]
-        rows = conn.execute(text("""
+        window = ids[index - before : index + after + 1]
+        rows = (
+            conn.execute(
+                text("""
             SELECT id, "roleName" AS role_name, content FROM messages WHERE id = ANY(:ids) ORDER BY id
-        """), {"ids": window}).mappings().all()
+        """),
+                {"ids": window},
+            )
+            .mappings()
+            .all()
+        )
         info = _conversation_info(conn, scope, [conversation])[conversation]
 
     alone = len(window) == 1
@@ -435,9 +562,23 @@ def read_chat(scope: Scope, conversation: str, message: Optional[int] = None,
         limit = min(budget, READ_MAX_CHARS if alone else READ_MESSAGE_CHARS)
         if shown and limit < 200:
             break  # The budget is spent: the rest are "later"
-        shown.append({"id": row["id"], "role": role_of(row["role_name"]), "text": body[:limit].rstrip(),
-                      "attachments": attachments, "length": len(body), "cut": len(body) > limit})
+        shown.append(
+            {
+                "id": row["id"],
+                "role": role_of(row["role_name"]),
+                "text": body[:limit].rstrip(),
+                "attachments": attachments,
+                "length": len(body),
+                "cut": len(body) > limit,
+            }
+        )
         budget -= min(len(body), limit)
     first = ids.index(shown[0]["id"])
     last = ids.index(shown[-1]["id"])
-    return {**info, "messages": shown, "position": first + 1, "earlier": first, "later": len(ids) - last - 1}
+    return {
+        **info,
+        "messages": shown,
+        "position": first + 1,
+        "earlier": first,
+        "later": len(ids) - last - 1,
+    }

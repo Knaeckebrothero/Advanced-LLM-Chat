@@ -2,6 +2,7 @@
 Conversation file: one conversation with all its messages, for export and import
 (docs/conversation_file.md).
 """
+
 from datetime import datetime
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
@@ -18,6 +19,7 @@ class ConversationFileVersion(BaseModel):
     Another version of an answer (docs/answer_versions.md): what the answer was before it was
     regenerated, or after. The fields are those of an answer.
     """
+
     type: Literal["text", "agent"] = "agent"
     time: datetime
     content: str = ""
@@ -49,6 +51,7 @@ class ConversationFileMessage(BaseModel):
     :ivar alternativePosition: The place of the version shown among all of them (1 for the first);
         without it, the version shown is the last.
     """
+
     roleName: str
     type: Literal["text", "voice", "agent"] = "text"
     time: datetime
@@ -60,7 +63,9 @@ class ConversationFileMessage(BaseModel):
     error: Optional[str] = None
     modelName: Optional[str] = None
     usage: Optional[MessageUsage] = None
-    alternatives: Optional[List[ConversationFileVersion]] = Field(None, max_length=MAX_IMPORTED_VERSIONS)
+    alternatives: Optional[List[ConversationFileVersion]] = Field(
+        None, max_length=MAX_IMPORTED_VERSIONS
+    )
     alternativePosition: Optional[int] = Field(None, ge=1)
 
 
@@ -74,6 +79,7 @@ class ConversationFileHeader(BaseModel):
     :ivar updatedAt: When the conversation was last changed.
     :ivar hidden: The conversation was hidden, marked or through its agent; the import marks it.
     """
+
     name: str = Field(min_length=1, max_length=500)
     createdAt: Optional[datetime] = None
     updatedAt: Optional[datetime] = None
@@ -91,6 +97,7 @@ class ConversationFile(BaseModel):
     :ivar conversation: The conversation's name and dates.
     :ivar messages: The messages, oldest first.
     """
+
     type: Literal["advanced-llm-chat-conversation"]
     version: Literal[1]
     exportedAt: Optional[datetime] = None

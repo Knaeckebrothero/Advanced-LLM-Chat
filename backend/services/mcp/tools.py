@@ -12,6 +12,7 @@ read and show them like the user's uploads. That goes for content in the result 
 media the result links to (resource_link), which backend/services/mcp/media.py fetches:
 Civitai, for one, returns a generated image as a link.
 """
+
 import asyncio
 import json
 import logging
@@ -29,8 +30,21 @@ from backend.services.file_store import FileStoreError
 from backend.services.mcp import media, store
 from backend.services.mcp.elicitation import Asker, asking
 from backend.services.mcp.oauth import TokenAuth, guarded, has_tokens
-from backend.services.mcp.pool import Connection, McpAuthRequired, McpConnectError, describe_error, pool, root_cause
-from backend.services.mcp.servers import McpUnavailable, ServerSpec, resolve, unavailable_reason, user_servers_reason
+from backend.services.mcp.pool import (
+    Connection,
+    McpAuthRequired,
+    McpConnectError,
+    describe_error,
+    pool,
+    root_cause,
+)
+from backend.services.mcp.servers import (
+    McpUnavailable,
+    ServerSpec,
+    resolve,
+    unavailable_reason,
+    user_servers_reason,
+)
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +63,7 @@ SIGN_IN_TITLE = "Sign-in needed"
 @dataclass
 class Notice:
     """A server of the answer that gives no tools, and why."""
+
     server_id: int
     name: str
     reason: str
@@ -59,17 +74,22 @@ class Notice:
 @dataclass
 class McpToolset:
     tools: list[Tool] = field(default_factory=list)
-    servers: list[dict] = field(default_factory=list)  # For the system prompt (with_mcp_servers)
+    servers: list[dict] = field(
+        default_factory=list
+    )  # For the system prompt (with_mcp_servers)
     notices: list[Notice] = field(default_factory=list)
 
     def unavailable(self) -> list[dict]:
         """The servers without tools this time, for the system prompt."""
-        return [{"name": n.name, "prefix": n.slug, "reason": n.reason} for n in self.notices]
+        return [
+            {"name": n.name, "prefix": n.slug, "reason": n.reason} for n in self.notices
+        ]
 
 
 # =========================================================================
 # Which servers
 # =========================================================================
+
 
 def answer_servers(user: dict, conversation: Optional[dict]) -> list[dict]:
     """
@@ -86,10 +106,19 @@ def answer_servers(user: dict, conversation: Optional[dict]) -> list[dict]:
     if not persona_usable(persona, user):
         return []
     guest = bool(user.get("is_guest"))
-    rows = [row for row in store.admin_servers_by_slug(list(persona.get("mcp_servers") or []))
-            if row.get("enabled") is not False and (not guest or row.get("available_to_guests"))]
+    rows = [
+        row
+        for row in store.admin_servers_by_slug(list(persona.get("mcp_servers") or []))
+        if row.get("enabled") is not False
+        and (not guest or row.get("available_to_guests"))
+    ]
     groups = persona.get("tools")
-    if groups is not None and "user_mcp" in groups and not guest and user_servers_reason() is None:
+    if (
+        groups is not None
+        and "user_mcp" in groups
+        and not guest
+        and user_servers_reason() is None
+    ):
         rows += store.user_servers(user["user_id"], enabled_only=True)
     return rows
 
@@ -98,6 +127,7 @@ def answer_servers(user: dict, conversation: Optional[dict]) -> list[dict]:
 # Connections
 # =========================================================================
 
+
 def _auth_factory(spec: ServerSpec, user: dict):
     if spec.auth != "oauth":
         return None
@@ -105,7 +135,9 @@ def _auth_factory(spec: ServerSpec, user: dict):
     return lambda: TokenAuth(spec.id, user["user_id"], spec.name, guarded_client)
 
 
-async def connect(row: dict, user: dict, *, fresh: bool = False) -> tuple[ServerSpec, Connection]:
+async def connect(
+    row: dict, user: dict, *, fresh: bool = False
+) -> tuple[ServerSpec, Connection]:
     """
     A connection to a server for a user.
 
@@ -118,10 +150,19 @@ async def connect(row: dict, user: dict, *, fresh: bool = False) -> tuple[Server
     if reason:
         raise McpUnavailable(reason)
     spec = resolve(row)
-    if spec.auth == "oauth" and not await asyncio.to_thread(has_tokens, spec.id, user["user_id"]):
-        raise McpAuthRequired(f"Sign in to {spec.name} on the MCP servers page to use its tools")
-    connection = await pool.get(spec, user["user_id"], guarded=guarded(row, user),
-                                auth_factory=_auth_factory(spec, user), fresh=fresh)
+    if spec.auth == "oauth" and not await asyncio.to_thread(
+        has_tokens, spec.id, user["user_id"]
+    ):
+        raise McpAuthRequired(
+            f"Sign in to {spec.name} on the MCP servers page to use its tools"
+        )
+    connection = await pool.get(
+        spec,
+        user["user_id"],
+        guarded=guarded(row, user),
+        auth_factory=_auth_factory(spec, user),
+        fresh=fresh,
+    )
     return spec, connection
 
 
@@ -129,13 +170,14 @@ async def connect(row: dict, user: dict, *, fresh: bool = False) -> tuple[Server
 # Tools
 # =========================================================================
 
+
 def tool_name(prefix: str, name: str, taken: set) -> str:
     """The registry name of an MCP tool: <prefix>__<name>, cleaned, at most 64 characters, unique."""
     base = re.sub(r"[^A-Za-z0-9_-]", "_", f"{prefix}__{name}")[:TOOL_NAME_MAX]
     candidate, number = base, 2
     while candidate in taken:
         suffix = f"_{number}"
-        candidate = base[:TOOL_NAME_MAX - len(suffix)] + suffix
+        candidate = base[: TOOL_NAME_MAX - len(suffix)] + suffix
         number += 1
     taken.add(candidate)
     return candidate
@@ -174,16 +216,30 @@ def _keep(mime_type: Optional[str], data: Optional[bytes], save, saved: list) ->
         return f"[{mime_type}, {size}, not kept: {e}]"
     except Exception as e:
         # Never fails the call: the tool ran (and may have cost something), only its file is lost
-        log.warning(f"Could not keep {mime_type} content of an MCP result: {type(e).__name__}: {e}")
+        log.warning(
+            f"Could not keep {mime_type} content of an MCP result: {type(e).__name__}: {e}"
+        )
         return f"[{mime_type}, {size}, not kept: it could not be saved]"
     saved.append(row)
-    kind = "Image" if mime_type.startswith("image/") else "Audio" if mime_type.startswith("audio/") else "File"
-    facts = [f"{row['width']}×{row['height']} px"] if row.get("width") and row.get("height") else []
+    kind = (
+        "Image"
+        if mime_type.startswith("image/")
+        else "Audio"
+        if mime_type.startswith("audio/")
+        else "File"
+    )
+    facts = (
+        [f"{row['width']}×{row['height']} px"]
+        if row.get("width") and row.get("height")
+        else []
+    )
     facts.append(file_store.format_size(file_store.file_size(row)))
-    return f"[{kind} saved as file \"{file_store.file_name(row)}\" ({', '.join(facts)})]"
+    return f'[{kind} saved as file "{file_store.file_name(row)}" ({", ".join(facts)})]'
 
 
-def render_result(result, save=None, linked: Optional[dict[int, list]] = None) -> tuple[str, list[dict]]:
+def render_result(
+    result, save=None, linked: Optional[dict[int, list]] = None
+) -> tuple[str, list[dict]]:
     """
     The text the model gets from an MCP tool result, and the files kept from it.
 
@@ -210,25 +266,46 @@ def render_result(result, save=None, linked: Optional[dict[int, list]] = None) -
         elif kind == "resource_link":
             found = (linked or {}).get(index)
             if found:
-                parts.extend(_keep(mime_type, data, save, saved) for mime_type, data in found)
+                parts.extend(
+                    _keep(mime_type, data, save, saved) for mime_type, data in found
+                )
                 continue
             label = block.title or block.name
-            parts.append(f"[Resource: {label} <{block.uri}>]" + (f" {block.description}" if block.description else ""))
+            parts.append(
+                f"[Resource: {label} <{block.uri}>]"
+                + (f" {block.description}" if block.description else "")
+            )
         elif kind == "resource":
             resource = block.resource
             text = getattr(resource, "text", None)
             if text is not None:
                 parts.append(f"[Resource {resource.uri}]\n{text}")
             else:
-                parts.append(f"[Resource {resource.uri}] "
-                             + _keep(resource.mime_type, media.decode(getattr(resource, "blob", None)), save, saved))
+                parts.append(
+                    f"[Resource {resource.uri}] "
+                    + _keep(
+                        resource.mime_type,
+                        media.decode(getattr(resource, "blob", None)),
+                        save,
+                        saved,
+                    )
+                )
         else:
-            parts.append(json.dumps(block.model_dump(mode="json", exclude_none=True), ensure_ascii=False))
+            parts.append(
+                json.dumps(
+                    block.model_dump(mode="json", exclude_none=True), ensure_ascii=False
+                )
+            )
     if not parts and result.structured_content is not None:
-        parts.append(json.dumps(result.structured_content, ensure_ascii=False, indent=2))
+        parts.append(
+            json.dumps(result.structured_content, ensure_ascii=False, indent=2)
+        )
     text = "\n\n".join(part for part in parts if part)
     if len(text) > MCP_MAX_RESULT_CHARS:
-        text = text[:MCP_MAX_RESULT_CHARS] + f"\n\n[... cut off: the result had {len(text)} characters]"
+        text = (
+            text[:MCP_MAX_RESULT_CHARS]
+            + f"\n\n[... cut off: the result had {len(text)} characters]"
+        )
     return text, saved
 
 
@@ -242,26 +319,42 @@ def _files_note(saved: list[dict], file_tools: bool) -> str:
     names = ", ".join(file_store.file_name(row) for row in saved)
     if file_tools:
         example = file_store.file_name(saved[0])
-        return (f"[Saved to this conversation: {names}. The user sees only a small preview so far. To show one "
-                f"in your answer, write ![what it shows]({example}) on a line of its own where you talk about "
-                f"it. read_file lets you look at one yourself.]")
-    return f"[Saved to this conversation and shown to the user with your answer: {names}.]"
+        return (
+            f"[Saved to this conversation: {names}. The user sees only a small preview so far. To show one "
+            f"in your answer, write ![what it shows]({example}) on a line of its own where you talk about "
+            f"it. read_file lets you look at one yourself.]"
+        )
+    return (
+        f"[Saved to this conversation and shown to the user with your answer: {names}.]"
+    )
 
 
 @dataclass
 class AnswerScope:
     """Where the files of an answer's tool results go, and what its agent can do with them."""
+
     conversation_id: Optional[str] = None
-    answer_id: Optional[int] = None     # The id of the message being written
-    file_tools: bool = False            # The agent has the file tools: it places files in its answer itself
+    answer_id: Optional[int] = None  # The id of the message being written
+    file_tools: bool = (
+        False  # The agent has the file tools: it places files in its answer itself
+    )
 
 
-def _make_tool(row: dict, spec: ServerSpec, mcp_tool, name: str, user: dict,
-               scope: Optional[AnswerScope] = None) -> Tool:
+def _make_tool(
+    row: dict,
+    spec: ServerSpec,
+    mcp_tool,
+    name: str,
+    user: dict,
+    scope: Optional[AnswerScope] = None,
+) -> Tool:
     scope = scope or AnswerScope()
     conversation_id = scope.conversation_id
-    title = (mcp_tool.title or (mcp_tool.annotations.title if mcp_tool.annotations else None)
-             or mcp_tool.name)
+    title = (
+        mcp_tool.title
+        or (mcp_tool.annotations.title if mcp_tool.annotations else None)
+        or mcp_tool.name
+    )
     description = (mcp_tool.description or title).strip()
     if len(description) > DESCRIPTION_MAX:
         description = description[:DESCRIPTION_MAX] + " [...]"
@@ -271,10 +364,13 @@ def _make_tool(row: dict, spec: ServerSpec, mcp_tool, name: str, user: dict,
         try:
             _, connection = await connect(row, user)
             # The server's questions during the call go to this answer's chat
-            asker = Asker(user["user_id"], spec.name, step_sink(), spec.id, conversation_id)
+            asker = Asker(
+                user["user_id"], spec.name, step_sink(), spec.id, conversation_id
+            )
             with asking(asker, connection.askers):
-                result = await connection.client.call_tool(mcp_tool.name, arguments,
-                                                           read_timeout_seconds=MCP_TOOL_TIMEOUT)
+                result = await connection.client.call_tool(
+                    mcp_tool.name, arguments, read_timeout_seconds=MCP_TOOL_TIMEOUT
+                )
         except McpAuthRequired as e:
             raise ToolError(str(e))
         except (McpConnectError, McpUnavailable) as e:
@@ -285,29 +381,51 @@ def _make_tool(row: dict, spec: ServerSpec, mcp_tool, name: str, user: dict,
                 raise ToolError(str(cause))
             if connection is not None and getattr(connection.auth, "failed", None):
                 raise ToolError(connection.auth.failed)
-            log.warning(f"MCP tool {spec.slug}/{mcp_tool.name} failed: {describe_error(e)}")
+            log.warning(
+                f"MCP tool {spec.slug}/{mcp_tool.name} failed: {describe_error(e)}"
+            )
             raise ToolError(f"{spec.name}: {describe_error(e)}")
         if result.is_error:
             raise ToolError(format_result(result) or "The tool reported an error")
 
         def save(data: bytes, mime_type: str) -> dict:
             return file_store.save_tool_file(
-                data, user_id=user["user_id"], conversation_id=conversation_id, mime_type=mime_type,
-                stem=spec.slug, origin=f"{spec.name}: {title}", message_id=scope.answer_id, arguments=arguments)
+                data,
+                user_id=user["user_id"],
+                conversation_id=conversation_id,
+                mime_type=mime_type,
+                stem=spec.slug,
+                origin=f"{spec.name}: {title}",
+                message_id=scope.answer_id,
+                arguments=arguments,
+            )
 
         # Images and other binary content become files of the conversation; the chat shows them
-        linked = await media.read_links(connection.client, result) if conversation_id else None
-        text, saved = await asyncio.to_thread(render_result, result, save if conversation_id else None, linked)
+        linked = (
+            await media.read_links(connection.client, result)
+            if conversation_id
+            else None
+        )
+        text, saved = await asyncio.to_thread(
+            render_result, result, save if conversation_id else None, linked
+        )
         if not saved:
             return text
         refs = [file_store.file_ref(row) for row in saved]
         metadata = {"files": refs}
         if not scope.file_tools:
-            metadata["shownFiles"] = refs  # An agent that isn't told how to place them: all are shown
+            metadata["shownFiles"] = (
+                refs  # An agent that isn't told how to place them: all are shown
+            )
         return ToolText(f"{text}\n\n{_files_note(saved, scope.file_tools)}", metadata)
 
-    return Tool(name=name, description=description, parameters=_parameters(mcp_tool.input_schema), func=call,
-                title=f"{spec.name}: {title}")
+    return Tool(
+        name=name,
+        description=description,
+        parameters=_parameters(mcp_tool.input_schema),
+        func=call,
+        title=f"{spec.name}: {title}",
+    )
 
 
 async def _server_tools(row: dict, user: dict):
@@ -315,18 +433,28 @@ async def _server_tools(row: dict, user: dict):
     try:
         spec, connection = await connect(row, user)
     except McpAuthRequired as e:
-        return Notice(row["id"], row["name"], str(e), auth_required=True, slug=row["slug"])
+        return Notice(
+            row["id"], row["name"], str(e), auth_required=True, slug=row["slug"]
+        )
     except (McpUnavailable, McpConnectError) as e:
         return Notice(row["id"], row["name"], str(e), slug=row["slug"])
     except Exception as e:
         log.error(f"MCP server {row['slug']} failed: {e}", exc_info=True)
         return Notice(row["id"], row["name"], describe_error(e), slug=row["slug"])
-    offered = [tool for tool in connection.tools if spec.tools is None or tool.name in spec.tools]
+    offered = [
+        tool
+        for tool in connection.tools
+        if spec.tools is None or tool.name in spec.tools
+    ]
     return spec, connection, offered
 
 
-async def tools_for_answer(user: dict, conversation: Optional[dict], taken: set,
-                           answer_id: Optional[int] = None) -> McpToolset:
+async def tools_for_answer(
+    user: dict,
+    conversation: Optional[dict],
+    taken: set,
+    answer_id: Optional[int] = None,
+) -> McpToolset:
     """
     The MCP tools of an answer.
 
@@ -337,7 +465,9 @@ async def tools_for_answer(user: dict, conversation: Optional[dict], taken: set,
         answer_id: The id of the message being written; recorded with the files its tools create.
     """
     toolset = McpToolset()
-    scope = AnswerScope((conversation or {}).get("id"), answer_id, file_tools="read_file" in taken)
+    scope = AnswerScope(
+        (conversation or {}).get("id"), answer_id, file_tools="read_file" in taken
+    )
     rows = await asyncio.to_thread(answer_servers, user, conversation)
     if not rows:
         return toolset
@@ -357,10 +487,24 @@ async def tools_for_answer(user: dict, conversation: Optional[dict], taken: set,
             prefix, number = f"{spec.slug}{number}", number + 1
         prefixes.add(prefix)
         for mcp_tool in offered:
-            toolset.tools.append(_make_tool(row, spec, mcp_tool, tool_name(prefix, mcp_tool.name, taken), user,
-                                            scope))
-        toolset.servers.append({"name": spec.name, "prefix": prefix, "description": spec.description,
-                                "instructions": connection.instructions})
+            toolset.tools.append(
+                _make_tool(
+                    row,
+                    spec,
+                    mcp_tool,
+                    tool_name(prefix, mcp_tool.name, taken),
+                    user,
+                    scope,
+                )
+            )
+        toolset.servers.append(
+            {
+                "name": spec.name,
+                "prefix": prefix,
+                "description": spec.description,
+                "instructions": connection.instructions,
+            }
+        )
     return toolset
 
 
@@ -369,14 +513,20 @@ def notice_step(notice: Notice) -> dict:
     return {
         "type": "observation",
         "title": SIGN_IN_TITLE if notice.auth_required else UNAVAILABLE_TITLE,
-        "content": notice.reason if notice.auth_required else f"{notice.name}: {notice.reason}",
-        "metadata": {"mcpServer": notice.server_id, "authRequired": notice.auth_required},
+        "content": notice.reason
+        if notice.auth_required
+        else f"{notice.name}: {notice.reason}",
+        "metadata": {
+            "mcpServer": notice.server_id,
+            "authRequired": notice.auth_required,
+        },
     }
 
 
 # =========================================================================
 # Test
 # =========================================================================
+
 
 async def test_server(row: dict, user: dict) -> McpTestResult:
     """Connect anew as the user and list the server's tools."""
@@ -392,14 +542,21 @@ async def test_server(row: dict, user: dict) -> McpTestResult:
     tools = []
     for tool in connection.tools:
         annotations = tool.annotations
-        tools.append(McpToolInfo(
-            name=tool.name,
-            title=tool.title or (annotations.title if annotations else None),
-            description=tool.description,
-            readOnly=annotations.read_only_hint if annotations else None,
-            destructive=annotations.destructive_hint if annotations else None,
-            enabled=spec.tools is None or tool.name in spec.tools,
-        ))
-    return McpTestResult(ok=True, serverName=connection.server_name, serverVersion=connection.server_version,
-                         protocolVersion=connection.protocol_version, instructions=connection.instructions,
-                         tools=tools)
+        tools.append(
+            McpToolInfo(
+                name=tool.name,
+                title=tool.title or (annotations.title if annotations else None),
+                description=tool.description,
+                readOnly=annotations.read_only_hint if annotations else None,
+                destructive=annotations.destructive_hint if annotations else None,
+                enabled=spec.tools is None or tool.name in spec.tools,
+            )
+        )
+    return McpTestResult(
+        ok=True,
+        serverName=connection.server_name,
+        serverVersion=connection.server_version,
+        protocolVersion=connection.protocol_version,
+        instructions=connection.instructions,
+        tools=tools,
+    )

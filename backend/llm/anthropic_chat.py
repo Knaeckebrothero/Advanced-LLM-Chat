@@ -38,6 +38,7 @@ Claude specifics, as documented for the current models:
 - Tool call ids may only hold letters, digits, "_" and "-". Earlier answers of other models go
   back with their own ids (Kimi's look like "read_file:0"), so every id is cleaned on the way in.
 """
+
 import json
 import logging
 import re
@@ -78,7 +79,9 @@ EFFORT_ALIASES = {"none": "low", "minimal": "low"}
 # Shown in place of history that starts with an assistant message (Claude needs a user message first)
 HISTORY_START_PLACEHOLDER = "[Earlier messages of this conversation are not included.]"
 
-_DATA_URL = re.compile(r"^data:(?P<media_type>[^;,]+)(?P<base64>;base64)?,(?P<data>.*)$", re.DOTALL)
+_DATA_URL = re.compile(
+    r"^data:(?P<media_type>[^;,]+)(?P<base64>;base64)?,(?P<data>.*)$", re.DOTALL
+)
 _TOOL_ID_OTHER = re.compile(r"[^a-zA-Z0-9_-]")
 
 _STOP_REASONS = {
@@ -96,24 +99,36 @@ _STOP_REASONS = {
 # Request settings
 # =========================================================================
 
+
 def effort_of(config: ModelConfig) -> Optional[str]:
     """The output_config.effort value for the config's reasoning_effort, or None."""
     if not config.reasoning_effort:
         return None
     effort = config.reasoning_effort.strip().lower()
     if effort in EFFORT_ALIASES:
-        log.debug(f"Mapping reasoning_effort '{effort}' to Claude effort '{EFFORT_ALIASES[effort]}'")
+        log.debug(
+            f"Mapping reasoning_effort '{effort}' to Claude effort '{EFFORT_ALIASES[effort]}'"
+        )
         return EFFORT_ALIASES[effort]
     if effort not in EFFORT_LEVELS:
-        log.warning(f"Unknown Claude effort '{effort}' for {config.model_id}; sending it unchanged")
+        log.warning(
+            f"Unknown Claude effort '{effort}' for {config.model_id}; sending it unchanged"
+        )
     return effort
 
 
-def request_options(config: ModelConfig, *, streaming: bool, max_output_tokens: Optional[int] = None,
-                    with_thinking: bool = True) -> dict:
+def request_options(
+    config: ModelConfig,
+    *,
+    streaming: bool,
+    max_output_tokens: Optional[int] = None,
+    with_thinking: bool = True,
+) -> dict:
     """Request settings from the config (max_tokens, thinking, effort)."""
     default_limit = DEFAULT_MAX_TOKENS_STREAMING if streaming else DEFAULT_MAX_TOKENS
-    options: dict[str, Any] = {"max_tokens": max_output_tokens or config.max_output_tokens or default_limit}
+    options: dict[str, Any] = {
+        "max_tokens": max_output_tokens or config.max_output_tokens or default_limit
+    }
     if with_thinking and config.reasoning != "none":
         options["thinking"] = {
             "type": "adaptive",
@@ -124,7 +139,9 @@ def request_options(config: ModelConfig, *, streaming: bool, max_output_tokens: 
     if effort:
         options["output_config"] = {"effort": effort}
     if config.temperature is not None or config.top_p is not None:
-        log.debug(f"Not sending temperature/top_p to {config.model_id}: Claude rejects sampling parameters")
+        log.debug(
+            f"Not sending temperature/top_p to {config.model_id}: Claude rejects sampling parameters"
+        )
     return options
 
 
@@ -140,6 +157,7 @@ def apply_extra_body(config: ModelConfig, kwargs: dict) -> dict:
 # =========================================================================
 # Message conversion (OpenAI format -> Claude)
 # =========================================================================
+
 
 def _text_block(text: str) -> Optional[dict]:
     """A text block, or None for empty text (Claude rejects empty text blocks)."""
@@ -159,7 +177,11 @@ def _image_block(part: dict) -> Optional[dict]:
             return None
         return {
             "type": "image",
-            "source": {"type": "base64", "media_type": match.group("media_type"), "data": match.group("data")},
+            "source": {
+                "type": "base64",
+                "media_type": match.group("media_type"),
+                "data": match.group("data"),
+            },
         }
     return {"type": "image", "source": {"type": "url", "url": url}}
 
@@ -179,7 +201,9 @@ def _user_blocks(content: Any) -> list[dict]:
         elif part.get("type") == "image_url":
             block = _image_block(part)
         else:
-            log.warning(f"Skipping unsupported content part for Claude: {part.get('type')}")
+            log.warning(
+                f"Skipping unsupported content part for Claude: {part.get('type')}"
+            )
             block = None
         if block:
             blocks.append(block)
@@ -195,22 +219,41 @@ def _assistant_text(message: dict) -> str:
     """The text of an assistant message's content (a string or text parts)."""
     content = message.get("content")
     if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+        return "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
     return content if isinstance(content, str) else ""
 
 
-def _kept_blocks(original: list[dict], message: dict, keep_thinking: bool) -> list[dict]:
+def _kept_blocks(
+    original: list[dict], message: dict, keep_thinking: bool
+) -> list[dict]:
     """
     The response blocks kept for an assistant message, as they came; without thinking unless
     keep_thinking. Kept text that differs from the message's (edited, cut) gives way to its text,
     in the place of the first text or tool call.
     """
-    blocks = [dict(block) for block in original if keep_thinking or block.get("type") not in THINKING_BLOCK_TYPES]
+    blocks = [
+        dict(block)
+        for block in original
+        if keep_thinking or block.get("type") not in THINKING_BLOCK_TYPES
+    ]
     text = _assistant_text(message)
-    kept_text = "".join(block.get("text", "") for block in blocks if block.get("type") == "text")
+    kept_text = "".join(
+        block.get("text", "") for block in blocks if block.get("type") == "text"
+    )
     if kept_text.strip() == text.strip():
         return blocks
-    place = next((i for i, block in enumerate(blocks) if block.get("type") in ("text", "tool_use")), len(blocks))
+    place = next(
+        (
+            i
+            for i, block in enumerate(blocks)
+            if block.get("type") in ("text", "tool_use")
+        ),
+        len(blocks),
+    )
     blocks = [block for block in blocks if block.get("type") != "text"]
     block = _text_block(text)
     if block:
@@ -230,15 +273,19 @@ def _assistant_blocks(message: dict, keep_thinking: bool = True) -> list[dict]:
         if block:
             blocks.append(block)
     elif isinstance(content, list):
-        blocks.extend(block for block in _user_blocks(content) if block["type"] == "text")
+        blocks.extend(
+            block for block in _user_blocks(content) if block["type"] == "text"
+        )
     for call in message.get("tool_calls") or []:
         function = call.get("function", {})
-        blocks.append({
-            "type": "tool_use",
-            "id": _tool_id(call.get("id")),
-            "name": function.get("name"),
-            "input": _parse_arguments(function.get("arguments")),
-        })
+        blocks.append(
+            {
+                "type": "tool_use",
+                "id": _tool_id(call.get("id")),
+                "name": function.get("name"),
+                "input": _parse_arguments(function.get("arguments")),
+            }
+        )
     return blocks
 
 
@@ -262,7 +309,11 @@ def _tool_result_block(message: dict) -> dict:
         content = _user_blocks(content)
     elif not content:
         content = "(empty result)"
-    block = {"type": "tool_result", "tool_use_id": _tool_id(message.get("tool_call_id")), "content": content}
+    block = {
+        "type": "tool_result",
+        "tool_use_id": _tool_id(message.get("tool_call_id")),
+        "content": content,
+    }
     if message.get(TOOL_ERROR_KEY):
         block["is_error"] = True
     return block
@@ -270,11 +321,19 @@ def _tool_result_block(message: dict) -> dict:
 
 def current_answer_start(messages: list[dict]) -> int:
     """The index after the last user message: where the answer being written begins."""
-    return next((i + 1 for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), 0)
+    return next(
+        (
+            i + 1
+            for i in range(len(messages) - 1, -1, -1)
+            if messages[i].get("role") == "user"
+        ),
+        0,
+    )
 
 
-def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = None, *,
-                          thinking_from: int = 0) -> tuple[Optional[str], list[dict]]:
+def to_anthropic_messages(
+    messages: list[dict], system_prompt: Optional[str] = None, *, thinking_from: int = 0
+) -> tuple[Optional[str], list[dict]]:
     """
     Convert OpenAI-format messages to Claude's system prompt and messages.
 
@@ -294,12 +353,17 @@ def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = N
         if role == "system":
             content = message.get("content")
             if isinstance(content, list):
-                content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+                content = "".join(
+                    part.get("text", "") for part in content if isinstance(part, dict)
+                )
             if content:
                 system_parts.append(content)
             continue
         if role == "assistant":
-            claude_role, blocks = "assistant", _assistant_blocks(message, keep_thinking=index >= thinking_from)
+            claude_role, blocks = (
+                "assistant",
+                _assistant_blocks(message, keep_thinking=index >= thinking_from),
+            )
         elif role == "tool":
             claude_role, blocks = "user", [_tool_result_block(message)]
         else:
@@ -312,7 +376,13 @@ def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = N
             converted.append({"role": claude_role, "content": blocks})
 
     if converted and converted[0]["role"] == "assistant":
-        converted.insert(0, {"role": "user", "content": [{"type": "text", "text": HISTORY_START_PLACEHOLDER}]})
+        converted.insert(
+            0,
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": HISTORY_START_PLACEHOLDER}],
+            },
+        )
 
     system = "\n\n".join(system_parts) if system_parts else None
     return system, converted
@@ -322,17 +392,27 @@ def to_anthropic_messages(messages: list[dict], system_prompt: Optional[str] = N
 # Response conversion (Claude -> OpenAI format)
 # =========================================================================
 
+
 def _block_param(block: Any) -> Optional[dict]:
     """A response content block as a request block, to send it back unchanged."""
     block_type = getattr(block, "type", None)
     if block_type == "text":
         return _text_block(block.text)
     if block_type == "thinking":
-        return {"type": "thinking", "thinking": block.thinking, "signature": block.signature}
+        return {
+            "type": "thinking",
+            "thinking": block.thinking,
+            "signature": block.signature,
+        }
     if block_type == "redacted_thinking":
         return {"type": "redacted_thinking", "data": block.data}
     if block_type == "tool_use":
-        return {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+        return {
+            "type": "tool_use",
+            "id": block.id,
+            "name": block.name,
+            "input": block.input,
+        }
     return block.to_dict() if hasattr(block, "to_dict") else None
 
 
@@ -355,27 +435,44 @@ def _usage_of(usage: Any) -> Usage:
 def turn_from_message(message: Any) -> ModelTurn:
     """Build the provider-neutral turn from a complete Claude message."""
     text = "".join(block.text for block in message.content if block.type == "text")
-    reasoning = "".join(block.thinking or "" for block in message.content if block.type == "thinking")
+    reasoning = "".join(
+        block.thinking or "" for block in message.content if block.type == "thinking"
+    )
     tool_calls = [
         ToolCall(id=block.id, name=block.name, arguments=_dump_input(block.input))
-        for block in message.content if block.type == "tool_use"
+        for block in message.content
+        if block.type == "tool_use"
     ]
-    raw_blocks = [param for param in (_block_param(block) for block in message.content) if param]
+    raw_blocks = [
+        param for param in (_block_param(block) for block in message.content) if param
+    ]
 
     usage = _usage_of(message.usage)
-    assistant_message: dict[str, Any] = {"role": "assistant", "content": text, ANTHROPIC_CONTENT_KEY: raw_blocks}
-    if usage.reasoning_tokens and any(block.get("type") in THINKING_BLOCK_TYPES for block in raw_blocks):
+    assistant_message: dict[str, Any] = {
+        "role": "assistant",
+        "content": text,
+        ANTHROPIC_CONTENT_KEY: raw_blocks,
+    }
+    if usage.reasoning_tokens and any(
+        block.get("type") in THINKING_BLOCK_TYPES for block in raw_blocks
+    ):
         assistant_message[REASONING_TOKENS_KEY] = usage.reasoning_tokens
     if tool_calls:
         assistant_message["tool_calls"] = [
-            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
             for call in tool_calls
         ]
 
     stop_reason = _STOP_REASONS.get(message.stop_reason, STOP_END)
     if message.stop_reason == "refusal":
         details = getattr(message, "stop_details", None)
-        log.warning(f"Claude declined the request (category: {getattr(details, 'category', None)})")
+        log.warning(
+            f"Claude declined the request (category: {getattr(details, 'category', None)})"
+        )
     return ModelTurn(
         text=text,
         reasoning=reasoning,
@@ -396,9 +493,12 @@ def _log_transformations(config: ModelConfig, message: Any) -> None:
         reason = f"{getattr(entry, 'type', '?')}/{getattr(entry, 'reason', '?')}"
         counts[reason] = counts.get(reason, 0) + 1
     first = getattr(entries[0], "path", None)
-    changed = any(getattr(entry, "reason", None) == "prefix_binding_mismatch" for entry in entries)
+    changed = any(
+        getattr(entry, "reason", None) == "prefix_binding_mismatch" for entry in entries
+    )
     (log.info if changed else log.debug)(
-        f"{config.model_id}: {len(entries)} thinking block(s) of earlier calls not read {counts}, the first at {first}")
+        f"{config.model_id}: {len(entries)} thinking block(s) of earlier calls not read {counts}, the first at {first}"
+    )
 
 
 def _dump_input(value: Any) -> str:
@@ -409,6 +509,7 @@ def _dump_input(value: Any) -> str:
 # =========================================================================
 # Calls
 # =========================================================================
+
 
 async def stream_turn(
     client: AsyncAnthropic,
@@ -438,19 +539,30 @@ async def stream_turn(
     # The thinking of earlier answers goes back with the binding setting (preserved thinking). Without
     # it (thinking off, or set in extra_body) a block that fails the prefix check couldn't be dropped,
     # so only this answer's goes back (it must, while a tool call is open)
-    binding = isinstance(kwargs.get("thinking"), dict) and "block_binding" in kwargs["thinking"]
+    binding = (
+        isinstance(kwargs.get("thinking"), dict)
+        and "block_binding" in kwargs["thinking"]
+    )
     system, claude_messages = to_anthropic_messages(
-        messages, system_prompt, thinking_from=0 if binding else current_answer_start(messages))
+        messages,
+        system_prompt,
+        thinking_from=0 if binding else current_answer_start(messages),
+    )
     kwargs["messages"] = claude_messages
     if system:
         kwargs["system"] = system
 
-    log.debug(f"Anthropic request: model={config.model_id}, messages={len(claude_messages)}, "
-              f"tools={len(tools) if tools else 0}, settings={[k for k in kwargs if k not in ('model', 'messages', 'tools', 'system')]}")
+    log.debug(
+        f"Anthropic request: model={config.model_id}, messages={len(claude_messages)}, "
+        f"tools={len(tools) if tools else 0}, settings={[k for k in kwargs if k not in ('model', 'messages', 'tools', 'system')]}"
+    )
 
     block_types: dict[int, str] = {}
-    stream_call = client.beta.messages.stream(**kwargs, betas=[BLOCK_BINDING_BETA]) if binding \
+    stream_call = (
+        client.beta.messages.stream(**kwargs, betas=[BLOCK_BINDING_BETA])
+        if binding
         else client.messages.stream(**kwargs)
+    )
     async with stream_call as stream:
         async for event in stream:
             if event.type == "content_block_start":
@@ -482,11 +594,18 @@ async def complete_once(
     One non-streaming call without tools (thinking is left at the model's default, so no thinking
     blocks of earlier calls go back); text, usage, stop reason.
     """
-    system, claude_messages = to_anthropic_messages(messages, system_prompt, thinking_from=len(messages))
+    system, claude_messages = to_anthropic_messages(
+        messages, system_prompt, thinking_from=len(messages)
+    )
     kwargs: dict[str, Any] = {
         "model": config.model_id,
         "messages": claude_messages,
-        **request_options(config, streaming=False, max_output_tokens=max_output_tokens, with_thinking=False),
+        **request_options(
+            config,
+            streaming=False,
+            max_output_tokens=max_output_tokens,
+            with_thinking=False,
+        ),
     }
     if system:
         kwargs["system"] = system

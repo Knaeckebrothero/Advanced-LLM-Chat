@@ -20,6 +20,7 @@ runs it once). memory_dreams keeps, per user and knowledge base, the end of the 
 over; a first run looks back --hours, never more than MAX_LOOKBACK_DAYS. A failed run is tried again
 with the next one, over the same period and what came since.
 """
+
 import argparse
 import asyncio
 import logging
@@ -29,27 +30,47 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from backend.catalog.resolver import persona_prompt_for_conversation, resolve_memory_model
+from backend.catalog.resolver import (
+    persona_prompt_for_conversation,
+    resolve_memory_model,
+)
 from backend.config import DEFAULT_CONTEXT_WINDOW, FAMILY_MODE_ENABLED
 from backend.database import db
 from backend.llm import ToolRegistry, with_memory
-from backend.llm.prompts import KB_HOW_RULES, KB_SAVE_RULES, memory_time_zone, memory_today
+from backend.llm.prompts import (
+    KB_HOW_RULES,
+    KB_SAVE_RULES,
+    memory_time_zone,
+    memory_today,
+)
 from backend.llm.tools import knowledge_base_tools
 from backend.services import knowledge_base as kb, hidden_content
-from backend.services.conversation_history import CHARS_PER_TOKEN, ConversationHistoryBuilder, estimate_tokens
-from backend.services.memory_review import (AGENT_CONTEXT, MAX_PERSONA_PROMPT_CHARS, ReviewResult, message_text,
-                                            run_memory_agent, user_for)
+from backend.services.conversation_history import (
+    CHARS_PER_TOKEN,
+    ConversationHistoryBuilder,
+    estimate_tokens,
+)
+from backend.services.memory_review import (
+    AGENT_CONTEXT,
+    MAX_PERSONA_PROMPT_CHARS,
+    ReviewResult,
+    message_text,
+    run_memory_agent,
+    user_for,
+)
 
 log = logging.getLogger(__name__)
 
-FIRST_LOOKBACK_HOURS = 24      # A knowledge base's first run looks back this far
-MAX_LOOKBACK_DAYS = 7          # ... and no run further than this
-MAX_STEPS = 40                 # Model calls per run: reading the journal and notes, writing several
-TRANSCRIPT_SHARE = 0.5         # Share of the model's window the conversations may fill
-MESSAGE_CHARS = 2000           # A message is cut to this length in the transcript ...
-SHORT_MESSAGE_CHARS = 500      # ... or to this one when the conversations don't fit otherwise
+FIRST_LOOKBACK_HOURS = 24  # A knowledge base's first run looks back this far
+MAX_LOOKBACK_DAYS = 7  # ... and no run further than this
+MAX_STEPS = 40  # Model calls per run: reading the journal and notes, writing several
+TRANSCRIPT_SHARE = 0.5  # Share of the model's window the conversations may fill
+MESSAGE_CHARS = 2000  # A message is cut to this length in the transcript ...
+SHORT_MESSAGE_CHARS = (
+    500  # ... or to this one when the conversations don't fit otherwise
+)
 JOURNAL_TAG = "journal"
-EARLIER_JOURNALS = 6           # Journal notes listed for the patterns
+EARLIER_JOURNALS = 6  # Journal notes listed for the patterns
 
 DREAM_PROMPT = """You look after the memory and the knowledge base of an AI assistant{agent} for one of its users, once a day, like sleep after a day: you go over what happened, put it together and tidy up. Nobody reads your answer; it is only logged.
 
@@ -91,6 +112,7 @@ Go over it now, as the system prompt says, and finish with one short line."""
 @dataclass
 class DreamResult(ReviewResult):
     """What one run over a knowledge base did (the fields of ReviewResult) and for whom."""
+
     user_id: int = 0
     vault: int = 0
     conversations: int = 0
@@ -100,7 +122,9 @@ class DreamResult(ReviewResult):
 
 def _local(message_id: int) -> datetime:
     """A message's time (its id is the server's clock in milliseconds) in the memory's time zone."""
-    return datetime.fromtimestamp(message_id / 1000, timezone.utc).astimezone(memory_time_zone())
+    return datetime.fromtimestamp(message_id / 1000, timezone.utc).astimezone(
+        memory_time_zone()
+    )
 
 
 def journal_title(day: date) -> str:
@@ -113,16 +137,23 @@ def _day_label(day: date) -> str:
     return f"{day:%A}, {day.isoformat()}"
 
 
-def _transcript(conversations: list[tuple[dict, list[dict]]], budget_tokens: int,
-                builder: ConversationHistoryBuilder) -> str:
+def _transcript(
+    conversations: list[tuple[dict, list[dict]]],
+    budget_tokens: int,
+    builder: ConversationHistoryBuilder,
+) -> str:
     """
     The conversations as one transcript, each under its name with the time of every message. If it
     doesn't fit budget_tokens, the messages are cut shorter, then the oldest messages left out.
     """
+
     def render(limit: int) -> list[list[str]]:
         blocks = []
         for conversation, rows in conversations:
-            lines = [f"### {conversation['name']}" + (" [hidden]" if conversation.get("hidden") else "")]
+            lines = [
+                f"### {conversation['name']}"
+                + (" [hidden]" if conversation.get("hidden") else "")
+            ]
             for row in rows:
                 text = message_text(builder, row, limit)
                 if text:
@@ -144,21 +175,34 @@ def _transcript(conversations: list[tuple[dict, list[dict]]], budget_tokens: int
         left_out += 1
     text = "\n\n".join("\n".join(lines) for lines in blocks)
     if left_out:
-        text = f"[{left_out} of the oldest messages are left out: they don't fit]\n\n" + text
-    return text[:budget_tokens * CHARS_PER_TOKEN]
+        text = (
+            f"[{left_out} of the oldest messages are left out: they don't fit]\n\n"
+            + text
+        )
+    return text[: budget_tokens * CHARS_PER_TOKEN]
 
 
 def _changes(user_id: int, vault: int, since: datetime, until: datetime) -> str:
     """The knowledge base's changes in the period, one line per note and author."""
-    who = {"agent": "the assistant", "review": "the memory review", "dream": "an earlier consolidation",
-           "user": "the user"}
+    who = {
+        "agent": "the assistant",
+        "review": "the memory review",
+        "dream": "an earlier consolidation",
+        "user": "the user",
+    }
     lines = []
     for row in kb.changes_since(user_id, vault, since, until):
-        agent = f" ({row['persona_name']})" if row["persona_name"] and row["author"] in ("agent", "review") else ""
+        agent = (
+            f" ({row['persona_name']})"
+            if row["persona_name"] and row["author"] in ("agent", "review")
+            else ""
+        )
         archived = ", now archived" if row["status"] == "archived" else ""
         description = f": {row['description']}" if row["description"] else ""
-        lines.append(f"- [[{row['slug']}]] \"{row['title']}\"{description} ({'/'.join(sorted(row['actions']))} "
-                     f"by {who.get(row['author'], row['author'])}{agent}{archived})")
+        lines.append(
+            f'- [[{row["slug"]}]] "{row["title"]}"{description} ({"/".join(sorted(row["actions"]))} '
+            f"by {who.get(row['author'], row['author'])}{agent}{archived})"
+        )
     return "\n".join(lines) or "(none)"
 
 
@@ -166,35 +210,63 @@ def _system_prompt(user: dict, vault: int, conversations: list[dict]) -> str:
     """The task, the agent whose knowledge base it is (an agent's own) or the agents that share it, the memory."""
     persona = db.get_persona_by_id(vault) if vault else None
     if persona:
-        agent = f' called "{persona["name"]}"' + (f" ({persona['description']})" if persona.get("description") else "")
+        agent = f' called "{persona["name"]}"' + (
+            f" ({persona['description']})" if persona.get("description") else ""
+        )
     else:
-        names = sorted({row["persona_name"] for row in conversations if row.get("persona_name")})
-        agent = f" (the knowledge base its agents share: {', '.join(names)})" if names else ""
-    prompt = DREAM_PROMPT.format(agent=agent, save_rules=KB_SAVE_RULES, how_rules=KB_HOW_RULES)
-    if any(row.get("hidden") for row in conversations) and not hidden_content.vault_is_hidden(vault):
+        names = sorted(
+            {row["persona_name"] for row in conversations if row.get("persona_name")}
+        )
+        agent = (
+            f" (the knowledge base its agents share: {', '.join(names)})"
+            if names
+            else ""
+        )
+    prompt = DREAM_PROMPT.format(
+        agent=agent, save_rules=KB_SAVE_RULES, how_rules=KB_HOW_RULES
+    )
+    if any(
+        row.get("hidden") for row in conversations
+    ) and not hidden_content.vault_is_hidden(vault):
         prompt += "\n\n" + HIDE_RULE
     if persona:
-        persona_prompt = persona_prompt_for_conversation(user, {"persona_id": persona["id"]})
+        persona_prompt = persona_prompt_for_conversation(
+            user, {"persona_id": persona["id"]}
+        )
         if persona_prompt and persona_prompt.strip():
-            prompt += "\n\n" + AGENT_CONTEXT.format(prompt=persona_prompt.strip()[:MAX_PERSONA_PROMPT_CHARS])
+            prompt += "\n\n" + AGENT_CONTEXT.format(
+                prompt=persona_prompt.strip()[:MAX_PERSONA_PROMPT_CHARS]
+            )
     memory = kb.get_memory(user["user_id"], vault)
     return with_memory(prompt, memory["content"] if memory else None)
 
 
-async def dream(user_id: int, vault: int, after_id: int, until_id: int, activity: list[dict]) -> DreamResult:
+async def dream(
+    user_id: int, vault: int, after_id: int, until_id: int, activity: list[dict]
+) -> DreamResult:
     """
     Go over one knowledge base for the period (after_id, until_id] (message ids, milliseconds), with
     the conversations that had messages in it (rows of db.get_memory_dream_activity()).
     """
-    result = DreamResult("done", user_id=user_id, vault=vault, conversations=len(activity))
+    result = DreamResult(
+        "done", user_id=user_id, vault=vault, conversations=len(activity)
+    )
     user = user_for(user_id)
     if user is None or user["is_guest"]:
-        result.status, result.detail = "not_available", "Only signed-in users have a memory"
+        result.status, result.detail = (
+            "not_available",
+            "Only signed-in users have a memory",
+        )
         return result
-    latest = db.get_conversation_by_id(max(activity, key=lambda row: row["last_message_id"])["conversation_id"])
+    latest = db.get_conversation_by_id(
+        max(activity, key=lambda row: row["last_message_id"])["conversation_id"]
+    )
     config = resolve_memory_model(user, latest)
     if config is None:
-        result.status, result.detail = "not_available", "No model with tool support: set a memory model in the settings"
+        result.status, result.detail = (
+            "not_available",
+            "No model with tool support: set a memory model in the settings",
+        )
         return result
     result.model_name = config.display_name
 
@@ -202,10 +274,16 @@ async def dream(user_id: int, vault: int, after_id: int, until_id: int, activity
     conversations = []
     days: set[date] = set()
     for row in activity:
-        _, rows = db.get_messages_for_review(row["conversation_id"], after_id, context=0)
+        _, rows = db.get_messages_for_review(
+            row["conversation_id"], after_id, context=0
+        )
         rows = [message for message in rows if message["id"] <= until_id]
         if rows:
-            persona = db.get_persona_by_id(row["persona_id"]) if row.get("persona_id") else None
+            persona = (
+                db.get_persona_by_id(row["persona_id"])
+                if row.get("persona_id")
+                else None
+            )
             row["persona_name"] = persona["name"] if persona else None
             conversations.append((row, rows))
             days |= {_local(message["id"]).date() for message in rows}
@@ -213,42 +291,72 @@ async def dream(user_id: int, vault: int, after_id: int, until_id: int, activity
         result.status, result.detail = "nothing_new", "No messages in the period"
         return result
 
-    journals = kb.list_notes(user_id, tag=JOURNAL_TAG, limit=EARLIER_JOURNALS, vault=vault)["notes"]
+    journals = kb.list_notes(
+        user_id, tag=JOURNAL_TAG, limit=EARLIER_JOURNALS, vault=vault
+    )["notes"]
     existing = {note["slug"] for note in journals}
     day_lines = []
     for day in sorted(days):
         title = journal_title(day)
         slug = kb.note_slug(title)
-        state = "exists" if slug in existing or _note_exists(user_id, vault, slug) else "new"
-        day_lines.append(f"- {_day_label(day)} → \"{title}\" ([[{slug}]], {state})")
+        state = (
+            "exists"
+            if slug in existing or _note_exists(user_id, vault, slug)
+            else "new"
+        )
+        day_lines.append(f'- {_day_label(day)} → "{title}" ([[{slug}]], {state})')
     result.days = [day.isoformat() for day in sorted(days)]
     since = datetime.fromtimestamp(after_id / 1000, timezone.utc).replace(tzinfo=None)
     until = datetime.fromtimestamp(until_id / 1000, timezone.utc).replace(tzinfo=None)
     window = config.context_window or DEFAULT_CONTEXT_WINDOW
     request = DREAM_REQUEST.format(
         period=f"{_local(after_id):%A, %Y-%m-%d %H:%M} to {_local(until_id):%A, %Y-%m-%d %H:%M} "
-               f"({memory_time_zone()}); today is {memory_today():%A, %Y-%m-%d}",
+        f"({memory_time_zone()}); today is {memory_today():%A, %Y-%m-%d}",
         days="\n".join(day_lines),
-        journals="\n".join(f"- [[{note['slug']}]] \"{note['title']}\"" for note in journals) or "(none yet)",
+        journals="\n".join(
+            f'- [[{note["slug"]}]] "{note["title"]}"' for note in journals
+        )
+        or "(none yet)",
         changes=_changes(user_id, vault, since, until),
-        transcript=_transcript(conversations, max(2000, int(window * TRANSCRIPT_SHARE)), builder),
+        transcript=_transcript(
+            conversations, max(2000, int(window * TRANSCRIPT_SHARE)), builder
+        ),
     )
-    tools = ToolRegistry(knowledge_base_tools(user_id, {"id": None, "persona_id": vault or None}, vault,
-                                              author="dream", marking=FAMILY_MODE_ENABLED))
+    tools = ToolRegistry(
+        knowledge_base_tools(
+            user_id,
+            {"id": None, "persona_id": vault or None},
+            vault,
+            author="dream",
+            marking=FAMILY_MODE_ENABLED,
+        )
+    )
     started = time.monotonic()
-    log.info(f"Nightly consolidation of user {user_id}, vault {vault}: {len(conversations)} conversation(s), "
-             f"days {', '.join(result.days)}, model {config.display_name}")
+    log.info(
+        f"Nightly consolidation of user {user_id}, vault {vault}: {len(conversations)} conversation(s), "
+        f"days {', '.join(result.days)}, model {config.display_name}"
+    )
     try:
-        result.detail = await run_memory_agent(config, _system_prompt(user, vault, [row for row, _ in conversations]),
-                                               request, tools, result, max_steps=MAX_STEPS)
+        result.detail = await run_memory_agent(
+            config,
+            _system_prompt(user, vault, [row for row, _ in conversations]),
+            request,
+            tools,
+            result,
+            max_steps=MAX_STEPS,
+        )
     except Exception as e:
-        log.warning(f"Nightly consolidation of user {user_id}, vault {vault} failed: {type(e).__name__}: {e}")
+        log.warning(
+            f"Nightly consolidation of user {user_id}, vault {vault} failed: {type(e).__name__}: {e}"
+        )
         result.status, result.detail = "failed", f"{type(e).__name__}: {e}"
         return result
     result.dreamed_until = until_id
-    log.info(f"Nightly consolidation of user {user_id}, vault {vault} done in {time.monotonic() - started:.1f}s: "
-             f"{len(result.changes)} change(s), {result.usage.input_tokens} input / {result.usage.output_tokens} "
-             f"output tokens; {result.detail[:200]!r}")
+    log.info(
+        f"Nightly consolidation of user {user_id}, vault {vault} done in {time.monotonic() - started:.1f}s: "
+        f"{len(result.changes)} change(s), {result.usage.input_tokens} input / {result.usage.output_tokens} "
+        f"output tokens; {result.detail[:200]!r}"
+    )
     return result
 
 
@@ -260,8 +368,12 @@ def _note_exists(user_id: int, vault: int, slug: str) -> bool:
         return False
 
 
-async def dream_due(now_ms: Optional[int] = None, first_hours: float = FIRST_LOOKBACK_HOURS,
-                    user_id: Optional[int] = None, vault: Optional[int] = None) -> list[DreamResult]:
+async def dream_due(
+    now_ms: Optional[int] = None,
+    first_hours: float = FIRST_LOOKBACK_HOURS,
+    user_id: Optional[int] = None,
+    vault: Optional[int] = None,
+) -> list[DreamResult]:
     """
     Go over every knowledge base with conversations since its last run (or only the given user's,
     or one of their knowledge bases), one after the other, and record how far each got.
@@ -273,7 +385,9 @@ async def dream_due(now_ms: Optional[int] = None, first_hours: float = FIRST_LOO
     groups: dict[tuple[int, int], list[dict]] = {}
     for row in db.get_memory_dream_activity(oldest, until_id):
         key = (row["user_id"], row["vault"])
-        if (user_id is not None and key[0] != user_id) or (vault is not None and key[1] != vault):
+        if (user_id is not None and key[0] != user_id) or (
+            vault is not None and key[1] != vault
+        ):
             continue
         groups.setdefault(key, []).append(row)
     results = []
@@ -299,24 +413,40 @@ def main(argv: Optional[list[str]] = None) -> int:
     """
     import backend.security.logging  # noqa: F401  (the app's log setup)
 
-    parser = argparse.ArgumentParser(description="The nightly consolidation of the agents' memory and knowledge base")
+    parser = argparse.ArgumentParser(
+        description="The nightly consolidation of the agents' memory and knowledge base"
+    )
     parser.add_argument("--user", type=int, help="Only this user (users.id)")
-    parser.add_argument("--vault", type=int, help="Only this knowledge base of the user: 0 shared, else an agent's id")
-    parser.add_argument("--hours", type=float, default=FIRST_LOOKBACK_HOURS,
-                        help=f"How far a knowledge base's first run looks back (default {FIRST_LOOKBACK_HOURS}, "
-                             f"at most {MAX_LOOKBACK_DAYS} days)")
+    parser.add_argument(
+        "--vault",
+        type=int,
+        help="Only this knowledge base of the user: 0 shared, else an agent's id",
+    )
+    parser.add_argument(
+        "--hours",
+        type=float,
+        default=FIRST_LOOKBACK_HOURS,
+        help=f"How far a knowledge base's first run looks back (default {FIRST_LOOKBACK_HOURS}, "
+        f"at most {MAX_LOOKBACK_DAYS} days)",
+    )
     args = parser.parse_args(argv)
     if args.vault is not None and args.user is None:
         parser.error("--vault needs --user")
     try:
-        results = asyncio.run(dream_due(first_hours=args.hours, user_id=args.user, vault=args.vault))
+        results = asyncio.run(
+            dream_due(first_hours=args.hours, user_id=args.user, vault=args.vault)
+        )
     finally:
         db.close_all()
     for result in results:
-        print(f"user {result.user_id}, vault {result.vault}: {result.status}, {len(result.changes)} change(s), "
-              f"{result.conversations} conversation(s), days {', '.join(result.days) or '-'}; {result.detail[:300]}")
+        print(
+            f"user {result.user_id}, vault {result.vault}: {result.status}, {len(result.changes)} change(s), "
+            f"{result.conversations} conversation(s), days {', '.join(result.days) or '-'}; {result.detail[:300]}"
+        )
     if not results:
-        print("Nothing to go over: no knowledge base had conversations since its last run")
+        print(
+            "Nothing to go over: no knowledge base had conversations since its last run"
+        )
     return 1 if any(result.status == "failed" for result in results) else 0
 
 

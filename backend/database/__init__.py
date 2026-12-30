@@ -9,10 +9,11 @@ Example usage:
 
     user = db.get_user_by_email("user@example.com")
 """
+
 from backend.database.db import Database
 
 # Create a module-level database instance
 # This is initialized when the module is imported
 db = Database()
 
-__all__ = ['Database', 'db']
+__all__ = ["Database", "db"]

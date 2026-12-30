@@ -40,6 +40,7 @@ def _compact(value):
 def _db():
     """The Neo4j database manager, imported on first use so the driver is only needed with the graph enabled."""
     from backend.database.neo4j_db import neo4j_db
+
     return neo4j_db
 
 
@@ -48,7 +49,7 @@ def _limited_read(cypher: str, params: dict = None) -> dict:
     rows = _db().query_read(cypher, params, limit=NEO4J_MAX_RESULTS + 1)
     return {
         "results": _compact(rows[:NEO4J_MAX_RESULTS]),
-        "truncated": len(rows) > NEO4J_MAX_RESULTS
+        "truncated": len(rows) > NEO4J_MAX_RESULTS,
     }
 
 
@@ -82,11 +83,13 @@ def get_graph_schema() -> dict:
         """)
         for node_type in node_types:
             node_type["properties"] = [name for name in node_type["properties"] if name]
-        log.info(f"Graph schema: {len(node_types)} node types, {len(patterns)} relationship patterns")
+        log.info(
+            f"Graph schema: {len(node_types)} node types, {len(patterns)} relationship patterns"
+        )
         return {
             "counts": counts[0] if counts else {},
             "node_types": node_types,
-            "relationship_patterns": patterns
+            "relationship_patterns": patterns,
         }
     except Exception as e:
         log.error(f"Error getting knowledge graph schema: {e}")
@@ -143,4 +146,3 @@ def query_graph(cypher: str) -> dict:
     except Exception as e:
         log.error(f"Error running agent Cypher query: {e}")
         return {"error": str(e), "results": []}
-

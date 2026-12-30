@@ -15,6 +15,7 @@ Example usage:
     if neo4j_db.is_connected():
         stats = neo4j_db.get_stats()
 """
+
 import logging
 from contextlib import contextmanager
 from typing import Generator
@@ -87,8 +88,7 @@ class Neo4jDatabase:
         if self._driver is None:
             try:
                 self._driver = GraphDatabase.driver(
-                    self.uri,
-                    auth=(self.user, self.password)
+                    self.uri, auth=(self.user, self.password)
                 )
                 self._driver.verify_connectivity()
                 log.info(f"Connected to Neo4j at {self.uri}")
@@ -110,8 +110,7 @@ class Neo4jDatabase:
         if self._async_driver is None:
             try:
                 self._async_driver = AsyncGraphDatabase.driver(
-                    self.uri,
-                    auth=(self.user, self.password)
+                    self.uri, auth=(self.user, self.password)
                 )
                 log.info(f"Async Neo4j driver initialized for {self.uri}")
             except Exception as e:
@@ -192,7 +191,9 @@ class Neo4jDatabase:
         Returns:
             List of dictionaries representing the query results.
         """
-        log.debug(f"Executing async Cypher query with params: {list((params or {}).keys())}")
+        log.debug(
+            f"Executing async Cypher query with params: {list((params or {}).keys())}"
+        )
         driver = await self.get_async_driver()
         async with driver.session() as session:
             result = await session.run(cypher, params or {})
@@ -242,18 +243,17 @@ class Neo4jDatabase:
             rel_result = self.query("MATCH ()-[r]->() RETURN count(r) as count")
             rel_count = rel_result[0]["count"] if rel_result else 0
 
-            log.info(f"Knowledge graph stats: {sum(node_counts.values())} nodes, {rel_count} relationships")
+            log.info(
+                f"Knowledge graph stats: {sum(node_counts.values())} nodes, {rel_count} relationships"
+            )
             return {
                 "connected": True,
                 "node_counts": node_counts,
-                "relationship_count": rel_count
+                "relationship_count": rel_count,
             }
         except Exception as e:
             log.warning(f"Failed to get knowledge graph stats: {e}")
-            return {
-                "connected": False,
-                "error": str(e)
-            }
+            return {"connected": False, "error": str(e)}
 
     # =========================================================================
     # Read-Only Queries
@@ -274,6 +274,7 @@ class Neo4jDatabase:
         Returns:
             List of dictionaries; nodes and relationships are converted to dicts.
         """
+
         def read_records(tx) -> list:
             records = []
             for record in tx.run(cypher, params or {}):
@@ -282,7 +283,9 @@ class Neo4jDatabase:
                     break
             return records
 
-        log.debug(f"Executing read-only Cypher query with params: {list((params or {}).keys())}")
+        log.debug(
+            f"Executing read-only Cypher query with params: {list((params or {}).keys())}"
+        )
         with self.session() as session:
             results = session.execute_read(read_records)
             log.debug(f"Read query returned {len(results)} results")

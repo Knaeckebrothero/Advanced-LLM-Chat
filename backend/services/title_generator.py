@@ -23,7 +23,7 @@ Message: {message}"""
 async def generate_conversation_title(
     first_message: str,
     fallback_title: Optional[str] = None,
-    config: Optional[ModelConfig] = None
+    config: Optional[ModelConfig] = None,
 ) -> str:
     """
     Generate a conversation title using the LLM.
@@ -49,8 +49,13 @@ async def generate_conversation_title(
 
         title, usage = await complete(
             config,
-            [{"role": "user", "content": TITLE_PROMPT.format(message=first_message[:500])}],
-            system_prompt=SYSTEM_PROMPT
+            [
+                {
+                    "role": "user",
+                    "content": TITLE_PROMPT.format(message=first_message[:500]),
+                }
+            ],
+            system_prompt=SYSTEM_PROMPT,
         )
         title = _sanitize_title(title.strip())
 
@@ -72,11 +77,11 @@ def _truncate_title(message: str, max_len: int = 50) -> str:
     if len(msg) <= max_len:
         return msg
     # Try to break at word boundary
-    truncated = msg[:max_len - 3]
-    last_space = truncated.rfind(' ')
+    truncated = msg[: max_len - 3]
+    last_space = truncated.rfind(" ")
     if last_space > max_len // 2:
         truncated = truncated[:last_space]
-    return truncated + '...'
+    return truncated + "..."
 
 
 def _sanitize_title(title: str) -> str:
@@ -84,10 +89,10 @@ def _sanitize_title(title: str) -> str:
     # Use the first line only; some models add an explanation
     title = title.splitlines()[0] if title else title
     # Remove surrounding quotes if present
-    title = title.strip('"\'')
+    title = title.strip("\"'")
     # Remove trailing punctuation
-    title = title.rstrip('.!?')
+    title = title.rstrip(".!?")
     # Limit length
     if len(title) > 100:
-        title = title[:97] + '...'
+        title = title[:97] + "..."
     return title

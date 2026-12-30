@@ -9,6 +9,7 @@ after its last counted request. Signed-in users are not limited.
 The address is the connection's (client_ip): behind a proxy, uvicorn must trust that proxy and
 only that proxy for it (FORWARDED_ALLOW_IPS), or a client could claim any address.
 """
+
 import ipaddress
 import logging
 from datetime import datetime, timedelta, UTC
@@ -66,16 +67,20 @@ def count_request(request: Request, counter: str, amount: int = 1) -> None:
 
     starts_again = starts_again.replace(tzinfo=UTC)
     retry_after = max(1, int((starts_again - datetime.now(UTC)).total_seconds()))
-    log.warning(f"Guest limit '{counter}' ({limit} per {GUEST_LIMIT_HOURS:g} h) used up for {address}")
+    log.warning(
+        f"Guest limit '{counter}' ({limit} per {GUEST_LIMIT_HOURS:g} h) used up for {address}"
+    )
     raise HTTPException(
         status_code=429,
         # The chat reads the time after "after" (ChatStateService.handleRateLimitError)
         detail=f"Too many requests. Please try again after {starts_again.isoformat()}",
-        headers={"Retry-After": str(retry_after)}
+        headers={"Retry-After": str(retry_after)},
     )
 
 
-def count_guest_request(request: Request, user: Optional[dict], counter: str, amount: int = 1) -> None:
+def count_guest_request(
+    request: Request, user: Optional[dict], counter: str, amount: int = 1
+) -> None:
     """
     Count a request against one of the guests' limits if a guest sent it.
 
@@ -96,8 +101,13 @@ def guest_limit(counter: str):
 
     Requests without a session are not counted; the endpoint answers them with 401.
     """
-    async def dependency(request: Request, current_user: Optional[dict] = Depends(get_current_user_optional)):
+
+    async def dependency(
+        request: Request,
+        current_user: Optional[dict] = Depends(get_current_user_optional),
+    ):
         count_guest_request(request, current_user, counter)
+
     return dependency
 
 
@@ -105,7 +115,9 @@ def guest_limit(counter: str):
 rate_limit_guest = guest_limit("answers")
 
 
-async def guest_write(request: Request, current_user: Optional[dict] = Depends(get_current_user_optional)):
+async def guest_write(
+    request: Request, current_user: Optional[dict] = Depends(get_current_user_optional)
+):
     """
     A dependency for the endpoints that store a conversation or a message: a guest's
     request is counted, and refused if it is larger than guests may store. Without both,
@@ -117,6 +129,8 @@ async def guest_write(request: Request, current_user: Optional[dict] = Depends(g
     if not current_user or not current_user.get("is_guest"):
         return
     if len(await request.body()) > GUEST_MAX_REQUEST_KB * 1024:
-        raise HTTPException(status_code=413,
-                            detail=f"Guests can send up to {GUEST_MAX_REQUEST_KB} KB at once. Log in to send more.")
+        raise HTTPException(
+            status_code=413,
+            detail=f"Guests can send up to {GUEST_MAX_REQUEST_KB} KB at once. Log in to send more.",
+        )
     count_request(request, "writes")

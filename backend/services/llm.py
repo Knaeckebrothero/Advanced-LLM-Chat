@@ -1,14 +1,25 @@
 """
 LLM (Large Language Model) service operations.
 """
+
 import logging
 import uuid
 from typing import Optional
 
 from backend.database import db
-from backend.llm import ModelConfig, Usage, build_system_prompt, complete, with_instructions
+from backend.llm import (
+    ModelConfig,
+    Usage,
+    build_system_prompt,
+    complete,
+    with_instructions,
+)
 from backend.llm.images import image_limit
-from .conversation_history import ConversationHistoryBuilder, history_token_budget, message_token_cap
+from .conversation_history import (
+    ConversationHistoryBuilder,
+    history_token_budget,
+    message_token_cap,
+)
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +42,7 @@ async def generate_reply(
     config: ModelConfig,
     conversation_id: str,
     system_prompt: Optional[str] = None,
-    before_message: Optional[dict] = None
+    before_message: Optional[dict] = None,
 ) -> tuple[str, Usage]:
     """
     Generate a plain text reply to a conversation, without tools or streaming.
@@ -48,8 +59,10 @@ async def generate_reply(
     :raises ValueError: If the conversation has no messages.
     """
     history_builder = ConversationHistoryBuilder(db)
-    system_prompt = with_instructions(system_prompt or build_system_prompt(None, None),
-                                      history_builder.system_instructions(conversation_id, before_message))
+    system_prompt = with_instructions(
+        system_prompt or build_system_prompt(None, None),
+        history_builder.system_instructions(conversation_id, before_message),
+    )
     messages, _ = await history_builder.build_history(
         conversation_id,
         include_attachments=True,
@@ -58,16 +71,14 @@ async def generate_reply(
         token_budget=history_token_budget(config, system_prompt),
         message_cap=message_token_cap(config),
         scale_uploads=config.scale_uploads,
-        max_images=image_limit(config)
+        max_images=image_limit(config),
     )
     if not messages:
         raise ValueError("No messages found in conversation")
 
-    log.debug(f"Generating reply for {conversation_id} with {config.model_id}: {len(messages)} messages of context")
-    reply, usage = await complete(
-        config,
-        messages,
-        system_prompt=system_prompt
+    log.debug(
+        f"Generating reply for {conversation_id} with {config.model_id}: {len(messages)} messages of context"
     )
+    reply, usage = await complete(config, messages, system_prompt=system_prompt)
     log.info(f"LLM response generated: {len(reply)} characters")
     return reply, usage

@@ -6,6 +6,7 @@ backend/llm/prompts.py); this tool gives it a skill's text. It only knows the sk
 of the agent it was built for (skill_tools() in backend/llm/tools.py binds them), so
 an agent can't load a skill an admin didn't give it.
 """
+
 from backend.llm.tools import ToolInputError
 
 
@@ -26,5 +27,7 @@ def use_skill(name: str, *, skills: dict[str, dict]) -> str:
     """
     skill = skills.get((name or "").strip())
     if skill is None:
-        raise ToolInputError(f"You have no skill named {name!r}. Your skills: {', '.join(skills)}.")
+        raise ToolInputError(
+            f"You have no skill named {name!r}. Your skills: {', '.join(skills)}."
+        )
     return f"The skill {skill['name']}. Follow these instructions for this task:\n\n{skill['content'].strip()}"

@@ -18,6 +18,7 @@ a tag of digits gets the prefix "tag-" (2026 becomes tag-2026).
 The files notes keep (images, say) are in files/, under their names in the knowledge base: a note
 places one with ![[name]] or ![text](name), and Obsidian finds a file by its name in any folder.
 """
+
 import io
 import json
 import logging
@@ -64,7 +65,11 @@ def local_time(value: Optional[datetime], zone: Optional[tzinfo]) -> Optional[da
 
 def file_name(zone: Optional[tzinfo] = None, agent: Optional[str] = None) -> str:
     """The name of the zip: knowledge-base-<today>.zip, knowledge-base-<agent>-<today>.zip for an agent's own."""
-    name = f"{VAULT_FOLDER}-{kb.slugify(agent) or 'agent'}" if agent is not None else VAULT_FOLDER
+    name = (
+        f"{VAULT_FOLDER}-{kb.slugify(agent) or 'agent'}"
+        if agent is not None
+        else VAULT_FOLDER
+    )
     return f"{name}-{datetime.now(zone or timezone.utc).date().isoformat()}.zip"
 
 
@@ -79,11 +84,14 @@ def obsidian_tag(tag: str) -> Optional[str]:
 
 def obsidian_links(content: str) -> str:
     """The content with every link to another note pointing to its slug (see the module docstring)."""
+
     def wikilink(match: re.Match) -> str:
         target, heading, alias = match.group(1), match.group(2) or "", match.group(3)
         slug = kb.slugify(target)
         if not slug or slug == target.strip() or kb.names_file(target):
-            return match.group(0)  # A slug already, or a file the note places: ![[red-fox.png]]
+            return match.group(
+                0
+            )  # A slug already, or a file the note places: ![[red-fox.png]]
         return f"[[{slug}{heading}{alias or '|' + target.strip()}]]"
 
     def markdown_link(match: re.Match) -> str:
@@ -91,7 +99,9 @@ def obsidian_links(content: str) -> str:
         path, hash_, anchor = target.partition("#")
         name = unquote(path).rstrip("/").rsplit("/", 1)[-1]
         if ":" in target or not name.lower().endswith(".md"):
-            return match.group(0)  # Web links, anchors, images and other files stay as they are
+            return match.group(
+                0
+            )  # Web links, anchors, images and other files stay as they are
         slug = kb.slugify(name[:-3])
         if not slug:
             return match.group(0)
@@ -101,8 +111,12 @@ def obsidian_links(content: str) -> str:
 
     # Links in code are text: only the parts between code are rewritten
     parts = kb.CODE_RE.split(content)
-    return "".join(part if index % 2 else _MD_LINK_RE.sub(markdown_link, _WIKILINK_RE.sub(wikilink, part))
-                   for index, part in enumerate(parts))
+    return "".join(
+        part
+        if index % 2
+        else _MD_LINK_RE.sub(markdown_link, _WIKILINK_RE.sub(wikilink, part))
+        for index, part in enumerate(parts)
+    )
 
 
 def _yaml_text(value: str) -> str:
@@ -116,7 +130,12 @@ def _yaml_time(value: Optional[datetime]) -> Optional[str]:
 
 def note_markdown(note: dict, zone: Optional[tzinfo] = None) -> str:
     """A note as an Obsidian Markdown file: YAML properties, the title as a heading, the content."""
-    lines = ["---", f"title: {_yaml_text(note['title'])}", "aliases:", f"  - {_yaml_text(note['title'])}"]
+    lines = [
+        "---",
+        f"title: {_yaml_text(note['title'])}",
+        "aliases:",
+        f"  - {_yaml_text(note['title'])}",
+    ]
     if note.get("description"):
         lines.append(f"description: {_yaml_text(note['description'])}")
     tags = [tag for tag in (obsidian_tag(tag) for tag in note.get("tags") or ()) if tag]
@@ -129,23 +148,41 @@ def note_markdown(note: dict, zone: Optional[tzinfo] = None) -> str:
             lines.append(f"{key}: {value}")
     if note.get("hidden"):
         lines.append("hidden: true")
-    lines += ["---", "", f"# {note['title']}", "", obsidian_links(note["content"]).strip(), ""]
+    lines += [
+        "---",
+        "",
+        f"# {note['title']}",
+        "",
+        obsidian_links(note["content"]).strip(),
+        "",
+    ]
     return "\n".join(lines)
 
 
 def note_path(note: dict) -> str:
     """Where a note goes in the zip: knowledge-base/<slug>.md, archived ones in knowledge-base/archive/."""
-    folder = f"{VAULT_FOLDER}/{ARCHIVE_FOLDER}" if note["status"] == "archived" else VAULT_FOLDER
+    folder = (
+        f"{VAULT_FOLDER}/{ARCHIVE_FOLDER}"
+        if note["status"] == "archived"
+        else VAULT_FOLDER
+    )
     return f"{folder}/{note['slug']}.md"
 
 
 def _zip_time(value: Optional[datetime], zone: Optional[tzinfo]) -> tuple:
     """A time of the database as a zip entry takes it (not before 1980), in the zone."""
-    return max(local_time(value, zone) or datetime.now(), datetime(1980, 1, 1)).timetuple()[:6]
+    return max(
+        local_time(value, zone) or datetime.now(), datetime(1980, 1, 1)
+    ).timetuple()[:6]
 
 
-def write_vault(target: IO[bytes], user_id: int, zone: Optional[tzinfo] = None, vault: int = 0,
-                family_mode: bool = False) -> int:
+def write_vault(
+    target: IO[bytes],
+    user_id: int,
+    zone: Optional[tzinfo] = None,
+    vault: int = 0,
+    family_mode: bool = False,
+) -> int:
     """
     Write a knowledge base of the user as a zip: its notes (with its memory as memory.md) and, in
     files/, the files they keep. Times in the zone (UTC without one); with family_mode without the
@@ -159,16 +196,25 @@ def write_vault(target: IO[bytes], user_id: int, zone: Optional[tzinfo] = None, 
         # The vault folder itself, so even an empty knowledge base unpacks to a folder Obsidian can open
         archive.mkdir(VAULT_FOLDER)
         for note in notes:
-            info = zipfile.ZipInfo(note_path(note), date_time=_zip_time(note.get("updated_at") or note.get("created_at"), zone))
+            info = zipfile.ZipInfo(
+                note_path(note),
+                date_time=_zip_time(
+                    note.get("updated_at") or note.get("created_at"), zone
+                ),
+            )
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, note_markdown(note, zone).encode("utf-8"))
         for file in (file for note in notes for file in note.get("files") or ()):
             path = get_file_path(file["file_id"])
             if path is None:
-                log.warning(f"The kept file {file['name']} ({file['file_id']}) is missing and not exported")
+                log.warning(
+                    f"The kept file {file['name']} ({file['file_id']}) is missing and not exported"
+                )
                 continue
-            info = zipfile.ZipInfo(f"{VAULT_FOLDER}/{FILES_FOLDER}/{file['name']}",
-                                   date_time=_zip_time(file.get("created_at"), zone))
+            info = zipfile.ZipInfo(
+                f"{VAULT_FOLDER}/{FILES_FOLDER}/{file['name']}",
+                date_time=_zip_time(file.get("created_at"), zone),
+            )
             # Images and PDFs are compressed already
             info.compress_type = zipfile.ZIP_STORED
             with path.open("rb") as source, archive.open(info, "w") as entry:
@@ -177,8 +223,12 @@ def write_vault(target: IO[bytes], user_id: int, zone: Optional[tzinfo] = None, 
     return len(notes)
 
 
-def export_vault(user_id: int, zone: Optional[tzinfo] = None, vault: int = 0,
-                 family_mode: bool = False) -> tuple[bytes, int]:
+def export_vault(
+    user_id: int,
+    zone: Optional[tzinfo] = None,
+    vault: int = 0,
+    family_mode: bool = False,
+) -> tuple[bytes, int]:
     """
     A knowledge base as a zip in memory (write_vault()).
 
@@ -190,8 +240,12 @@ def export_vault(user_id: int, zone: Optional[tzinfo] = None, vault: int = 0,
     return buffer.getvalue(), count
 
 
-def export_vault_file(user_id: int, zone: Optional[tzinfo] = None, vault: int = 0,
-                      family_mode: bool = False) -> tuple[Path, int]:
+def export_vault_file(
+    user_id: int,
+    zone: Optional[tzinfo] = None,
+    vault: int = 0,
+    family_mode: bool = False,
+) -> tuple[Path, int]:
     """
     A knowledge base as a zip in a temporary file (write_vault()), which the caller deletes: the
     files notes keep can be large.
@@ -199,7 +253,9 @@ def export_vault_file(user_id: int, zone: Optional[tzinfo] = None, vault: int = 
     Returns:
         (the zip's path, the number of notes in it)
     """
-    with tempfile.NamedTemporaryFile(prefix="knowledge-base-", suffix=".zip", delete=False) as target:
+    with tempfile.NamedTemporaryFile(
+        prefix="knowledge-base-", suffix=".zip", delete=False
+    ) as target:
         path = Path(target.name)
         try:
             return path, write_vault(target, user_id, zone, vault, family_mode)

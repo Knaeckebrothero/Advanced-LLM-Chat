@@ -1,6 +1,7 @@
 """
 HTTP middleware for logging, CSRF protection, security headers and the size of requests.
 """
+
 import logging
 import os
 import time
@@ -40,17 +41,28 @@ class RequestSizeLimit:
             await self.app(scope, receive, send)
             return
 
-        limit = self.upload_max_bytes if scope["path"] == self.upload_path else self.max_bytes
-        declared = next((value for name, value in scope["headers"] if name == b"content-length"), None)
+        limit = (
+            self.upload_max_bytes
+            if scope["path"] == self.upload_path
+            else self.max_bytes
+        )
+        declared = next(
+            (value for name, value in scope["headers"] if name == b"content-length"),
+            None,
+        )
         if declared is not None:
             try:
                 too_large = int(declared) > limit
             except ValueError:
                 too_large = True
             if too_large:
-                log.warning(f"Refused {scope['method']} {scope['path']}: a body of {declared.decode('latin-1')} "
-                            f"bytes, over the limit of {limit}")
-                response = JSONResponse({"detail": "Request too large"}, status_code=413)
+                log.warning(
+                    f"Refused {scope['method']} {scope['path']}: a body of {declared.decode('latin-1')} "
+                    f"bytes, over the limit of {limit}"
+                )
+                response = JSONResponse(
+                    {"detail": "Request too large"}, status_code=413
+                )
                 await response(scope, receive, send)
                 return
 
@@ -62,7 +74,9 @@ class RequestSizeLimit:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > limit:
-                    log.warning(f"Refused {scope['method']} {scope['path']}: its body grew over the limit of {limit}")
+                    log.warning(
+                        f"Refused {scope['method']} {scope['path']}: its body grew over the limit of {limit}"
+                    )
                     # Raised where the endpoint reads the body, so it becomes a normal 413 response
                     raise HTTPException(status_code=413, detail="Request too large")
             return message
@@ -86,7 +100,9 @@ async def logging_middleware(request: Request, call_next):
     """
     # Skip logging for OPTIONS requests and non-CRUD endpoints
     if request.method == "OPTIONS" or (
-            not request.url.path.startswith("/api/message") and not request.url.path.startswith("/api/conversation")):
+        not request.url.path.startswith("/api/message")
+        and not request.url.path.startswith("/api/conversation")
+    ):
         log.debug(f"Skipping CRUD logging for {request.method} {request.url.path}")
         return await call_next(request)
 
@@ -101,7 +117,9 @@ async def logging_middleware(request: Request, call_next):
         body_size = int(request.headers.get("content-length", 0))
 
     # Log request details
-    crud_logger.info(f"Request: {request.method} {request.url.path} - Body size: {body_size} bytes")
+    crud_logger.info(
+        f"Request: {request.method} {request.url.path} - Body size: {body_size} bytes"
+    )
 
     # Process request
     response = await call_next(request)
@@ -109,7 +127,8 @@ async def logging_middleware(request: Request, call_next):
     # Log response
     duration = time.time() - start_time
     crud_logger.info(
-        f"Response: {request.method} {request.url.path} - Status: {response.status_code} - Duration: {duration:.3f}s")
+        f"Response: {request.method} {request.url.path} - Status: {response.status_code} - Duration: {duration:.3f}s"
+    )
 
     return response
 
@@ -142,10 +161,11 @@ async def csrf_protection_middleware(request: Request, call_next):
     # Validate CSRF token
     if not await validate_csrf_token(request):
         origin = request.headers.get("origin", "unknown")
-        log.warning(f"CSRF validation failed for {request.method} {request.url.path} from origin: {origin}")
+        log.warning(
+            f"CSRF validation failed for {request.method} {request.url.path} from origin: {origin}"
+        )
         response = JSONResponse(
-            content={"error": "CSRF validation failed"},
-            status_code=403
+            content={"error": "CSRF validation failed"}, status_code=403
         )
         # Add CORS headers to error response
         if origin in CORS_ORIGINS:
@@ -192,7 +212,9 @@ async def add_security_headers(request: Request, call_next):
 
     # Force HTTPS (only in production - not when using dev certs)
     if not os.getenv("USE_DEV_CERTS", "False").lower() == "true":
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains"
+        )
 
     # Content Security Policy
     # For Angular compatibility, we need a more permissive policy in development
@@ -215,7 +237,7 @@ async def add_security_headers(request: Request, call_next):
             "connect-src 'self'",
             "frame-ancestors 'none'",
             "base-uri 'self'",
-            "form-action 'self'"
+            "form-action 'self'",
         ]
     elif is_dev:
         # Development CSP - more permissive for Angular CLI
@@ -230,7 +252,7 @@ async def add_security_headers(request: Request, call_next):
             "connect-src 'self' wss: https: ws://localhost:* http://localhost:*",  # Allow dev server websockets
             "frame-ancestors 'none'",
             "base-uri 'self'",
-            "form-action 'self'"
+            "form-action 'self'",
         ]
     else:
         # Production CSP - stricter but still Angular-compatible
@@ -247,7 +269,7 @@ async def add_security_headers(request: Request, call_next):
             "frame-ancestors 'none'",
             "base-uri 'self'",
             "form-action 'self'",
-            "require-trusted-types-for 'script'"  # Additional XSS protection
+            "require-trusted-types-for 'script'",  # Additional XSS protection
         ]
 
     response.headers["Content-Security-Policy"] = "; ".join(csp_directives)

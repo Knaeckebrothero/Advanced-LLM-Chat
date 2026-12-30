@@ -1,6 +1,7 @@
 """
 Main FastAPI application setup.
 """
+
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -9,8 +10,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # Import configuration
-from backend.config import (CORS_ORIGINS, USE_DEV_CERTS, SSL_CERTFILE, SSL_KEYFILE, HOST, PORT, MAX_REQUEST_MB,
-                            MAX_UPLOAD_FILES, ANSWER_SHUTDOWN_WAIT)
+from backend.config import (
+    CORS_ORIGINS,
+    USE_DEV_CERTS,
+    SSL_CERTFILE,
+    SSL_KEYFILE,
+    HOST,
+    PORT,
+    MAX_REQUEST_MB,
+    MAX_UPLOAD_FILES,
+    ANSWER_SHUTDOWN_WAIT,
+)
 
 # Import logging module to initialize centralized logging
 # This must happen before other backend imports that use logging
@@ -31,14 +41,24 @@ from backend.services.mcp.pool import pool as mcp_pool
 from backend.utils.certificates import setup_development_certificates
 
 # Import API routers
-from backend.api import auth, docs, conversations, settings, files, messages, catalog, knowledge_base, mcp
+from backend.api import (
+    auth,
+    docs,
+    conversations,
+    settings,
+    files,
+    messages,
+    catalog,
+    knowledge_base,
+    mcp,
+)
 
 # Import middleware
 from backend.middleware.middleware import (
     RequestSizeLimit,
     logging_middleware,
     csrf_protection_middleware,
-    add_security_headers
+    add_security_headers,
 )
 from backend.services.file_store import MAX_FILE_SIZE
 
@@ -60,7 +80,9 @@ async def lifespan(app: FastAPI):
     """
     # Refuse to start with an unknown AUTH_MODE or incomplete OIDC settings
     oidc.check_config()
-    logging.getLogger(__name__).info(f"Authentication: AUTH_MODE={AUTH_MODE} (guests can always chat)")
+    logging.getLogger(__name__).info(
+        f"Authentication: AUTH_MODE={AUTH_MODE} (guests can always chat)"
+    )
 
     # Initialize database tables
     db.init_tables()
@@ -93,7 +115,7 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url="/api/openapi.json",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 # No request body larger than the server takes; an upload is MAX_UPLOAD_FILES files with some
@@ -103,7 +125,7 @@ app.add_middleware(
     RequestSizeLimit,
     max_bytes=MAX_REQUEST_MB * 1024 * 1024,
     upload_path="/api/files/upload",
-    upload_max_bytes=MAX_UPLOAD_FILES * MAX_FILE_SIZE + 1024 * 1024
+    upload_max_bytes=MAX_UPLOAD_FILES * MAX_FILE_SIZE + 1024 * 1024,
 )
 
 # Add CORS middleware
@@ -112,9 +134,22 @@ app.add_middleware(
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "X-Requested-With", "Accept", "Origin",
-                   "X-Family-Mode"],
-    expose_headers=["X-CSRF-Token", "X-Has-More-Messages", "Content-Type", "Authorization", "X-CSP-Nonce"]
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-CSRF-Token",
+        "X-Requested-With",
+        "Accept",
+        "Origin",
+        "X-Family-Mode",
+    ],
+    expose_headers=[
+        "X-CSRF-Token",
+        "X-Has-More-Messages",
+        "Content-Type",
+        "Authorization",
+        "X-CSP-Nonce",
+    ],
 )
 
 # Add custom middleware (order matters - these run in reverse order)
@@ -159,7 +194,9 @@ elif USE_DEV_CERTS:
     logger.info("Development HTTPS certificates generated!")
     logger.info(f"CA file: devcerts/ca.pem (import into browser/system to trust)")
     logger.info(f"Server certificate: {cert_file}")
-    logger.warning("Self-signed certificates for development only! Do not use in production.")
+    logger.warning(
+        "Self-signed certificates for development only! Do not use in production."
+    )
 
     ssl_config = {
         "ssl_keyfile": key_file,
@@ -182,7 +219,9 @@ if __name__ == "__main__":
         run_args.update(ssl_config)
 
     logger.info(f"Starting server at {protocol}://{HOST}:{PORT}")
-    logger.info(f"OpenAPI schema available at: {protocol}://{HOST}:{PORT}{app.openapi_url}")
+    logger.info(
+        f"OpenAPI schema available at: {protocol}://{HOST}:{PORT}{app.openapi_url}"
+    )
     logger.info(f"Swagger UI available at: {protocol}://{HOST}:{PORT}/api/docs")
 
     current_script_name = Path(__file__).stem

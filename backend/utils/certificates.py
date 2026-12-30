@@ -1,6 +1,7 @@
 """
 SSL certificate generation utilities.
 """
+
 import logging
 import trustme
 from pathlib import Path

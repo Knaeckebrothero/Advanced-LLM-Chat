@@ -23,6 +23,7 @@ An agent that doesn't save on its own (personas.auto_memory off, e.g. a storytel
 says what becomes canon) gets no review: its conversation's messages only join its memory, without
 a model (db.join_memory(), docs/knowledge_base.md, "Saving on its own").
 """
+
 import asyncio
 import logging
 import time
@@ -30,29 +31,55 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from backend.catalog.resolver import persona_auto_memory, persona_tool_groups, persona_vault, resolve_memory_model
-from backend.config import (DEFAULT_CONTEXT_WINDOW, MEMORY_REVIEW_ENABLED, MEMORY_REVIEW_IDLE_MINUTES,
-                            MEMORY_REVIEW_MAX_AGE_DAYS)
+from backend.catalog.resolver import (
+    persona_auto_memory,
+    persona_tool_groups,
+    persona_vault,
+    resolve_memory_model,
+)
+from backend.config import (
+    DEFAULT_CONTEXT_WINDOW,
+    MEMORY_REVIEW_ENABLED,
+    MEMORY_REVIEW_IDLE_MINUTES,
+    MEMORY_REVIEW_MAX_AGE_DAYS,
+)
 from backend.database import db
 from backend.llm import ModelConfig, ToolRegistry, Usage, run_agent, with_memory
 from backend.llm.prompts import KB_HOW_RULES, KB_SAVE_RULES
-from backend.llm.tools import knowledge_base_tools, hide_tools, tool_group_unavailable_reason
+from backend.llm.tools import (
+    knowledge_base_tools,
+    hide_tools,
+    tool_group_unavailable_reason,
+)
 from backend.services.hidden_content import auto_hide_definition
 from backend.services import knowledge_base as kb
-from backend.services.conversation_history import CHARS_PER_TOKEN, ConversationHistoryBuilder, estimate_tokens
+from backend.services.conversation_history import (
+    CHARS_PER_TOKEN,
+    ConversationHistoryBuilder,
+    estimate_tokens,
+)
 
 log = logging.getLogger(__name__)
 
 CHECK_SECONDS = 300
 START_DELAY_SECONDS = 60
 RETRY_MINUTES = 60
-MAX_STEPS = 16                 # Model calls per review (searches, reads and writes)
-CONTEXT_MESSAGES = 4           # Messages before the new ones, already reviewed, for context
-CONTEXT_CHARS = 1500           # ... each cut to this length
-TRANSCRIPT_SHARE = 0.5         # Share of the review model's window one part of the transcript may fill
+MAX_STEPS = 16  # Model calls per review (searches, reads and writes)
+CONTEXT_MESSAGES = 4  # Messages before the new ones, already reviewed, for context
+CONTEXT_CHARS = 1500  # ... each cut to this length
+TRANSCRIPT_SHARE = (
+    0.5  # Share of the review model's window one part of the transcript may fill
+)
 MAX_PERSONA_PROMPT_CHARS = 8000
 # Tools that change the memory or the knowledge base; their successful steps are the review's changes
-WRITE_TOOLS = ("kb_write", "kb_update", "kb_archive", "memory_add", "memory_replace", "memory_remove")
+WRITE_TOOLS = (
+    "kb_write",
+    "kb_update",
+    "kb_archive",
+    "memory_add",
+    "memory_replace",
+    "memory_remove",
+)
 
 REVIEW_PROMPT = """You keep the memory and the knowledge base of an AI assistant{agent} for one of its users. After a conversation between them, you read what was said and save what will matter in later conversations, with the same tools the assistant has. You don't talk to the user; your answer is only logged.
 
@@ -101,10 +128,15 @@ _lock = asyncio.Lock()
 @dataclass
 class ReviewResult:
     """What a review did."""
-    status: str                             # 'done' | 'nothing_new' | 'not_available' | 'failed' | 'joined'
-    detail: str = ""                        # Why it was not available or failed; the model's last line when done
+
+    status: str  # 'done' | 'nothing_new' | 'not_available' | 'failed' | 'joined'
+    detail: str = (
+        ""  # Why it was not available or failed; the model's last line when done
+    )
     model_name: Optional[str] = None
-    changes: list[dict] = field(default_factory=list)   # [{"tool", "title", "content", "note", "vault"}]
+    changes: list[dict] = field(
+        default_factory=list
+    )  # [{"tool", "title", "content", "note", "vault"}]
     reviewed_until: Optional[int] = None
     usage: Usage = field(default_factory=Usage)
     # 'joined' (an agent that doesn't save on its own): the messages that joined its memory, and those of
@@ -122,19 +154,34 @@ def user_for(user_id: int) -> Optional[dict]:
     user = db.get_user_by_id(user_id)
     if not user:
         return None
-    return {"user_id": user["id"], "email": user.get("email"), "name": user.get("name"),
-            "is_guest": bool(user.get("is_guest"))}
+    return {
+        "user_id": user["id"],
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "is_guest": bool(user.get("is_guest")),
+    }
 
 
-def message_text(builder: ConversationHistoryBuilder, row: dict, limit: Optional[int] = None) -> str:
+def message_text(
+    builder: ConversationHistoryBuilder, row: dict, limit: Optional[int] = None
+) -> str:
     """A message for the transcript: its text with a role tag, attachments named."""
     parsed = builder._parse_content(row.get("content", ""))
-    text = (parsed.get("content") or "").strip() if isinstance(parsed.get("content"), str) else ""
+    text = (
+        (parsed.get("content") or "").strip()
+        if isinstance(parsed.get("content"), str)
+        else ""
+    )
     if row.get("roleName") == "user":
-        names = [att.get("name") or att.get("fileName") or "file" for att in parsed.get("attachments") or []
-                 if isinstance(att, dict)]
+        names = [
+            att.get("name") or att.get("fileName") or "file"
+            for att in parsed.get("attachments") or []
+            if isinstance(att, dict)
+        ]
         if names:
-            text = (text + "\n" if text else "") + " ".join(f"[Attachment: {name}]" for name in names)
+            text = (text + "\n" if text else "") + " ".join(
+                f"[Attachment: {name}]" for name in names
+            )
         tag = "[User]"
     else:
         tag = "[Assistant]"
@@ -143,7 +190,9 @@ def message_text(builder: ConversationHistoryBuilder, row: dict, limit: Optional
     return f"{tag}: {text}" if text else ""
 
 
-def _parts(rows: list[dict], budget_tokens: int, builder: ConversationHistoryBuilder) -> list[tuple[str, int]]:
+def _parts(
+    rows: list[dict], budget_tokens: int, builder: ConversationHistoryBuilder
+) -> list[tuple[str, int]]:
     """
     The new messages as transcript parts of at most budget_tokens each: [(transcript, last message id)].
     A message longer than a part is cut, with a note.
@@ -157,7 +206,10 @@ def _parts(rows: list[dict], budget_tokens: int, builder: ConversationHistoryBui
         if not text:
             continue
         if len(text) > max_chars:
-            text = text[:max_chars - 60] + " … [the rest of this long message is left out]"
+            text = (
+                text[: max_chars - 60]
+                + " … [the rest of this long message is left out]"
+            )
         cost = estimate_tokens(text) + 1
         if current and tokens + cost > budget_tokens:
             parts.append(("\n\n".join(current), last_id))
@@ -172,33 +224,56 @@ def _parts(rows: list[dict], budget_tokens: int, builder: ConversationHistoryBui
 
 def _when(rows: list[dict]) -> str:
     """The dates of the messages, e.g. "2026-11-04" or "2026-11-03 to 2026-11-04"."""
-    days = sorted({datetime.fromtimestamp(row["id"] / 1000, timezone.utc).strftime("%Y-%m-%d") for row in rows})
+    days = sorted(
+        {
+            datetime.fromtimestamp(row["id"] / 1000, timezone.utc).strftime("%Y-%m-%d")
+            for row in rows
+        }
+    )
     return days[0] if len(days) == 1 else f"{days[0]} to {days[-1]}"
 
 
-def _system_prompt(user: dict, conversation: dict, vault: int, hide_definition: str = "") -> str:
+def _system_prompt(
+    user: dict, conversation: dict, vault: int, hide_definition: str = ""
+) -> str:
     """
     The review's system prompt: the task, the agent it reviews for, and the memory as it is now;
     with hide_definition (the agent's tool group auto_hide), what to hide and how.
     """
     from backend.catalog.resolver import persona_prompt_for_conversation
 
-    persona = db.get_persona_by_id(conversation["persona_id"]) if conversation.get("persona_id") else None
+    persona = (
+        db.get_persona_by_id(conversation["persona_id"])
+        if conversation.get("persona_id")
+        else None
+    )
     agent = ""
     if persona:
-        agent = f' called "{persona["name"]}"' + (f" ({persona['description']})" if persona.get("description") else "")
-    prompt = REVIEW_PROMPT.format(agent=agent, save_rules=KB_SAVE_RULES, how_rules=KB_HOW_RULES)
+        agent = f' called "{persona["name"]}"' + (
+            f" ({persona['description']})" if persona.get("description") else ""
+        )
+    prompt = REVIEW_PROMPT.format(
+        agent=agent, save_rules=KB_SAVE_RULES, how_rules=KB_HOW_RULES
+    )
     if hide_definition:
         prompt += "\n\n" + REVIEW_HIDE.format(definition=hide_definition.strip())
     persona_prompt = persona_prompt_for_conversation(user, conversation)
     if persona_prompt and persona_prompt.strip():
-        prompt += "\n\n" + AGENT_CONTEXT.format(prompt=persona_prompt.strip()[:MAX_PERSONA_PROMPT_CHARS])
+        prompt += "\n\n" + AGENT_CONTEXT.format(
+            prompt=persona_prompt.strip()[:MAX_PERSONA_PROMPT_CHARS]
+        )
     memory = kb.get_memory(user["user_id"], vault)
     return with_memory(prompt, memory["content"] if memory else None)
 
 
-async def run_memory_agent(config: ModelConfig, system_prompt: str, request: str, tools: ToolRegistry,
-                           result: "ReviewResult", max_steps: int = MAX_STEPS) -> str:
+async def run_memory_agent(
+    config: ModelConfig,
+    system_prompt: str,
+    request: str,
+    tools: ToolRegistry,
+    result: "ReviewResult",
+    max_steps: int = MAX_STEPS,
+) -> str:
     """
     One model run with the knowledge base tools (the review's, the nightly consolidation's): the
     successful writes go to result.changes, the usage is added to result.usage.
@@ -208,17 +283,30 @@ async def run_memory_agent(config: ModelConfig, system_prompt: str, request: str
     """
     calls: dict[str, str] = {}
     answer: list[str] = []
-    async for kind, data in run_agent(config, [{"role": "user", "content": request}],
-                                      system_prompt=system_prompt, tools=tools, max_steps=max_steps):
+    async for kind, data in run_agent(
+        config,
+        [{"role": "user", "content": request}],
+        system_prompt=system_prompt,
+        tools=tools,
+        max_steps=max_steps,
+    ):
         if kind == "step" and data.type == "tool_call" and data.callId:
-            calls[data.callId] = next((name for name in tools.names() if tools.title(name) == data.title), "")
+            calls[data.callId] = next(
+                (name for name in tools.names() if tools.title(name) == data.title), ""
+            )
         elif kind == "step" and data.type == "tool_result" and data.callId:
             name = calls.get(data.callId, "")
             if name in WRITE_TOOLS and not data.content.startswith("Error:"):
                 metadata = data.metadata or {}
-                result.changes.append({"tool": name, "title": data.title.removeprefix("Result: "),
-                                       "content": data.content, "note": metadata.get("kbNote"),
-                                       "vault": metadata.get("kbVault", 0)})
+                result.changes.append(
+                    {
+                        "tool": name,
+                        "title": data.title.removeprefix("Result: "),
+                        "content": data.content,
+                        "note": metadata.get("kbNote"),
+                        "vault": metadata.get("kbVault", 0),
+                    }
+                )
         elif kind == "token":
             answer.append(data)
         elif kind == "usage":
@@ -246,18 +334,30 @@ async def _review(conversation_id: str) -> ReviewResult:
     if not groups or "knowledge_base" not in groups:
         # E.g. the user may no longer use the agent: the loop asks again after RETRY_MINUTES
         db.set_memory_review(conversation_id, failed=True)
-        return ReviewResult("not_available", "The conversation's agent doesn't have the knowledge base")
+        return ReviewResult(
+            "not_available", "The conversation's agent doesn't have the knowledge base"
+        )
     if not persona_auto_memory(user, conversation):
         # Its own prompt decides what it keeps: its messages only join its memory, for its past chat tools
-        joined, elsewhere, newest = db.join_memory(conversation_id, persona_vault(user, conversation))
-        return ReviewResult("joined", f"{joined} message(s) joined the memory, {elsewhere} belong to another; "
-                                      f"nothing saved: the agent saves only when told",
-                            reviewed_until=newest, joined=joined, elsewhere=elsewhere)
+        joined, elsewhere, newest = db.join_memory(
+            conversation_id, persona_vault(user, conversation)
+        )
+        return ReviewResult(
+            "joined",
+            f"{joined} message(s) joined the memory, {elsewhere} belong to another; "
+            f"nothing saved: the agent saves only when told",
+            reviewed_until=newest,
+            joined=joined,
+            elsewhere=elsewhere,
+        )
 
     # The agent marks hidden content itself: so does the review in its name, the conversation too
     hide_definition = auto_hide_definition(user["user_id"])
-    marking = ("auto_hide" in groups and tool_group_unavailable_reason("auto_hide") is None
-               and bool(hide_definition))
+    marking = (
+        "auto_hide" in groups
+        and tool_group_unavailable_reason("auto_hide") is None
+        and bool(hide_definition)
+    )
     # What the review read joins its memory, if it belongs to none (docs/past_chats.md)
     vault = persona_vault(user, conversation)
     since = conversation.get("memory_reviewed_until") or 0
@@ -265,46 +365,85 @@ async def _review(conversation_id: str) -> ReviewResult:
     earlier, new = db.get_messages_for_review(conversation_id, since, CONTEXT_MESSAGES)
     if not any(message_text(builder, row) for row in new):
         if new:
-            db.set_memory_review(conversation_id, reviewed_until=new[-1]["id"], vault=vault)
-        return ReviewResult("nothing_new", "No new messages since the last review", reviewed_until=since or None)
+            db.set_memory_review(
+                conversation_id, reviewed_until=new[-1]["id"], vault=vault
+            )
+        return ReviewResult(
+            "nothing_new",
+            "No new messages since the last review",
+            reviewed_until=since or None,
+        )
 
     config = resolve_memory_model(user, conversation)
     if config is None:
         db.set_memory_review(conversation_id, failed=True)
-        return ReviewResult("not_available", "No model with tool support for the memory review: set a memory "
-                                             "model in the settings")
+        return ReviewResult(
+            "not_available",
+            "No model with tool support for the memory review: set a memory "
+            "model in the settings",
+        )
     result = ReviewResult("done", model_name=config.display_name)
     window = config.context_window or DEFAULT_CONTEXT_WINDOW
     parts = _parts(new, max(1000, int(window * TRANSCRIPT_SHARE)), builder)
-    context = "\n\n".join(text for text in (message_text(builder, row, CONTEXT_CHARS) for row in earlier) if text)
+    context = "\n\n".join(
+        text
+        for text in (message_text(builder, row, CONTEXT_CHARS) for row in earlier)
+        if text
+    )
     started = time.monotonic()
-    log.info(f"Memory review of conversation {conversation_id} (user {user['user_id']}, vault {vault}): "
-             f"{len(new)} new message(s) in {len(parts)} part(s), model {config.display_name}")
+    log.info(
+        f"Memory review of conversation {conversation_id} (user {user['user_id']}, vault {vault}): "
+        f"{len(new)} new message(s) in {len(parts)} part(s), model {config.display_name}"
+    )
     lines = []
     for index, (transcript, last_id) in enumerate(parts):
         request = REVIEW_REQUEST.format(
             part=f" (part {index + 1} of {len(parts)})" if len(parts) > 1 else "",
             when=_when(new),
             transcript=transcript,
-            context=CONTEXT_BLOCK.format(transcript=context) if context and index == 0 else "",
+            context=CONTEXT_BLOCK.format(transcript=context)
+            if context and index == 0
+            else "",
         )
         try:
-            tools = ToolRegistry(knowledge_base_tools(user["user_id"], conversation, vault, author="review",
-                                                      marking=marking)
-                                 + (hide_tools(conversation) if marking else []))
-            lines.append(await run_memory_agent(config, _system_prompt(user, conversation, vault, hide_definition if marking else ""), request,
-                                                tools, result))
+            tools = ToolRegistry(
+                knowledge_base_tools(
+                    user["user_id"],
+                    conversation,
+                    vault,
+                    author="review",
+                    marking=marking,
+                )
+                + (hide_tools(conversation) if marking else [])
+            )
+            lines.append(
+                await run_memory_agent(
+                    config,
+                    _system_prompt(
+                        user, conversation, vault, hide_definition if marking else ""
+                    ),
+                    request,
+                    tools,
+                    result,
+                )
+            )
         except Exception as e:
-            log.warning(f"Memory review of conversation {conversation_id} failed: {type(e).__name__}: {e}")
-            db.set_memory_review(conversation_id, reviewed_until=result.reviewed_until, failed=True)
+            log.warning(
+                f"Memory review of conversation {conversation_id} failed: {type(e).__name__}: {e}"
+            )
+            db.set_memory_review(
+                conversation_id, reviewed_until=result.reviewed_until, failed=True
+            )
             result.status, result.detail = "failed", f"{type(e).__name__}: {e}"
             return result
         result.reviewed_until = last_id
         db.set_memory_review(conversation_id, reviewed_until=last_id, vault=vault)
     result.detail = " ".join(line for line in lines if line)
-    log.info(f"Memory review of conversation {conversation_id} done in {time.monotonic() - started:.1f}s: "
-             f"{len(result.changes)} change(s), {result.usage.input_tokens} input / {result.usage.output_tokens} "
-             f"output tokens; {result.detail[:200]!r}")
+    log.info(
+        f"Memory review of conversation {conversation_id} done in {time.monotonic() - started:.1f}s: "
+        f"{len(result.changes)} change(s), {result.usage.input_tokens} input / {result.usage.output_tokens} "
+        f"output tokens; {result.detail[:200]!r}"
+    )
     return result
 
 
@@ -325,7 +464,9 @@ async def review_loop() -> None:
             for row in due:
                 result = await review_conversation(row["id"])
                 if result.status in ("not_available", "failed"):
-                    log.info(f"Memory review of conversation {row['id']}: {result.status} ({result.detail})")
+                    log.info(
+                        f"Memory review of conversation {row['id']}: {result.status} ({result.detail})"
+                    )
         except Exception as e:
             log.error(f"Memory review loop: {type(e).__name__}: {e}", exc_info=True)
         await asyncio.sleep(CHECK_SECONDS)
