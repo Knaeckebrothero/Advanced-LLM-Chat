@@ -64,7 +64,7 @@ Only for the conversation's owner:
 | `GET /api/admin/speech/voices` | The services that are set up, with their voices (admins) |
 | `GET /api/admin/speech/voices/{provider}/{voice}/sample` | A voice's sample, through the server since the CSP allows no other hosts |
 
-A state has `status` (`rewriting`, `speaking` with `part` of `parts`, `ready`, `failed`) and, while it is made, the seconds so far (`elapsed`). What went wrong is a code the app has a text for: `key`, `quota`, `voice`, `refused`, `unavailable`, `empty`, `too_long`, `interrupted`, `failed`. A row that says it is being made while no task is (the server was restarted) reads as `interrupted`.
+A state has `status` (`rewriting`, `speaking` with `part` of `parts`, `ready`, `failed`) and, while it is made, the seconds so far (`elapsed`). What went wrong is a code the app has a text for: `key`, `quota`, `voice`, `refused`, `unavailable`, `empty`, `too_long`, `interrupted`, `failed`. `refused` is a text the service won't read: ElevenLabs answers it with the 403 `forbidden` of a wrong key and says it only in the message; whether a text is refused can differ from voice to voice. One refused line fails the whole message. A row that says it is being made while no task is (the server was restarted) reads as `interrupted`.
 
 Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of at most `GUEST_MAX_SPEECH_CHARS`. Hearing one again is free.
 
