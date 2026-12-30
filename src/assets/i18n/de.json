@@ -195,6 +195,7 @@
   },
   "message": {
     "readOutLoud": "Vorlesen",
+    "audioReady": "Anhören (das Audio ist schon da)",
     "edit": "Bearbeiten",
     "save": "Speichern",
     "saveAndResend": "Speichern und neu beantworten",

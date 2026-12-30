@@ -148,14 +148,13 @@
       right: 0;
     }
 
-    // The versions of an answer are always shown, on a backing of their own until the rest shows
+    // What is always shown has a backing of its own until the rest shows
     .message-row:not(:hover):not(:has(.message-actions :focus-visible)) .message-actions--versions {
       background: none;
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
 
-      .answer-versions,
-      .side-chats-badge {
+      .always-shown {
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-surface) 84%, transparent);
         backdrop-filter: blur(10px);
@@ -1067,12 +1066,12 @@
     opacity: 1;
   }
 
-  // An answer with other versions, a message with side chats: they are always shown, the other
-  // actions wait for hover
+  // An answer with other versions or with audio, a message with side chats: these are always
+  // shown, the other actions wait for hover
   &--versions {
     opacity: 1;
 
-    > :not(.answer-versions):not(.side-chats-badge) {
+    > :not(.always-shown) {
       opacity: 0;
       transition: opacity 0.2s ease;
     }
@@ -1107,9 +1106,19 @@
       }
     }
 
-    &--active {
+    &--active,
+    &--ready {
       mat-icon {
         color: var(--theme-primary) !important;
+      }
+    }
+
+    // There is audio of the message
+    &--ready {
+      background-color: color-mix(in srgb, var(--theme-primary) 14%, transparent);
+
+      &:hover {
+        background-color: color-mix(in srgb, var(--theme-primary) 22%, transparent);
       }
     }
 
@@ -1526,7 +1535,7 @@ em {
 
   // Actions and time on one line, always shown (also next to the versions of an answer)
   .message-actions,
-  .message-actions--versions > :not(.answer-versions):not(.side-chats-badge) {
+  .message-actions--versions > :not(.always-shown) {
     opacity: 1;
   }
 
