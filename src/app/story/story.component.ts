@@ -1,0 +1,403 @@
+import { AsyncPipe } from '@angular/common';
+import { Component, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { ActivatedRoute, Router } from '@angular/router';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { combineLatest, Subscription } from 'rxjs';
+import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
+import { lineAt, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
+import { IStory, IStoryScene, IStorySceneChange } from '../data/models/story.model';
+import { ApiService } from '../services/api.service';
+import { CatalogService } from '../services/catalog.service';
+import { ChatStateService } from '../services/chat-state.service';
+import { isReady, ListenService } from '../services/listen.service';
+import { StoryBuilderComponent } from './story-builder.component';
+import { StoryOpenerService } from './story-opener.service';
+import { StorySceneComponent } from './story-scene.component';
+import { about, errorKey, sceneScript } from './story-text';
+
+// While something is made, the story is asked for this often; else after this long, for other devices
+const POLL_MS = 2000;
+const REST_MS = 60000;
+// From here on the builder has room beside the story
+const WIDE = '(min-width: 1100px)';
+
+/** What the button of the bar does. */
+type Main = 'stop' | 'go_on' | 'voices' | 'listen' | 'pause' | null;
+
+interface IStep {
+  label: string;
+  state: 'done' | 'now' | 'open';
+  count?: string;
+}
+
+/**
+ * The story of a chat (docs/stories.md, route /story/:conversationId, loaded on demand): the steps
+ * it is made in, its scenes to read, change and listen to, and beside them the chat with its
+ * builder. The server makes it on its own; the page asks how far it is.
+ */
+@Component({
+  selector: 'app-story',
+  standalone: true,
+  imports: [
+    AsyncPipe, FormsModule, MatButtonModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatSnackBarModule,
+    StoryBuilderComponent, StorySceneComponent, TranslateModule
+  ],
+  templateUrl: './story.component.html',
+  styleUrls: ['./story.component.scss']
+})
+export class StoryComponent implements OnInit, OnDestroy {
+  @ViewChildren(StorySceneComponent) private sceneCards!: QueryList<StorySceneComponent>;
+  @ViewChild(StoryBuilderComponent) private builder?: StoryBuilderComponent;
+
+  conversationId = '';
+  chatName = '';
+  story: IStory | null = null;
+  state: 'loading' | 'none' | 'error' | 'ready' = 'loading';
+  error = '';
+  busy = false;  // A change is on its way
+  builderOpen = false;  // On a phone, where it is a sheet
+  wide = false;
+  notesOpen = false;
+  notesDraft: string | null = null;
+  titleDraft: string | null = null;
+  creditsLeft: number | null = null;
+  readonly errorKey = errorKey;
+
+  private subscriptions = new Subscription();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private known = false;  // The conversation was in the sidebar
+  private askedCredits = -1;
+  private changes = 0;  // An answer that was on its way during a change is an old one
+  private media = window.matchMedia(WIDE);
+  private onMedia = () => this.wide = this.media.matches;
+  private onVisible = () => {
+    if (!document.hidden) void this.refresh();
+  };
+
+  constructor(
+    route: ActivatedRoute,
+    readonly catalog: CatalogService,
+    readonly listen: ListenService,
+    private api: ApiService,
+    private chatState: ChatStateService,
+    private opener: StoryOpenerService,
+    private router: Router,
+    private snackBar: MatSnackBar,
+    private translate: TranslateService
+  ) {
+    this.subscriptions.add(route.paramMap.subscribe(params => {
+      this.conversationId = params.get('conversationId') ?? '';
+      this.story = null;
+      this.known = false;
+      this.askedCredits = -1;
+      this.notesDraft = this.titleDraft = null;
+      void this.load();
+    }));
+  }
+
+  ngOnInit(): void {
+    this.onMedia();
+    this.media.addEventListener('change', this.onMedia);
+    document.addEventListener('visibilitychange', this.onVisible);
+    this.subscriptions.add(combineLatest([this.chatState.conversations$, this.chatState.visibleConversations$])
+      .subscribe(([all, visible]) => {
+        const chat = all.find(conversation => conversation.id === this.conversationId);
+        this.chatName = chat?.name ?? '';
+        // Deleted, or not shown any more: its story isn't either
+        const gone = chat ? !visible.some(conversation => conversation.id === chat.id) : this.known;
+        this.known ||= !!chat;
+        if (gone) void this.router.navigate(['/']);
+      }));
+  }
+
+  ngOnDestroy(): void {
+    this.subscriptions.unsubscribe();
+    this.media.removeEventListener('change', this.onMedia);
+    document.removeEventListener('visibilitychange', this.onVisible);
+    this.stopTimer();
+    this.conversationId = '';
+  }
+
+  // The story
+
+  async load(): Promise<void> {
+    this.state = 'loading';
+    await this.refresh();
+  }
+
+  /** The story as the server has it now. */
+  async refresh(): Promise<void> {
+    const id = this.conversationId, changes = this.changes;
+    this.stopTimer();
+    try {
+      const story = await this.api.getStory(id, this.story?.version);
+      if (this.conversationId !== id) return;
+      if (story === null) {
+        this.story = null;
+        this.state = 'none';
+        return;
+      }
+      if (story !== 'same' && changes === this.changes) this.take(story);
+    } catch (error) {
+      if (this.conversationId !== id) return;
+      if (!this.story) {
+        this.error = describeHttpError(error, this.translate);
+        this.state = 'error';
+        return;
+      }
+      console.warn('Could not ask how far the story is:', error);  // Again in a moment
+    }
+    this.schedule();
+  }
+
+  async make(): Promise<void> {
+    const story = await this.opener.make(this.conversationId);
+    if (story) {
+      this.take(story);
+      this.schedule();
+    }
+  }
+
+  private take(story: IStory): void {
+    this.story = story;
+    this.state = 'ready';
+    this.listen.update(story);
+    // Shown before the voices are made, so asked for when that comes up, and again after they were
+    if (!story.running && story.missing.credits && this.askedCredits !== story.missing.characters) {
+      this.askedCredits = story.missing.characters;
+      this.api.getStoryCredits(story.conversationId).then(left => this.creditsLeft = left)
+        .catch(error => console.warn('The credits are not known:', error));
+    }
+  }
+
+  private schedule(): void {
+    this.stopTimer();
+    if (!this.conversationId) return;
+    const wait = this.story?.running || this.builder?.answering ? POLL_MS : REST_MS;
+    this.timer = setTimeout(() => {
+      if (document.hidden) this.schedule();
+      else void this.refresh();
+    }, wait);
+  }
+
+  private stopTimer(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** Change something, and take the story the server answers with. */
+  private async run(request: () => Promise<IStory>): Promise<boolean> {
+    this.busy = true;
+    this.changes++;
+    try {
+      this.take(await request());
+      return true;
+    } catch (error) {
+      console.error('Could not change the story:', error);
+      this.snackBar.open(this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
+      return false;
+    } finally {
+      this.busy = false;
+      this.changes++;
+      this.schedule();
+    }
+  }
+
+  // What is shown
+
+  get steps(): IStep[] {
+    const { scenes, notes, step, running } = this.story!;
+    const written = scenes.filter(scene => scene.script && scene.status !== 'waiting' && scene.status !== 'writing').length;
+    const voiced = scenes.filter(scene => scene.status === 'voiced').length;
+    const all = scenes.length;
+    const state = (done: boolean, now: boolean) => done ? 'done' : now ? 'now' : 'open';
+    const now = (name: string) => running && step === name;
+    return [
+      { label: 'scenes', state: now('cut') ? 'now' : state(all > 0, false) },
+      { label: 'notes', state: state(!!notes, now('notes')) },
+      { label: 'text', state: state(all > 0 && written === all, now('write')), count: all && written < all ? `${written}/${all}` : '' },
+      ...(this.story!.hasVoices ? [{
+        label: 'voices', state: state(all > 0 && voiced === all, now('voices')),
+        count: voiced && voiced < all ? `${voiced}/${all}` : ''
+      } as IStep] : [])
+    ] as IStep[];
+  }
+
+  /** The scenes something is wrong with. */
+  get problems(): IStoryScene[] {
+    return this.story!.scenes.filter(scene => scene.error || scene.parts.some(part => part.status === 'refused'));
+  }
+
+  private get problemTitles(): string {
+    return this.problems.map(scene => `“${scene.title}”`).join(', ');
+  }
+
+  get main(): Main {
+    const story = this.story!;
+    if (story.running) return 'stop';
+    if (story.error && !['refused_often'].includes(story.error) && !this.onlyVoicesMissing) return 'go_on';
+    if (!story.scenes.length || story.scenes.some(scene => scene.error || scene.status === 'waiting')) return 'go_on';
+    if (story.missing.characters && story.hasVoices) return 'voices';
+    if (this.isListening) return 'pause';
+    return story.scenes.some(isReady) ? 'listen' : null;
+  }
+
+  /** Listening is possible besides the main button. */
+  get canListen(): boolean {
+    return this.main !== 'listen' && this.main !== 'pause' && this.story!.scenes.some(isReady);
+  }
+
+  get isListening(): boolean {
+    return this.listen.conversationId === this.conversationId && (this.listen.playing || this.listen.waiting);
+  }
+
+  private get onlyVoicesMissing(): boolean {
+    const { scenes, notes } = this.story!;
+    return !!notes && scenes.length > 0 && scenes.every(scene => scene.script && !scene.error && scene.status !== 'waiting');
+  }
+
+  /** What happens, or what comes next. */
+  get hint(): string {
+    const story = this.story!;
+    const say = (key: string, params = {}) => this.translate.instant(`story.hint.${key}`, params) as string;
+    const count = story.scenes.length;
+    if (story.running) {
+      const at = story.scenes.find(scene => scene.status === (story.step === 'voices' ? 'voicing' : 'writing'));
+      switch (story.step) {
+        case 'notes': return say('notes', { count });
+        case 'write': return say('write', { number: at?.number ?? '', count });
+        case 'voices': {
+          const ready = story.scenes.filter(isReady).length;
+          return say(ready ? 'voices' : 'firstVoices', { ready, count });
+        }
+        case 'cut': return say(count ? 'extend' : 'cut');
+        default: return say(count ? 'starting' : 'cut');  // It has only just begun
+      }
+    }
+    if (story.error) return this.translate.instant(errorKey(story.error));
+    const failed = story.scenes.filter(scene => scene.error);
+    if (failed.length) return say(failed.length === 1 ? 'oneFailed' : 'someFailed', { title: failed[0].title, count: failed.length });
+    if (story.scenes.some(scene => scene.status === 'waiting')) return say('stopped');
+    if (!story.hasVoices) return say('noVoices');
+    if (story.missing.characters) return this.costs(story);
+    if (this.problems.length) return say('refused', { titles: this.problemTitles });
+    return say('ready', { minutes: Math.max(1, Math.round(story.seconds / 60)) });
+  }
+
+  private costs(story: IStory): string {
+    const language = this.translate.currentLang;
+    const say = (key: string, params = {}) => this.translate.instant(`story.hint.${key}`, params) as string;
+    const some = story.scenes.some(isReady);
+    const minutes = Math.max(1, Math.round(story.missing.seconds / 60));
+    const { credits } = story.missing;
+    const price = !credits ? '' : this.creditsLeft === null
+      ? say('credits', { credits: about(credits, language) })
+      : say('creditsOf', { credits: about(credits, language), left: about(this.creditsLeft, language) });
+    const refused = this.problems.length ? say('alsoRefused', { titles: this.problemTitles }) : '';
+    return [say(some ? 'missing' : 'written', { minutes }), price, refused].filter(Boolean).join(' ');
+  }
+
+  /** The credits aren't enough for the missing voices. */
+  get tooFew(): boolean {
+    return this.main === 'voices' && this.creditsLeft !== null && this.creditsLeft < (this.story!.missing.credits ?? 0);
+  }
+
+  get modelName(): string {
+    return this.catalog.getModel(this.story?.modelId)?.displayName ?? this.translate.instant('story.chatModel');
+  }
+
+  /** The line of a scene that is read now. */
+  lineOf(scene: IStoryScene): number {
+    if (this.listen.conversationId !== this.conversationId || this.listen.current?.id !== scene.id) return -1;
+    if (!this.listen.playing && !this.listen.offset) return -1;
+    return lineAt(shownLines(sceneScript(scene, this.story!)), this.listen.offset);
+  }
+
+  isPlaying(scene: IStoryScene): boolean {
+    return this.isListening && this.listen.current?.id === scene.id;
+  }
+
+  // What the user does
+
+  act(): void {
+    const id = this.conversationId;
+    switch (this.main) {
+      case 'stop': void this.run(() => this.api.stopStory(id)); break;
+      case 'go_on': void this.run(() => this.api.runStory(id, 'go_on')); break;
+      case 'voices': void this.run(() => this.api.runStory(id, 'voices')); break;
+      case 'listen': this.listen.start(this.story!); break;
+      case 'pause': this.listen.pause(); break;
+    }
+  }
+
+  goOn(): void {
+    void this.run(() => this.api.runStory(this.conversationId, 'go_on'));
+  }
+
+  addNew(): void {
+    void this.run(() => this.api.runStory(this.conversationId, 'new_messages'));
+  }
+
+  changeScene(scene: IStoryScene, change: IStorySceneChange): void {
+    void this.run(() => this.api.changeStoryScene(this.conversationId, scene.id, change));
+  }
+
+  showProblem(): void {
+    const id = this.problems[0]?.id;
+    this.sceneCards.find(card => card.scene.id === id)?.show();
+  }
+
+  startListening(scene?: IStoryScene, offset = 0): void {
+    this.listen.start(this.story!, scene?.id, offset);
+  }
+
+  editNotes(): void {
+    this.notesOpen = true;
+    this.notesDraft = this.story!.notes ?? '';
+  }
+
+  async saveNotes(): Promise<void> {
+    const notes = this.notesDraft?.trim();
+    if (notes && await this.run(() => this.api.changeStory(this.conversationId, { notes }))) this.notesDraft = null;
+  }
+
+  async saveTitle(): Promise<void> {
+    const title = this.titleDraft?.trim();
+    this.titleDraft = null;
+    if (title && title !== this.story!.title) await this.run(() => this.api.changeStory(this.conversationId, { title }));
+  }
+
+  setModel(modelId: number | null): void {
+    void this.run(() => this.api.changeStory(this.conversationId, { modelId }));
+  }
+
+  /** Ask the builder about a scene: a key under story.builder. */
+  ask(scene: IStoryScene, key: string): void {
+    this.builderOpen = true;
+    const text = this.translate.instant(`story.builder.${key}`, { number: scene.number, title: scene.title });
+    setTimeout(() => void this.builder?.send(text));  // Once it is there
+  }
+
+  async deleteStory(): Promise<void> {
+    if (!confirm(this.translate.instant('story.deleteConfirm'))) return;
+    try {
+      await this.api.deleteStory(this.conversationId);
+      if (this.listen.known === this.conversationId) this.listen.close();
+      this.back();
+    } catch (error) {
+      this.snackBar.open(this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
+    }
+  }
+
+  /** To the chat the story is from. */
+  back(): void {
+    void this.router.navigate(['/']);
+    void this.chatState.loadConversation(this.conversationId);
+  }
+}

@@ -1,53 +1,48 @@
 import { Injectable } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
-import { IListenSection, IListenState, ISpeechScript } from '../data/models/speech.model';
+import { ISpeechScript } from '../data/models/speech.model';
+import { IStory, IStoryScene } from '../data/models/story.model';
+import { sceneScript } from '../story/story-text';
 import { SILENCE } from '../utils/silence';
 import { ApiService } from './api.service';
 import { SpeechService } from './speech.service';
 
-// While sections are made, how far they are is asked for this often
+// While the voices are made, how far they are is asked for this often
 const POLL_MS = 3000;
-// How long the start waits for the sections that are ready to be loaded, see grown()
+// How long the start waits for the scenes that are ready to be loaded, see grown()
 const GATHER_MS = 4000;
-// Every speech has the same number of bytes per second (backend/services/speech/audio.py)
+// Every scene has the same number of bytes per second (backend/services/speech/audio.py)
 const BYTES_PER_SECOND = 16000;
-// The chat that is listened to and where, kept in this browser: a closed app comes back to it
+// The story that is listened to and where, kept in this browser: a closed app comes back to it
 const KEY = 'listen';
 const SAVE_MS = 5000;
 
-/** The chat that is listened to. */
-export interface IListenedChat {
-  conversationId: string;
-  name: string;
-  first: number;  // The message it begins with, 0: the first one
-}
-
-/** A section within the file that plays. */
+/** A scene within the file that plays. */
 interface IPart {
-  messageId: number;
+  sceneId: number;
+  key: string;  // The audio it is, see key()
   start: number;
   end: number;
 }
 
 /**
- * Listening to a whole chat (docs/read_aloud.md, "A whole chat"). The server makes the speech of
- * every message; this service loads those that are ready and plays them as one file, so that the
+ * Listening to the story of a chat (docs/stories.md, "Listening"). The server makes the audio of
+ * every scene; this service loads those that are ready and plays them as one file, so that the
  * phone can be locked: iOS starts no second file on its own while it is.
  *
- * The file begins with the section that plays and has all that were loaded when it was put
- * together. Once more are there, the next one is put together where a section ends.
+ * The file begins with the scene that plays and has all that were loaded when it was put
+ * together. Once more are there, the next one is put together where a scene ends.
  */
 @Injectable({ providedIn: 'root' })
 export class ListenService {
-  chat: IListenedChat | null = null;
-  state: IListenState | null = null;
+  conversationId: string | null = null;  // The chat the story is from
+  story: IStory | null = null;
   failure: string | null = null;  // Why it can't go on: a key under speech.errors
   playing = false;
-  waiting = false;  // Plays as soon as it can: the next section is loading or being made
-  script: ISpeechScript | null = null;  // The current section's
-  offset = 0;  // Seconds into the current section
+  waiting = false;  // Plays as soon as it can: the next scene is loading or being made
+  script: ISpeechScript | null = null;  // The current scene's
+  offset = 0;  // Seconds into the current scene
 
-  private currentId = 0;  // The message that is read
+  private currentId = 0;  // The scene that is read
   private audio: HTMLAudioElement | null = null;
   private url: string | null = null;
   private parts: IPart[] = [];
@@ -62,70 +57,80 @@ export class ListenService {
 
   // What is shown
 
-  /** The messages that are read: while they are made all of them, else the ready ones. */
-  get sections(): IListenSection[] {
-    return this.state?.sections.filter(section => this.state!.making ? !section.leftOut : section.status === 'ready') ?? [];
+  /** Scenes with something to hear, and while voices are made also those that get them. */
+  get scenes(): IStoryScene[] {
+    return this.story?.scenes.filter(scene => scene.status === 'voicing' || isReady(scene)) ?? [];
+  }
+
+  /** The voices are being made. */
+  get making(): boolean {
+    return !!this.story?.running && this.story.scenes.some(scene => scene.status === 'voicing');
   }
 
   get index(): number {
-    return this.sections.findIndex(section => section.messageId === this.currentId);
+    return this.scenes.findIndex(scene => scene.id === this.currentId);
   }
 
-  get current(): IListenSection | null {
-    return this.sections[this.index] ?? null;
+  get current(): IStoryScene | null {
+    return this.scenes[this.index] ?? null;
   }
 
   /** Seconds of everything that is ready, and how many of them come before the point that is read. */
   get total(): number {
-    return this.sections.reduce((sum, section) => sum + this.length(section), 0);
+    return this.scenes.reduce((sum, scene) => sum + this.length(scene), 0);
   }
 
   get played(): number {
-    return this.sections.slice(0, Math.max(0, this.index)).reduce((sum, section) => sum + this.length(section), 0) + this.offset;
+    return this.scenes.slice(0, Math.max(0, this.index)).reduce((sum, scene) => sum + this.length(scene), 0) + this.offset;
   }
 
   get ready(): number {
-    return this.sections.filter(section => section.status === 'ready').length;
-  }
-
-  get leftOut(): number {
-    // Notes to the storyteller have nothing to read: only what should have been read counts
-    return this.state?.sections.filter(section => section.leftOut && section.error !== 'empty').length ?? 0;
+    return this.scenes.filter(isReady).length;
   }
 
   // Opening it
 
-  /** Listen to a chat; make: also have the server make what is missing. Call it in a tap. */
-  async start(chat: IListenedChat, make: boolean): Promise<void> {
-    this.close();
-    this.chat = chat;
-    this.unlock();
-    this.wait();
-    await this.ask(() => make
-      ? this.api.startListening(chat.conversationId, chat.first)
-      : this.api.getListenState(chat.conversationId, chat.first));
-    if (this.chat !== chat) return;
+  /** Listen to a story from a scene on, or go on where it was. Call it in a tap. */
+  start(story: IStory, sceneId = 0, offset = 0): void {
+    if (this.conversationId !== story.conversationId) {
+      const stored = this.stored();
+      this.close();
+      this.conversationId = story.conversationId;
+      if (stored?.conversationId === story.conversationId) {
+        this.currentId = stored.sceneId;
+        this.offset = stored.offset;
+      }
+    }
+    this.update(story);
+    if (sceneId) this.goTo(sceneId, offset);
+    if (!this.playing) this.play();
     this.save();
-    void this.load();
   }
 
-  /** After a start of the app: the chat it was listening to, paused where it was. */
+  /** After a start of the app: the story it was listening to, paused where it was. */
   async restore(): Promise<void> {
     const stored = this.stored();
-    if (this.chat || !stored) return;
-    const { messageId, offset, ...chat } = stored;
-    this.chat = chat;
-    this.currentId = messageId;
-    this.offset = offset;
-    await this.ask(() => this.api.getListenState(chat.conversationId, chat.first));
-    if (this.chat !== chat) return;
-    if (!this.state) this.close();  // Deleted, or another user's
-    else void this.load();
+    if (this.conversationId || !stored) return;
+    const id = this.conversationId = stored.conversationId;
+    this.currentId = stored.sceneId;
+    this.offset = stored.offset;
+    await this.ask();
+    if (this.conversationId !== id) return;
+    // Offline it comes back another time; a story that is gone doesn't
+    if (!this.story?.scenes.some(isReady)) this.close(!this.story);
   }
 
-  /** The conversation that is listened to, or was when the app was closed. */
-  get conversationId(): string | null {
-    return this.chat?.conversationId ?? this.stored()?.conversationId ?? null;
+  /** The conversation whose story is listened to, or was when the app was closed. */
+  get known(): string | null {
+    return this.conversationId ?? this.stored()?.conversationId ?? null;
+  }
+
+  /** The story as the server has it now, if it is the one that is listened to. */
+  update(story: IStory): void {
+    if (this.conversationId !== story.conversationId) return;
+    this.take(story);
+    this.poll();
+    void this.load();
   }
 
   /** @param keep Remember it and where, for restore(). */
@@ -135,28 +140,12 @@ export class ListenService {
     this.replaceUrl(null);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.chat = this.state = this.failure = this.script = null;
+    this.conversationId = this.story = this.failure = this.script = null;
     this.parts = [];
     this.blobs.clear();
     this.currentId = this.offset = 0;
     this.scriptOf = '';
     if (!keep) this.store(null);
-  }
-
-  /** Have the server make what is missing (after it stopped). */
-  async makeRest(): Promise<void> {
-    const chat = this.chat;
-    if (chat) await this.ask(() => this.api.startListening(chat.conversationId, chat.first));
-  }
-
-  /** Make no more; what is ready stays. */
-  async stopMaking(): Promise<void> {
-    const chat = this.chat;
-    if (!chat) return;
-    await this.ask(async () => {
-      await this.api.stopListening(chat.conversationId);
-      return this.api.getListenState(chat.conversationId, chat.first);
-    });
   }
 
   // Playing it
@@ -167,9 +156,9 @@ export class ListenService {
   }
 
   play(): void {
-    if (!this.chat) return;
+    if (!this.current) return;
     this.failure = null;
-    if (this.index === this.sections.length - 1 && this.offset >= this.length(this.current!) - 0.2) this.goToFirst();
+    if (this.index === this.scenes.length - 1 && this.offset >= this.length(this.current) - 0.2) this.goToFirst();
     const part = this.partOf(this.currentId);
     if (part && !this.outdated()) {
       this.playElement();
@@ -185,14 +174,14 @@ export class ListenService {
   pause(): void {
     this.waiting = false;
     this.audio?.pause();
-    if (this.chat) this.save();
+    if (this.conversationId) this.save();
   }
 
-  /** Go to a second of the whole chat. */
+  /** Go to a second of the whole story. */
   seek(time: number): void {
-    for (const section of this.sections.filter(s => s.status === 'ready')) {
-      const length = this.length(section);
-      if (time < length) return this.goTo(section.messageId, time);
+    for (const scene of this.scenes.filter(isReady)) {
+      const length = this.length(scene);
+      if (time < length) return this.goTo(scene.id, time);
       time -= length;
     }
   }
@@ -201,20 +190,20 @@ export class ListenService {
     this.seek(Math.max(0, Math.min(this.played + seconds, this.total - 0.5)));
   }
 
-  /** The message before or after; back first goes to the beginning of the one that is read. */
+  /** The scene before or after; back first goes to the beginning of the one that is read. */
   step(by: 1 | -1): void {
     if (by < 0 && this.offset > 3) return this.goTo(this.currentId, 0);
-    const next = this.sections[this.index + by];
-    if (next?.status === 'ready') this.goTo(next.messageId, 0);
+    const next = this.scenes[this.index + by];
+    if (next && isReady(next)) this.goTo(next.id, 0);
     else if (by < 0) this.goTo(this.currentId, 0);
   }
 
-  goTo(messageId: number, offset: number): void {
+  goTo(sceneId: number, offset: number): void {
     const plays = this.playing || this.waiting;
-    const part = this.partOf(messageId);
-    this.currentId = messageId;
+    const part = this.partOf(sceneId);
+    this.currentId = sceneId;
     this.offset = offset;
-    void this.loadScript();
+    this.loadScript();
     if (part && this.audio) {
       this.audio.currentTime = part.start + offset;
     } else {
@@ -232,29 +221,32 @@ export class ListenService {
 
   // The server
 
-  private async ask(request: () => Promise<IListenState>): Promise<void> {
-    const chat = this.chat;
+  private async ask(): Promise<void> {
+    const id = this.conversationId;
+    if (!id) return;
     try {
-      const state = await request();
-      if (this.chat !== chat) return;
-      this.take(state);
+      const story = await this.api.getStory(id, this.story?.version);
+      if (this.conversationId !== id) return;
+      if (story === null) return this.close();
       this.failure = null;
+      if (story !== 'same') this.take(story);
     } catch (error) {
-      console.error('Listening to the chat failed:', error);
-      if (this.chat !== chat) return;
-      this.waiting = false;
-      this.failure = this.reason(error);
+      if (this.conversationId !== id) return;
+      console.warn('Could not ask how far the story is:', error);  // Again in a moment
     }
     this.poll();
+    void this.load();
   }
 
-  /** How far the sections are. If the one that is up isn't read after all, it goes on with the next. */
-  private take(state: IListenState): void {
-    this.state = state;
-    if (this.playing || this.current) return;
-    const next = this.after(this.currentId);
+  /** How far the scenes are. If the one that is up isn't read after all, it goes on with the next. */
+  private take(story: IStory): void {
+    const before = this.story?.scenes.find(scene => scene.id === this.currentId);
+    this.story = story;
+    if (this.current) return;
+    if (this.playing) this.audio?.pause();
+    const next = this.scenes.find(scene => scene.number > (before?.number ?? 0)) ?? (this.waiting ? null : this.scenes[0]);
     if (next) {
-      this.currentId = next.messageId;
+      this.currentId = next.id;
       this.offset = 0;
       this.parts = [];
     } else {
@@ -265,63 +257,53 @@ export class ListenService {
   private poll(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    const chat = this.chat;
-    if (!chat || !this.state?.making) return;
-    this.timer = setTimeout(async () => {
+    if (!this.conversationId || !this.making) return;
+    this.timer = setTimeout(() => {
       // Without a look at it nobody needs to know, unless it plays on in the background
-      if (!document.hidden || this.playing || this.waiting) {
-        try {
-          const state = await this.api.getListenState(chat.conversationId, chat.first);
-          if (this.chat !== chat) return;
-          this.take(state);
-          void this.load();
-        } catch (error) {
-          console.warn('Could not ask how far the chat is:', error);  // Again in a moment
-        }
-      }
-      if (this.chat === chat) this.poll();
+      if (!document.hidden || this.playing || this.waiting) void this.ask();
+      else this.poll();
     }, POLL_MS);
   }
 
-  /** Load the sections that are ready, one after the other from the current one on. */
+  /** Load the scenes that are ready, one after the other from the current one on. */
   private async load(): Promise<void> {
-    void this.loadScript();
+    this.loadScript();
     if (this.loading) return;
-    const chat = this.chat;
+    const id = this.conversationId;
     this.loading = true;
     try {
-      let next: IListenSection | null;
-      while (this.chat === chat && chat && (next = this.nextToLoad())) {
-        const blob = await this.api.getSpeechAudio(chat.conversationId, next.messageId, next.madeAt);
-        if (this.chat !== chat) break;
+      let next: IStoryScene | null;
+      while (this.conversationId === id && id && (next = this.nextToLoad())) {
+        const blob = await this.api.getStoryAudio(id, next.id, next.audio);
+        if (this.conversationId !== id) break;
         this.blobs.set(this.key(next), blob);
         this.grown();
       }
     } catch (error) {
-      console.error('Could not load the speech of the chat:', error);
-      // What is there plays on. Only one who waits for this section has to know
-      if (this.chat === chat && this.waiting) {
+      console.error('Could not load the audio of the story:', error);
+      // What is there plays on. Only one who waits for this scene has to know
+      if (this.conversationId === id && this.waiting) {
         this.waiting = false;
         this.failure = 'load';
       }
     } finally {
       this.loading = false;
     }
-    if (this.chat === chat) this.grown();
-    else if (this.chat) void this.load();  // Another chat was opened meanwhile
+    if (this.conversationId === id) this.grown();
+    else if (this.conversationId) void this.load();  // Another story was opened meanwhile
   }
 
-  /** The first section from the current one on that is ready and not loaded; none after a gap. */
-  private nextToLoad(): IListenSection | null {
-    for (const section of this.sections.slice(Math.max(0, this.index))) {
-      if (section.status !== 'ready') return null;
-      if (!this.blob(section)) return section;
+  /** The first scene from the current one on that is ready and not loaded; none after a gap. */
+  private nextToLoad(): IStoryScene | null {
+    for (const scene of this.scenes.slice(Math.max(0, this.index))) {
+      if (!isReady(scene)) return null;
+      if (!this.blob(scene)) return scene;
     }
     return null;
   }
 
   /**
-   * A section was loaded, or all of them are: start, if it waits for that. It starts with all that
+   * A scene was loaded, or all of them are: start, if it waits for that. It starts with all that
    * are ready, if that doesn't take long, since a locked phone plays only this file to its end.
    */
   private grown(): void {
@@ -329,55 +311,47 @@ export class ListenService {
     if (!this.nextToLoad() || Date.now() - this.waitingSince > GATHER_MS) this.playFrom(this.currentId, this.offset);
   }
 
-  private async loadScript(): Promise<void> {
-    const chat = this.chat;
-    const section = this.current;
-    if (!chat) return;
-    if (section?.status !== 'ready') {  // Not the one before it while this one is made
-      this.script = null;
-      this.scriptOf = '';
-      return;
-    }
-    const key = this.key(section);
+  /** What the current scene says, not the one's before it while this one is made. */
+  private loadScript(): void {
+    const scene = this.current;
+    const key = scene && isReady(scene) ? this.key(scene) : '';
     if (this.scriptOf === key) return;
     this.scriptOf = key;
-    try {
-      const script = await this.api.getSpeechScript(chat.conversationId, section.messageId);
-      if (this.scriptOf === key) this.script = script;
-    } catch (error) {
-      console.error('Could not load the script:', error);
-      if (this.scriptOf === key) this.scriptOf = '';
-    }
+    this.script = key ? sceneScript(scene!, this.story!) : null;
   }
 
   // The file
 
-  private playFrom(messageId: number, offset: number): void {
+  private playFrom(sceneId: number, offset: number): void {
     const audio = this.element();
     this.parts = [];
     const files: Blob[] = [];
     let start = 0;
-    for (const section of this.sections.slice(this.sections.findIndex(s => s.messageId === messageId))) {
-      const blob = this.blob(section);
+    for (const scene of this.scenes.slice(this.scenes.findIndex(s => s.id === sceneId))) {
+      const blob = this.blob(scene);
       if (!blob) break;
       const end = start + blob.size / BYTES_PER_SECOND;
-      this.parts.push({ messageId: section.messageId, start, end });
+      this.parts.push({ sceneId: scene.id, key: this.key(scene), start, end });
       files.push(blob);
       start = end;
     }
-    this.currentId = messageId;
+    this.currentId = sceneId;
     this.offset = offset;
     this.replaceUrl(URL.createObjectURL(new Blob(files, { type: 'audio/mpeg' })));
     audio.src = this.url!;
     if (offset > 0) audio.currentTime = offset;
-    void this.loadScript();
+    this.loadScript();
     this.playElement();
   }
 
-  /** More sections are loaded than the file has. */
+  /** The file isn't what there is to hear any more: a scene changed, or more of them are loaded. */
   private outdated(): boolean {
+    const from = this.parts.findIndex(part => part.sceneId === this.currentId);
     const last = this.parts[this.parts.length - 1];
-    return !!last && !!this.blob(this.after(last.messageId));
+    return this.parts.slice(Math.max(0, from)).some(part => {
+      const scene = this.scenes.find(s => s.id === part.sceneId);
+      return !scene || this.key(scene) !== part.key;
+    }) || (!!last && !!this.blob(this.after(last.sceneId)));
   }
 
   private playElement(): void {
@@ -387,7 +361,7 @@ export class ListenService {
     this.speech.startsPlaying(audio);
     audio.play().catch(error => {
       // A new file before this one began, or a browser that wants another tap
-      if (error?.name !== 'AbortError') console.warn('Could not play the chat:', error);
+      if (error?.name !== 'AbortError') console.warn('Could not play the story:', error);
     });
     this.updateMediaSession();
   }
@@ -398,13 +372,13 @@ export class ListenService {
     if (!audio || audio.ended || audio.seeking || !this.parts.length || this.waiting) return;
     const time = audio.currentTime;
     const part = this.parts.find(p => time < p.end) ?? this.parts[this.parts.length - 1];
-    const isNext = part.messageId !== this.currentId;
-    this.currentId = part.messageId;
+    const isNext = part.sceneId !== this.currentId;
+    this.currentId = part.sceneId;
     this.offset = time - part.start;
     if (isNext) {
-      // Where a section ends nobody hears that another file goes on. Not in the background, where it may not
-      if (this.playing && !document.hidden && this.outdated()) return this.playFrom(part.messageId, 0);
-      void this.loadScript();
+      // Where a scene ends nobody hears that another file goes on. Not in the background, where it may not
+      if (this.playing && !document.hidden && this.outdated()) return this.playFrom(part.sceneId, 0);
+      this.loadScript();
       this.updateMediaSession();
     }
     if (isNext || Date.now() - this.savedAt > SAVE_MS) this.save();
@@ -414,14 +388,14 @@ export class ListenService {
     this.playing = false;
     const next = this.after(this.currentId);
     if (next && this.blob(next)) {
-      this.playFrom(next.messageId, 0);
-    } else if (next && (next.status === 'ready' || this.state?.making)) {
-      this.currentId = next.messageId;
+      this.playFrom(next.id, 0);
+    } else if (next && (isReady(next) || this.making)) {
+      this.currentId = next.id;
       this.offset = 0;
       this.wait();
       void this.load();
     } else {
-      this.offset = this.length(this.current!);
+      this.offset = this.current ? this.length(this.current) : 0;
     }
     this.save();
   }
@@ -464,9 +438,9 @@ export class ListenService {
   /** The buttons of a locked phone, a headset or the keyboard. */
   private updateMediaSession(): void {
     const session = navigator.mediaSession;
-    if (!session || !this.chat) return;
+    if (!session || !this.story) return;
     session.metadata = new MediaMetadata({
-      title: this.chat.name, artist: `${this.index + 1} / ${this.sections.length}`
+      title: this.current?.title || this.story.title, artist: this.story.title
     });
     const handlers: [MediaSessionAction, () => void][] = [
       ['play', () => this.play()], ['pause', () => this.pause()],
@@ -478,29 +452,29 @@ export class ListenService {
   // Small things
 
   private goToFirst(): void {
-    this.currentId = this.sections[0]?.messageId ?? 0;
+    this.currentId = this.scenes[0]?.id ?? 0;
     this.offset = 0;
     this.parts = [];
   }
 
-  private after(messageId: number): IListenSection | null {
-    return this.sections.find(section => section.messageId > messageId) ?? null;
+  private after(sceneId: number): IStoryScene | null {
+    return this.scenes[this.scenes.findIndex(scene => scene.id === sceneId) + 1] ?? null;
   }
 
-  private partOf(messageId: number): IPart | null {
-    return this.parts.find(part => part.messageId === messageId) ?? null;
+  private partOf(sceneId: number): IPart | null {
+    return this.parts.find(part => part.sceneId === sceneId) ?? null;
   }
 
-  private length(section: IListenSection): number {
-    return section.status === 'ready' ? section.duration ?? 0 : 0;
+  private length(scene: IStoryScene): number {
+    return isReady(scene) ? scene.duration ?? 0 : 0;
   }
 
-  private key(section: IListenSection): string {
-    return `${section.messageId}/${section.madeAt}`;
+  private key(scene: IStoryScene): string {
+    return `${scene.id}/${scene.audio}`;
   }
 
-  private blob(section: IListenSection | null): Blob | null {
-    return section ? this.blobs.get(this.key(section)) ?? null : null;
+  private blob(scene: IStoryScene | null): Blob | null {
+    return scene ? this.blobs.get(this.key(scene)) ?? null : null;
   }
 
   private replaceUrl(url: string | null): void {
@@ -508,16 +482,9 @@ export class ListenService {
     this.url = url;
   }
 
-  private reason(error: unknown): string {
-    if (!(error instanceof HttpErrorResponse)) return 'failed';
-    if (error.status === 0) return 'offline';
-    const detail = error.error?.detail;
-    return error.status === 400 && typeof detail === 'string' && /^[a-z_]+$/.test(detail) ? detail : 'failed';
-  }
-
   private save(): void {
     this.savedAt = Date.now();
-    if (this.chat && this.state) this.store({ ...this.chat, messageId: this.currentId, offset: Math.round(this.offset) });
+    if (this.story) this.store({ conversationId: this.conversationId, sceneId: this.currentId, offset: Math.round(this.offset) });
   }
 
   private store(value: object | null): void {
@@ -529,15 +496,19 @@ export class ListenService {
     }
   }
 
-  private stored(): (IListenedChat & { messageId: number; offset: number }) | null {
+  private stored(): { conversationId: string; sceneId: number; offset: number } | null {
     try {
       const stored = JSON.parse(localStorage.getItem(KEY) ?? 'null');
       return typeof stored?.conversationId === 'string' ? {
-        conversationId: stored.conversationId, name: String(stored.name ?? ''), first: Number(stored.first) || 0,
-        messageId: Number(stored.messageId) || 0, offset: Number(stored.offset) || 0
+        conversationId: stored.conversationId, sceneId: Number(stored.sceneId) || 0, offset: Number(stored.offset) || 0
       } : null;
     } catch {
       return null;
     }
   }
+}
+
+/** Something of the scene can be heard, and nothing of it is being made right now. */
+export function isReady(scene: IStoryScene): boolean {
+  return !!scene.duration && scene.status !== 'voicing';
 }

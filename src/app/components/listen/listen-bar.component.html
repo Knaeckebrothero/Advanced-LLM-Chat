@@ -1,4 +1,4 @@
-@if (listen.chat; as chat) {
+@if (listen.story; as story) {
   <section class="listen" [class.listen--open]="open" [attr.aria-label]="'listen.title' | translate">
     <div class="listen-row">
       <button mat-icon-button type="button" class="listen-play" (click)="listen.toggle()"
@@ -12,17 +12,17 @@
       </button>
       <button type="button" class="listen-info" (click)="open = !open" [attr.aria-expanded]="open"
         [title]="(open ? 'listen.less' : 'listen.more') | translate">
-        <span class="listen-name">{{ chat.name || ('New Chat' | translate) }}</span>
+        <span class="listen-name">{{ story.title || ('story.title' | translate) }}</span>
         <span class="listen-status" role="status">
-          @if (problem && !listen.playing) {
-            {{ 'speech.errors.' + problem | translate }}
+          @if (listen.failure && !listen.playing) {
+            {{ 'speech.errors.' + listen.failure | translate }}
           } @else if (listen.waiting) {
-            {{ (listen.state?.making && listen.current?.status !== 'ready' ? 'listen.making' : 'speech.scriptLoading') | translate }}
+            {{ (listen.current?.status === 'voicing' ? 'listen.making' : 'speech.scriptLoading') | translate }}
           } @else {
             {{ time(listen.played) }} / {{ time(listen.total) }}
           }
-          @if (listen.state?.making) {
-            · {{ 'listen.progress' | translate: { ready: listen.ready, count: listen.sections.length } }}
+          @if (listen.making) {
+            · {{ 'listen.progress' | translate: { ready: listen.ready, count: listen.scenes.length } }}
           }
         </span>
       </button>
@@ -51,7 +51,7 @@
             [title]="'speech.back' | translate" [attr.aria-label]="'speech.back' | translate">
             <mat-icon>replay_10</mat-icon>
           </button>
-          <span class="listen-count">{{ 'listen.message' | translate: { number: listen.index + 1, count: listen.sections.length } }}</span>
+          <span class="listen-count">{{ 'listen.scene' | translate: { number: listen.current?.number, count: story.scenes.length } }}</span>
           <button mat-icon-button type="button" class="listen-button" (click)="listen.skip(10)"
             [title]="'speech.forward' | translate" [attr.aria-label]="'speech.forward' | translate">
             <mat-icon>forward_10</mat-icon>
@@ -64,23 +64,10 @@
           <button type="button" class="listen-chip" (click)="nextRate()" [title]="'speech.rate' | translate"
             [attr.aria-label]="('speech.rate' | translate) + ': ' + rate + '×'">{{ rate }}×</button>
         </div>
-        @if (listen.state?.making) {
-          <p class="listen-note">
-            <span>{{ 'listen.canClose' | translate }}</span>
-            <button type="button" class="listen-chip" (click)="listen.stopMaking()">{{ 'listen.stopMaking' | translate }}</button>
-          </p>
-        } @else if (canMakeRest) {
-          <p class="listen-note">
-            <span>
-              @if (listen.state?.error) { {{ 'speech.errors.' + listen.state!.error | translate }} }
-              {{ 'listen.missing' | translate: { count: listen.state!.missing.messages } }}
-            </span>
-            <button type="button" class="listen-chip" (click)="listen.makeRest()">{{ 'listen.makeRest' | translate }}</button>
-          </p>
-        }
-        @if (listen.leftOut) {
-          <p class="listen-note">{{ 'listen.leftOut' | translate: { count: listen.leftOut } }}</p>
-        }
+        <p class="listen-note">
+          <span>{{ listen.current?.title }}</span>
+          <a class="listen-chip" [routerLink]="['/story', story.conversationId]" (click)="open = false">{{ 'listen.toStory' | translate }}</a>
+        </p>
         @if (listen.script) {
           <app-speech-script class="listen-script" [script]="listen.script" [time]="listen.offset" [playing]="listen.playing"
             [jumps]="true" (jump)="playAt($event)"></app-speech-script>

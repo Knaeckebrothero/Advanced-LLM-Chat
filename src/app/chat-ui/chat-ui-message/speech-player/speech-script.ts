@@ -18,7 +18,7 @@ export function isNarrator(speaker: string): boolean {
 
 /** The script's lines, with a color per speaker in the order they come up. */
 export function shownLines(script: ISpeechScript): IShownLine[] {
-  const speakers: string[] = [];
+  const speakers = [...script.speakers ?? []];
   return script.lines.map(({ speaker, text, start }, index) => {
     if (!isNarrator(speaker) && !speakers.includes(speaker)) speakers.push(speaker);
     return {

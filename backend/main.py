@@ -49,6 +49,7 @@ from backend.api import (
     files,
     messages,
     speech,
+    stories,
     catalog,
     knowledge_base,
     mcp,
@@ -163,6 +164,7 @@ app.include_router(auth.router)
 app.include_router(conversations.router)
 app.include_router(messages.router)
 app.include_router(speech.router)
+app.include_router(stories.router)
 app.include_router(settings.router)
 app.include_router(files.router)
 app.include_router(catalog.router)

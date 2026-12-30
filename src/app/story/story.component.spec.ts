@@ -1,0 +1,87 @@
+import { convertToParamMap } from '@angular/router';
+import { of } from 'rxjs';
+import { shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
+import { IStory, IStoryScene } from '../data/models/story.model';
+import { StoryComponent } from './story.component';
+import { sceneScript } from './story-text';
+
+/** The page of a story (docs/stories.md): what its bar says and offers, state by state. */
+describe('StoryComponent', () => {
+  let page: StoryComponent;
+  let api: jasmine.SpyObj<any>;
+  let listen: any;
+
+  const scene = (id: number, status: IStoryScene['status'], more: Partial<IStoryScene> = {}): IStoryScene => ({
+    id, number: id, title: `Scene ${id}`, place: '', happens: '', status, script: status === 'waiting' ? null : 'Ann: Hi.',
+    lines: [], parts: [], duration: status === 'voiced' ? 10 : null, characters: 7, audio: '', canUndo: false,
+    chatChanged: false, gone: false, ...more
+  });
+  const story = (scenes: IStoryScene[], more: Partial<IStory> = {}): IStory => ({
+    conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', running: false, scenes, leftOut: '', newMessages: 0,
+    messages: 9, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: 'v', ...more
+  });
+  const refused = { key: 'k', first: 0, last: 0, status: 'refused' as const };
+  const show = (value: IStory) => { page.story = value; return page; };
+
+  beforeEach(() => {
+    api = jasmine.createSpyObj('ApiService', ['getStory', 'getStoryCredits', 'runStory']);
+    api.getStory.and.resolveTo(null);
+    listen = { conversationId: null, playing: false, waiting: false, update: () => undefined };
+    const translate = { currentLang: 'en', instant: (key: string, params: object = {}) => [key, ...Object.values(params)].join(' ') };
+    page = new StoryComponent(
+      { paramMap: of(convertToParamMap({ conversationId: 'c1' })) } as any, { getModel: () => undefined } as any, listen, api,
+      { conversations$: of([]), visibleConversations$: of([]) } as any, {} as any, {} as any, {} as any, translate as any
+    );
+  });
+  afterEach(() => page.ngOnDestroy());
+
+  it('offers what comes next', () => {
+    const missing = { characters: 100, seconds: 7 };
+    expect(show(story([], { running: true })).main).toBe('stop');
+    expect(show(story([], { error: 'refused' })).main).toBe('go_on');
+    expect(show(story([scene(1, 'written'), scene(2, 'waiting')])).main).toBe('go_on');
+    expect(show(story([scene(1, 'written')], { missing })).main).toBe('voices');
+    expect(show(story([scene(1, 'written')], { missing, hasVoices: false })).main).toBeNull();
+    expect(show(story([scene(1, 'voiced')])).main).toBe('listen');
+    listen.conversationId = 'c1';
+    listen.playing = true;
+    expect(page.main).toBe('pause');
+  });
+
+  it('goes on with the other voices after the service refused several, and only then', () => {
+    const missing = { characters: 100, seconds: 7 };
+    const scenes = [scene(1, 'written', { parts: [refused] }), scene(2, 'written')];
+    expect(show(story(scenes, { missing, error: 'refused_often' })).main).toBe('voices');
+    expect(show(story([scene(1, 'written', { error: 'refused' })], { missing })).main).toBe('go_on');
+  });
+
+  it('shows how far the steps are', () => {
+    const states = () => page.steps.map(step => `${step.label} ${step.state} ${step.count ?? ''}`.trim());
+    show(story([], { running: true, step: 'cut', notes: null }));
+    expect(states()).toEqual(['scenes now', 'notes open', 'text open', 'voices open']);
+    show(story([scene(1, 'written'), scene(2, 'writing')], { running: true, step: 'write' }));
+    expect(states()).toEqual(['scenes done', 'notes done', 'text now 1/2', 'voices open']);
+    show(story([scene(1, 'voiced'), scene(2, 'written')], { hasVoices: false }));
+    expect(states()).toEqual(['scenes done', 'notes done', 'text done']);
+  });
+
+  it('says what is wrong, and what the voices take', () => {
+    expect(show(story([scene(1, 'waiting', { error: 'refused' })])).hint).toBe('story.hint.oneFailed Scene 1 1');
+    show(story([scene(1, 'written')], { missing: { characters: 4000, seconds: 240, credits: 880 } }));
+    page.creditsLeft = 500;
+    expect(page.hint).toBe('story.hint.written 4 story.hint.creditsOf 880 500');
+    expect(page.tooFew).toBeTrue();
+    const last = scene(1, 'voiced', { parts: [refused] });
+    expect(show(story([last])).hint).toBe('story.hint.refused “Scene 1”');
+    expect(page.problems).toEqual([last]);
+  });
+
+  it('gives a character the same color in every scene', () => {
+    const line = (speaker: string) => ({ speaker, text: 'Hi.' });
+    const told = story([
+      scene(1, 'written', { lines: [line('Narrator'), line('Ann'), line('Ben')] }),
+      scene(2, 'written', { lines: [line('Ben'), line('Narrator'), line('Ann')] })
+    ]);
+    expect(shownLines(sceneScript(told.scenes[1], told)).map(l => l.color)).toEqual([2, 0, 1]);
+  });
+});

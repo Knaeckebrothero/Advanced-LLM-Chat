@@ -157,7 +157,7 @@
   isolation: isolate;
   // Room for the top bar; none on the login page and, on wide screens, none while the sidebar is open
   padding-top: calc(var(--listen-top) + var(--listen-room));
-  // Where the bar of the chat that is listened to begins, and the room it takes
+  // Where the bar of the story that is listened to begins, and the room it takes
   --listen-top: var(--topbar-height);
   --listen-room: 0px;
   background-color: var(--theme-background);

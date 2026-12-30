@@ -128,9 +128,12 @@ class Provider:
     id = ""
     name = ""
     acts = False  # Audio tags are acted out
-    # About what a character of a message costs, if the service counts in credits
+    # About what a character of a script costs, with its tags, if the service counts in credits
     credits_per_char: Optional[float] = None
     default_voice = ""
+    # The most of a script a story sends at once (backend/services/story/voices.py)
+    PART_CHARS = 1900
+    PART_VOICES = 10
 
     def __init__(self):
         self._voices = _Voices()
@@ -138,8 +141,18 @@ class Provider:
     def available(self) -> bool:
         raise NotImplementedError
 
-    async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
-        """The lines as one MP3. Raises SpeechError."""
+    async def speak(
+        self,
+        lines: list[VoiceLine],
+        progress: Progress,
+        earlier: Optional[dict[str, list[str]]] = None,
+    ) -> Spoken:
+        """
+        The lines as one MP3. Raises SpeechError.
+
+        :param earlier: Kept by who has a long text read part by part, so that a part goes on in
+            the tone of the ones before it, for services that can.
+        """
         raise NotImplementedError
 
     async def credits_left(self) -> Optional[int]:
@@ -208,9 +221,8 @@ class ElevenLabs(Provider):
     id = "elevenlabs"
     name = "ElevenLabs"
     acts = True
-    # A credit is about four characters of speech with this model; the script is longer than the
-    # message by its tags. A voice with a higher rate costs more
-    credits_per_char = 0.26
+    # Measured with this model on 2026-12-30. A voice with a higher rate costs more
+    credits_per_char = 0.22
     default_voice = "JBFqnCBsd6RMkjVDRZzb"  # George, a storyteller every account has
 
     # "Keep the total at or below 2,000 characters per request for reliable generation"
@@ -303,7 +315,12 @@ class ElevenLabs(Provider):
             log.info(f"The credits of the ElevenLabs account aren't known: {e}")
             return None
 
-    async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
+    async def speak(
+        self,
+        lines: list[VoiceLine],
+        progress: Progress,
+        earlier: Optional[dict[str, list[str]]] = None,
+    ) -> Spoken:
         # A line with only tags is refused ("empty text after removing speaker tags")
         lines = [
             line
@@ -321,7 +338,11 @@ class ElevenLabs(Provider):
         else:
             parts = group_lines(lines, self.DIALOGUE_CHARS, self.DIALOGUE_VOICES)
 
-        made, earlier, cost = [], [], 0
+        # The requests before, of the same kind
+        ids = (earlier if earlier is not None else {}).setdefault(
+            "single" if single else "dialogue", []
+        )
+        made, cost = [], 0
         begins: list[dict[int, float]] = []  # The lines' starts within each part
         async with self._slot(), self._client() as client:
             for number, part in enumerate(parts):
@@ -336,8 +357,8 @@ class ElevenLabs(Provider):
                     body["inputs"] = [
                         {"text": line.text, "voice_id": line.voice} for line in part
                     ]
-                if earlier:  # The part goes on in the tone of the ones before it
-                    body["previous_request_ids"] = earlier[-3:]
+                if ids:  # The part goes on in the tone of the ones before it
+                    body["previous_request_ids"] = ids[-3:]
                 response = await self._request(
                     client,
                     "POST",
@@ -353,7 +374,7 @@ class ElevenLabs(Provider):
                     made.append(base64.b64decode(answer["audio_base64"]))
                     begins.append(self._line_starts(answer, part))
                 if response.headers.get("request-id"):
-                    earlier.append(response.headers["request-id"])
+                    ids.append(response.headers["request-id"])
                 cost += int(response.headers.get("character-cost") or 0)
         progress(len(parts), len(parts))
         log.info(
@@ -439,7 +460,12 @@ class _PieceByPiece(Provider):
     async def _speak_piece(self, voice: str, text: str) -> bytes:
         raise NotImplementedError
 
-    async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
+    async def speak(
+        self,
+        lines: list[VoiceLine],
+        progress: Progress,
+        earlier: Optional[dict[str, list[str]]] = None,
+    ) -> Spoken:
         # Neighbouring lines of one voice are one text
         turns: list[VoiceLine] = []
         for line in lines:

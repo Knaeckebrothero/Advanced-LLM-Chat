@@ -81,12 +81,6 @@
       <button type="button" class="speech-chip" (click)="nextRate()" [title]="'speech.rate' | translate"
         [attr.aria-label]="('speech.rate' | translate) + ': ' + rate + '×'">{{ rate }}×</button>
       <span class="speech-space"></span>
-      @if (canListen) {
-        <button mat-icon-button type="button" class="speech-button" (click)="listenOn()"
-          [title]="'listen.titleFrom' | translate" [attr.aria-label]="'listen.titleFrom' | translate">
-          <mat-icon>playlist_play</mat-icon>
-        </button>
-      }
       <button mat-icon-button type="button" class="speech-button" (click)="again()"
         [title]="'speech.again' | translate" [attr.aria-label]="'speech.again' | translate">
         <mat-icon>refresh</mat-icon>

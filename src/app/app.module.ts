@@ -86,6 +86,12 @@ const routes: Routes = [
     loadComponent: () => import('./mcp/mcp.component').then(m => m.McpComponent),
     canActivate: [AuthGuard, memberGuard]
   },
+  // The story of a chat (docs/stories.md); loaded on demand
+  {
+    path: 'story/:conversationId',
+    loadComponent: () => import('./story/story.component').then(m => m.StoryComponent),
+    canActivate: [AuthGuard, memberGuard]
+  },
   { path: 'auth/callback', component: AuthCallbackComponent },
 ];
 

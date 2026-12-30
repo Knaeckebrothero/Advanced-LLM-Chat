@@ -1,5 +1,5 @@
 import { fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
-import { IListenSection, IListenState } from '../data/models/speech.model';
+import { IStory, IStoryScene } from '../data/models/story.model';
 import { ListenService } from './listen.service';
 
 /** An audio element without sound: the test says how far it is. */
@@ -36,19 +36,25 @@ class FakeAudio extends EventTarget {
   }
 }
 
-/** Listening to a whole chat (docs/read_aloud.md): the messages' speech as one file. */
+/** Listening to the story of a chat (docs/stories.md, "Listening"): its scenes as one file. */
 describe('ListenService', () => {
-  const chat = { conversationId: 'c1', name: 'Theatre', first: 0 };
   let api: jasmine.SpyObj<any>;
   let audio: FakeAudio;
   let files: Blob[];
-  let onServer: IListenState;
+  let onServer: IStory | null;
+  let version = 0;
   let service: ListenService;
 
-  const section = (messageId: number, status: IListenSection['status'], more: Partial<IListenSection> = {}): IListenSection =>
-    ({ messageId, byUser: false, status, leftOut: false, madeAt: 1, duration: status === 'ready' ? 10 : null, ...more });
-  const state = (making: boolean, ...sections: IListenSection[]): IListenState =>
-    ({ making, sections, missing: { messages: 0, seconds: 0 } });
+  /** A scene with this many seconds to hear, none without. */
+  const scene = (id: number, status: IStoryScene['status'], duration: number | null = null, more: Partial<IStoryScene> = {}): IStoryScene => ({
+    id, number: id, title: `Scene ${id}`, place: 'The stage', happens: '', status, script: 'Narrator: Lights.',
+    lines: [{ speaker: 'Narrator', text: 'Lights.', start: 0 }], parts: [], duration, characters: 7, audio: 'a1',
+    canUndo: false, chatChanged: false, gone: false, ...more
+  });
+  const story = (running: boolean, ...scenes: IStoryScene[]): IStory => ({
+    conversationId: 'c1', title: 'Theatre', style: 'free', running, scenes, leftOut: '', newMessages: 0, messages: 9,
+    hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: `v${++version}`
+  });
   const create = () => new ListenService(api, { rate: 1, startsPlaying: () => undefined } as any);
   /** The seconds of the file that plays. */
   const fileLength = () => files[files.length - 1].size / 16000;
@@ -60,11 +66,9 @@ describe('ListenService', () => {
     spyOn(window, 'Audio').and.returnValue(audio as any);
     spyOn(URL, 'createObjectURL').and.callFake(blob => `blob:${files.push(blob as Blob)}`);
     spyOn(URL, 'revokeObjectURL');
-    api = jasmine.createSpyObj('ApiService', ['getListenState', 'startListening', 'stopListening', 'getSpeechAudio', 'getSpeechScript']);
-    api.getListenState.and.callFake(async () => onServer);
-    api.startListening.and.callFake(async () => onServer);
-    api.getSpeechAudio.and.callFake(async () => new Blob([new Uint8Array(160000)]));  // Ten seconds
-    api.getSpeechScript.and.callFake(async () => ({ mode: 'single', lines: [], voices: {} }));
+    api = jasmine.createSpyObj('ApiService', ['getStory', 'getStoryAudio']);
+    api.getStory.and.callFake(async (_: string, known?: string) => onServer && onServer.version === known ? 'same' : onServer);
+    api.getStoryAudio.and.callFake(async () => new Blob([new Uint8Array(160000)]));  // Ten seconds
     service = create();
   });
   afterEach(() => {
@@ -72,9 +76,8 @@ describe('ListenService', () => {
     localStorage.removeItem('listen');
   });
 
-  it('plays all sections as one file, without those that are left out', fakeAsync(() => {
-    onServer = state(false, section(1, 'failed', { leftOut: true, error: 'empty' }), section(2, 'ready'), section(3, 'ready'), section(4, 'ready'));
-    void service.start(chat, false);
+  it('plays all scenes as one file, without those that have no audio', fakeAsync(() => {
+    service.start(story(false, scene(1, 'written'), scene(2, 'voiced', 10), scene(3, 'voiced', 10), scene(4, 'voiced', 10)));
     expect(audio.src).toContain('data:');  // In the tap, so that Safari lets it play later
     expect(service.playing).toBeFalse();
     flushMicrotasks();
@@ -84,13 +87,13 @@ describe('ListenService', () => {
     expect(service.total).toBe(30);
 
     audio.at(14);
-    expect(service.current?.messageId).toBe(3);
+    expect(service.current?.id).toBe(3);
     expect(service.offset).toBe(4);
     expect(service.played).toBe(14);
     service.step(1);
     expect(audio.currentTime).toBe(20);
     service.skip(-10);
-    expect(service.current?.messageId).toBe(3);
+    expect(service.current?.id).toBe(3);
     service.seek(2);
     expect(audio.currentTime).toBe(2);
     expect(files.length).toBe(1);
@@ -100,91 +103,122 @@ describe('ListenService', () => {
     expect(service.playing).toBeFalse();
     expect(service.waiting).toBeFalse();
     service.toggle();  // From the start again
-    expect(service.current?.messageId).toBe(2);
+    expect(service.current?.id).toBe(2);
     expect(service.playing).toBeTrue();
   }));
 
-  it('begins with the first section and takes the new ones in where a section ends', fakeAsync(() => {
-    onServer = state(true, section(1, 'speaking'), section(2, 'rewriting'), section(3, 'none'));
-    void service.start(chat, true);
+  it('plays from a line of a scene on', fakeAsync(() => {
+    const told = story(false, scene(1, 'voiced', 10), scene(2, 'voiced', 10));
+    service.start(told, 2, 6);
     flushMicrotasks();
-    expect(service.waiting).toBeTrue();
-    expect(api.startListening).toHaveBeenCalledWith('c1', 0);
-
-    onServer = state(true, section(1, 'ready'), section(2, 'ready'), section(3, 'speaking'));
-    tick(3000);
+    expect(service.current?.id).toBe(2);
+    expect(audio.currentTime).toBe(6);
+    expect(fileLength()).toBe(10);  // It begins with that scene
+    service.start(told, 1, 3);
+    flushMicrotasks();
+    expect(service.played).toBe(3);
     expect(service.playing).toBeTrue();
-    expect(fileLength()).toBe(20);
+  }));
 
-    onServer = state(false, section(1, 'ready'), section(2, 'ready'), section(3, 'ready'));
+  it('takes new scenes in where a scene ends, and asks no longer once all are made', fakeAsync(() => {
+    onServer = story(true, scene(1, 'voiced', 10), scene(2, 'voicing'), scene(3, 'voicing'));
+    service.start(onServer);
+    flushMicrotasks();
+    expect(service.playing).toBeTrue();
+    expect(fileLength()).toBe(10);
+
+    onServer = story(false, scene(1, 'voiced', 10), scene(2, 'voiced', 10), scene(3, 'voiced', 10));
     tick(3000);
     audio.at(8);
-    expect(files.length).toBe(1);  // Not in the middle of a section
-    audio.at(10.1);
+    expect(files.length).toBe(1);  // Not in the middle of a scene
+    audio.at(9.9);
+    audio.end();
     expect(files.length).toBe(2);
     expect(fileLength()).toBe(20);  // The second and the third
-    expect(service.current?.messageId).toBe(2);
+    expect(service.current?.id).toBe(2);
     expect(service.playing).toBeTrue();
-    const asked = api.getListenState.calls.count();
+    const asked = api.getStory.calls.count();
     tick(20000);
-    expect(api.getListenState.calls.count()).toBe(asked);
+    expect(api.getStory.calls.count()).toBe(asked);
   }));
 
-  it('waits for a section that is being made, and goes on without one that fails', fakeAsync(() => {
-    onServer = state(true, section(1, 'ready'), section(2, 'speaking'), section(3, 'speaking'));
-    void service.start(chat, true);
+  it('waits for a scene that is being voiced, and goes on without one that stays silent', fakeAsync(() => {
+    onServer = story(true, scene(1, 'voiced', 10), scene(2, 'voicing'), scene(3, 'voicing'));
+    service.start(onServer);
     flushMicrotasks();
     audio.at(9.9);
     audio.end();
     expect(service.waiting).toBeTrue();
-    expect(service.current?.messageId).toBe(2);
+    expect(service.current?.id).toBe(2);
     expect(service.script).toBeNull();  // Not the first one's any more
 
-    onServer = state(false, section(1, 'ready'), section(2, 'failed', { leftOut: true, error: 'refused' }), section(3, 'ready'));
+    onServer = story(false, scene(1, 'voiced', 10), scene(2, 'written'), scene(3, 'voiced', 10));
     tick(3000);
-    expect(service.current?.messageId).toBe(3);
+    expect(service.current?.id).toBe(3);
     expect(service.playing).toBeTrue();
-    expect(service.leftOut).toBe(1);
 
     // Nothing more comes: it doesn't wait for ever
     service.close();
-    onServer = { ...state(true, section(1, 'speaking')) };
-    void service.start(chat, true);
+    onServer = story(true, scene(1, 'voicing'));
+    service.start(onServer);
     flushMicrotasks();
-    onServer = { ...state(false, section(1, 'failed', { error: 'quota' })), error: 'quota' };
+    expect(service.waiting).toBeTrue();
+    onServer = story(false, scene(1, 'written'));
     tick(3000);
     expect(service.waiting).toBeFalse();
   }));
 
+  it('plays the new audio of a scene that was changed', fakeAsync(() => {
+    service.start(story(false, scene(1, 'voiced', 10), scene(2, 'voiced', 10)));
+    flushMicrotasks();
+    audio.at(4);
+    service.pause();
+    service.update(story(false, scene(1, 'voiced', 10), scene(2, 'voiced', 10, { audio: 'a2' })));
+    flushMicrotasks();
+    expect(api.getStoryAudio).toHaveBeenCalledWith('c1', 2, 'a2');
+    service.toggle();
+    flushMicrotasks();
+    expect(files.length).toBe(2);
+    expect(service.played).toBe(4);
+    expect(service.playing).toBeTrue();
+  }));
+
   it('comes back to the place after the app was closed, without playing on its own', fakeAsync(() => {
-    onServer = state(false, section(1, 'ready'), section(2, 'ready'));
-    void service.start(chat, false);
+    onServer = story(false, scene(1, 'voiced', 10), scene(2, 'voiced', 10));
+    service.start(onServer);
     flushMicrotasks();
     audio.at(13);
     service.pause();
 
     service.close(true);
-    expect(service.chat).toBeNull();
+    expect(service.story).toBeNull();
     const later = create();
-    expect(later.conversationId).toBe('c1');
+    expect(later.known).toBe('c1');
     void later.restore();
     flushMicrotasks();
-    expect(later.chat?.name).toBe('Theatre');
-    expect(later.current?.messageId).toBe(2);
+    expect(later.story?.title).toBe('Theatre');
+    expect(later.current?.id).toBe(2);
     expect(later.played).toBe(13);
     expect(later.playing).toBeFalse();
     later.toggle();
     expect(later.playing).toBeTrue();
-    expect(audio.currentTime).toBe(3);  // The file begins with the section
+    expect(audio.currentTime).toBe(3);  // The file begins with the scene
     expect(fileLength()).toBe(10);
 
     later.step(-1);
     later.step(-1);
     flushMicrotasks();
-    expect(later.current?.messageId).toBe(1);
+    expect(later.current?.id).toBe(1);
     expect(later.playing).toBeTrue();
     expect(fileLength()).toBe(20);
     later.close();
     expect(localStorage.getItem('listen')).toBeNull();
+
+    // A story that was deleted meanwhile doesn't come back
+    localStorage.setItem('listen', JSON.stringify({ conversationId: 'c1', sceneId: 2, offset: 3 }));
+    onServer = null;
+    void later.restore();
+    flushMicrotasks();
+    expect(later.known).toBeNull();
   }));
 });
