@@ -37,7 +37,12 @@ from backend import config
 from backend.database import db
 from backend.services.speech import audio, providers, runs
 from backend.services.speech.providers import Around, Provider, SpeechError, VoiceLine
-from backend.services.speech.script import TAG, parse_script, without_tags
+from backend.services.speech.script import (
+    NARRATOR,
+    TAG,
+    parse_script,
+    without_tags,
+)
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +63,9 @@ REMEMBERED_SECONDS = 30 * 60
 # than its words
 LONG_SILENCE = 3
 LONG_LINE = 3
+# The pauses of so many files are kept, to say what a change costs without listening to all of them again
+KEPT_PAUSES = 300
+_pauses: dict[tuple, list[tuple[float, float]]] = {}
 
 
 def _hash(value) -> str:
@@ -73,12 +81,16 @@ def audio_path(conversation_id: str, key: str) -> Path:
 # =========================================================================
 
 
-def settings(conversation_id: str, player: Optional[str]) -> dict:
+def settings(conversation_id: str, player: Optional[str], agents: bool = False) -> dict:
     """
-    How the agent of the chat is read aloud, always with a voice per character. The user's
-    character is called as the settings say, else as the chat does.
+    With which voices the story speaks: its own, if it has some (cast.py), else as the agent of the
+    chat is read aloud, always with a voice per character. The user's character is called as the
+    settings say, else as the chat does.
+
+    :param agents: The agent's, also if the story has its own.
     """
-    own = runs.speech_settings(conversation_id)
+    story = {} if agents else db.get_story(conversation_id) or {}
+    own = story.get("speech") or runs.speech_settings(conversation_id)
     user = dict(own.get("user") or {})
     user["name"] = (user.get("name") or "").strip() or (player or "").strip()
     return {**own, "mode": "roleplay", "user": user}
@@ -86,12 +98,43 @@ def settings(conversation_id: str, player: Optional[str]) -> dict:
 
 def cast(own: dict) -> dict[str, Optional[str]]:
     """The characters who have a voice, with how they speak."""
-    members = [*(own.get("cast") or []), own.get("user") or {}]
+    others = [one for one in own.get("picked") or [] if one.get("manner")]
+    members = [*(own.get("cast") or []), own.get("user") or {}, *others]
     return {
         member["name"].strip(): " ".join((member.get("manner") or "").split()) or None
         for member in members
         if (member.get("name") or "").strip()
     }
+
+
+def by_name(own: dict) -> dict[str, dict]:
+    """
+    Everybody in the settings of a story's own voices (cast.py), by their name: each has a "voice",
+    a "manner" and "own" if somebody chose that for this story. The narrator is the settings themselves.
+    """
+    members = [*(own.get("cast") or []), own.get("user") or {}]
+    others = own.get("picked") or []
+    return {
+        NARRATOR: own,
+        **{one["name"]: one for one in [*members, *others] if one.get("name")},
+    }
+
+
+def others_speak(before: Optional[dict], now: Optional[dict]) -> list[str]:
+    """
+    Who has another voice, or speaks in another way. None is the agent's voices, which are written
+    down with the first change (cast.py): that alone changes nobody.
+    """
+    if before is None or now is None:
+        return [n for n, one in by_name(before or now or {}).items() if one.get("own")]
+    was = by_name(before)
+    return [
+        name
+        for name, one in by_name(now).items()
+        if not one.get("as")
+        and name in was
+        and any(one.get(what) != was[name].get(what) for what in ("voice", "manner"))
+    ]
 
 
 def provider_of(own: dict) -> tuple[Provider, str]:
@@ -269,10 +312,13 @@ def _refused(conversation_id: str) -> list[dict]:
 
 
 async def _voiced(
-    conversation_id: str, script: Optional[str], player: Optional[str]
+    conversation_id: str,
+    script: Optional[str],
+    player: Optional[str],
+    own: Optional[dict] = None,
 ) -> tuple[Provider, list[VoiceLine], dict]:
-    """The voice service, a script's lines with the agent's voices as they are now, and cast()."""
-    own = settings(conversation_id, player)
+    """The voice service, a script's lines with the story's voices as they are now, and cast()."""
+    own = own or settings(conversation_id, player)
     provider, narrator = provider_of(own)
     speakers = cast(own)
     lines = parse_script(script or "", speakers)
@@ -298,6 +344,32 @@ async def as_made(
     return result
 
 
+def heard_voices(
+    scene: dict, voiced: list[VoiceLine], provider: Provider, known: Iterable[str]
+) -> dict[int, str]:
+    """
+    The voices a scene's audio was made with, by the number of the line, which can be others than the
+    agent has now.
+
+    :param voiced: Its lines with the voices they would get now.
+    :param known: The ids of the service's voices.
+    """
+    units = _units(voiced, provider)
+    lines = [(line, part) for part in scene["parts"] or [] for line in part["lines"]]
+    if len(units) != len(lines):
+        return {}
+    known, found = [*known], {}
+    for unit, (said, part) in zip(units, lines):
+        if part["status"] != "ready":
+            continue
+        voice = next(
+            (v for v in (unit.voice, *known) if _hash([v, unit.text]) == said), None
+        )
+        if voice:
+            found[unit.number] = voice
+    return found
+
+
 async def plan_scene(
     conversation_id: str,
     scene: dict,
@@ -305,17 +377,23 @@ async def plan_scene(
     before: Optional[str] = None,
     earlier: Iterable[dict] = (),
     back: bool = False,
+    own: Optional[dict] = None,
+    dry: bool = False,
 ):
     """
-    The parts of a scene as its script and the agent's voices are now, see plan().
+    The parts of a scene as its script and the story's voices are now, see plan().
 
     :param before: The script its parts were made of, if that was another one. Where only some lines
         of a part are still there, the part is cut and they keep their voices, if it can be cut.
     :param earlier: Parts of an earlier script of it, whose voices count as well.
     :param back: It is that earlier script again, so they come first.
+    :param own: Other voices than the story's, as settings().
+    :param dry: Only to know what would have to be spoken: no audio is cut for it.
     :raises SpeechError: 'unavailable' without a voice service.
     """
-    provider, voiced, speakers = await _voiced(conversation_id, scene["script"], player)
+    provider, voiced, speakers = await _voiced(
+        conversation_id, scene["script"], player, own
+    )
     parts = scene.get("parts") or []
     for part in parts:
         # Also from before they were kept in a table of their own
@@ -325,15 +403,17 @@ async def plan_scene(
     if before is not None:
         long = [len(line.text) for line in parse_script(before, speakers)]
         for part in parts:
-            pieces += await _what_is_left(conversation_id, part, voiced, long)
+            pieces += await _what_is_left(conversation_id, part, voiced, long, dry)
     known = [[*pieces, *parts], [*earlier]]
     if back:
         known.reverse()
     planned = plan(voiced, [*known[0], *known[1], *_refused(conversation_id)], provider)
     takes = {take["text_key"]: take for take in ready_takes(conversation_id)}
     for part, _ in planned:
-        if part["status"] == "ready" and not (
-            audio_path(conversation_id, part["key"]).is_file()
+        if (
+            part["status"] == "ready"
+            and not any(part["key"] == piece["key"] for piece in pieces)
+            and not audio_path(conversation_id, part["key"]).is_file()
         ):
             part.update(status="none", duration=None, starts={})
         # Also of a text that was spoken once and then refused
@@ -442,10 +522,23 @@ async def can_cut_out(conversation_id: str, part: dict, line: int) -> bool:
         return True
     if not can_split(part):
         return False
-    sound = audio_path(conversation_id, part["key"]).read_bytes()
-    return bool(
-        _places(part, sound, await audio.silences(sound), around_line(part, line))
-    )
+    sound, pauses = await _sound(conversation_id, part)
+    return bool(_places(part, sound, pauses, around_line(part, line)))
+
+
+async def _sound(
+    conversation_id: str, part: dict
+) -> tuple[bytes, list[tuple[float, float]]]:
+    """A part's audio, and the pauses in it."""
+    path = audio_path(conversation_id, part["key"])
+    sound, about = path.read_bytes(), path.stat()
+    known = (path.name, about.st_size, about.st_mtime_ns)
+    if known not in _pauses:
+        pauses = await audio.silences(sound)
+        while len(_pauses) >= KEPT_PAUSES:
+            _pauses.pop(next(iter(_pauses)))
+        _pauses[known] = pauses
+    return sound, _pauses[known]
 
 
 def _places(
@@ -495,7 +588,11 @@ def _places(
 
 
 async def split(
-    conversation_id: str, part: dict, ranges: list[tuple[int, int]], sizes: list[int]
+    conversation_id: str,
+    part: dict,
+    ranges: list[tuple[int, int]],
+    sizes: list[int],
+    dry: bool = False,
 ) -> Optional[list[dict]]:
     """
     Parts of their own for some of the lines of a part, each with its piece of the audio. It is cut in
@@ -504,16 +601,17 @@ async def split(
 
     :param ranges: From which line to before which, counted from the part's first line, in order.
     :param sizes: The characters of the scene's lines.
+    :param dry: Only what they would be, without audio.
     :return: None if it can't be cut there.
     """
     if not can_split(part):
         return None
     first = part["first"]
-    sound = audio_path(conversation_id, part["key"]).read_bytes()
-    places = _places(part, sound, await audio.silences(sound), ranges)
+    sound, pauses = await _sound(conversation_id, part)
+    places = _places(part, sound, pauses, ranges)
     if not places:
         return None
-    sounds = await audio.cut(sound, places)
+    sounds = [b""] * len(places) if dry else await audio.cut(sound, places)
 
     take = next(
         (t for t in db.get_story_takes(conversation_id) if t["key"] == part["key"]),
@@ -537,7 +635,8 @@ async def split(
             "error": None,
         }
         new.pop("again", None)
-        _keep(conversation_id, new, piece, **_about_lines(take, start, end))
+        if not dry:
+            _keep(conversation_id, new, piece, **_about_lines(take, start, end))
         result.append(new)
     return result
 
@@ -566,10 +665,14 @@ def _about_lines(take: Optional[dict], start: int, end: int) -> dict:
 
 
 async def _what_is_left(
-    conversation_id: str, part: dict, voiced: list[VoiceLine], sizes: list[int]
+    conversation_id: str,
+    part: dict,
+    voiced: list[VoiceLine],
+    sizes: list[int],
+    dry: bool = False,
 ) -> list[dict]:
     """The pieces of a part whose lines are still in a changed script, if only some of them are."""
-    if not can_split(part):
+    if not can_split(part) or not audio_path(conversation_id, part["key"]).is_file():
         return []
     matcher = difflib.SequenceMatcher(
         None, part["lines"], _hashes(voiced), autojunk=False
@@ -579,7 +682,7 @@ async def _what_is_left(
     # Single lines out of a text that is another one now would only be joints without need
     if left == len(part["lines"]) and len(blocks) == 1 or left * 2 < len(part["lines"]):
         return []
-    return await split(conversation_id, part, blocks, sizes) or []
+    return await split(conversation_id, part, blocks, sizes, dry) or []
 
 
 def around(
@@ -688,6 +791,22 @@ async def make_part(
     odd = _odd(part, lines, await audio.silences(sound))
     _keep(conversation_id, part, sound, request_id=made.request_id, found=odd or None)
     return part
+
+
+async def try_line(
+    conversation_id: str, provider: Provider, voice: str, text: str
+) -> bytes:
+    """A line with another voice, only to hear it: it isn't kept. Raises SpeechError."""
+    said = [VoiceLine(voice, text)]
+    if is_refused(conversation_id, _hashes(said)):
+        raise SpeechError("refused", "was refused before")
+    try:
+        made = await provider.speak(said, lambda done, parts: None)
+    except SpeechError as e:
+        if e.code == "refused":
+            remember_refused(conversation_id, _new_part(said))
+        raise
+    return await audio.standard(made.audio)
 
 
 def _odd(

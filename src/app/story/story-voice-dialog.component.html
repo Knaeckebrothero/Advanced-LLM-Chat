@@ -1,0 +1,79 @@
+<h2 mat-dialog-title>{{ 'story.cast.for' | translate: { name } }}</h2>
+<mat-dialog-content class="voices">
+  <div class="voices-find">
+    <input type="search" [(ngModel)]="words" [placeholder]="'story.cast.search' | translate" [attr.aria-label]="'story.cast.search' | translate">
+    @if (kinds.length > 1) {
+      @for (one of kinds; track one) {
+        <button type="button" [class.is-on]="kind === one" [attr.aria-pressed]="kind === one" (click)="kind = kind === one ? null : one">{{ 'story.cast.' + one | translate }}</button>
+      }
+    }
+  </div>
+
+  <ul class="voices-list" role="radiogroup" [attr.aria-label]="'story.cast.title' | translate">
+    @for (one of voices; track one.id) {
+      <li [class.is-picked]="one.id === voice">
+        <button type="button" role="radio" class="voice" [attr.aria-checked]="one.id === voice" (click)="pick(one)">
+          <mat-icon aria-hidden="true">{{ one.id === voice ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+          <span>
+            <strong>{{ one.name }}</strong>
+            @if (one.description) {
+              <span>{{ one.description }}</span>
+            }
+            @let names = speaks(one);
+            @if (one.id === member.voice) {
+              <em>{{ 'story.cast.now' | translate }}</em>
+            } @else if (names) {
+              <em>{{ 'story.cast.speaks' | translate: { names } }}</em>
+            }
+          </span>
+        </button>
+        <button mat-icon-button type="button" (click)="playSample(one.id)"
+          [title]="(sampler.current === one.id ? 'speech.agent.stopSample' : 'speech.agent.sample') | translate"
+          [attr.aria-label]="((sampler.current === one.id ? 'speech.agent.stopSample' : 'speech.agent.sample') | translate) + ': ' + one.name">
+          @if (sampler.current === one.id && sampler.loading) {
+            <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
+          } @else {
+            <mat-icon>{{ sampler.current === one.id ? 'stop' : 'volume_up' }}</mat-icon>
+          }
+        </button>
+      </li>
+    } @empty {
+      <li class="voices-none">{{ 'story.cast.none' | translate }}</li>
+    }
+  </ul>
+
+  @if (picked) {
+    @let playing = sampler.current === trialKey;
+    <div class="voices-trial">
+      <q>{{ member.trial.text }}</q>
+      <button mat-stroked-button type="button" (click)="playTrial()">
+        @if (playing && sampler.loading) {
+          <mat-spinner matButtonIcon diameter="18" strokeWidth="2.5"></mat-spinner>
+        } @else {
+          <mat-icon>{{ playing ? 'stop' : 'play_arrow' }}</mat-icon>
+        }
+        {{ (trialPrice ? 'story.cast.tryFor' : 'story.cast.try') | translate: { voice: pickedName, credits: trialPrice } }}
+      </button>
+    </div>
+  }
+
+  @if (member.role !== 'narrator') {
+    <label class="voices-manner">
+      <strong>{{ 'speech.agent.manner' | translate }}</strong>
+      <textarea rows="2" maxlength="300" [(ngModel)]="manner" [placeholder]="'speech.agent.mannerExample' | translate"></textarea>
+      <small>{{ 'story.cast.mannerHint' | translate }}</small>
+    </label>
+  }
+</mat-dialog-content>
+<div class="voices-takes" role="status">
+  @if (error) {
+    <p class="voices-error">{{ error }}</p>
+  }
+  @if (takes; as said) {
+    <p>{{ said }}</p>
+  }
+</div>
+<mat-dialog-actions align="end">
+  <button mat-button type="button" mat-dialog-close>{{ 'catalog.common.cancel' | translate }}</button>
+  <button mat-flat-button type="button" color="primary" [disabled]="!changed || (isNew && !price)" (click)="save()">{{ (isNew ? 'story.cast.take' : 'story.save') | translate }}</button>
+</mat-dialog-actions>

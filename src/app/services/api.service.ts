@@ -32,7 +32,10 @@ import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/model
 import { IChatSearchResult } from '../data/models/chat-search.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
 import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
-import { IStory, IStoryBuilder, IStoryMarkLine, IStoryPlace, IStorySceneChange, IStorySource, IStorySpeakAgain, IStoryStart } from '../data/models/story.model';
+import {
+  IStory, IStoryBuilder, IStoryCast, IStoryCastChange, IStoryMarkLine, IStoryPlace, IStorySceneChange, IStorySource, IStorySpeakAgain, IStoryStart,
+  IStoryVoicePrice
+} from '../data/models/story.model';
 import {
   IKBFile,
   IKBMemory,
@@ -883,6 +886,42 @@ export class ApiService {
       this.http.get<{ left?: number | null }>(this.storyUrl(conversationId, '/credits'), this.getHttpOptions())
     );
     return left ?? null;
+  }
+
+  /** Who speaks in a story with which voice, and the voices there are. */
+  async getStoryCast(conversationId: string): Promise<IStoryCast> {
+    return lastValueFrom(this.http.get<IStoryCast>(this.storyUrl(conversationId, '/cast'), this.getHttpOptions()));
+  }
+
+  /** Another voice for somebody in this story, or how they speak. What they say has no voice then until it is made. */
+  async changeStoryCast(conversationId: string, change: IStoryCastChange): Promise<IStory> {
+    return lastValueFrom(this.http.patch<IStory>(this.storyUrl(conversationId, '/cast'), change, this.getHttpOptions()));
+  }
+
+  /** The voices of the story's agent again. */
+  async forgetStoryCast(conversationId: string): Promise<IStory> {
+    return lastValueFrom(this.http.delete<IStory>(this.storyUrl(conversationId, '/cast'), this.getHttpOptions()));
+  }
+
+  /** What has to be spoken anew if somebody gets this voice; without both, with the agent's voices. */
+  async getStoryVoicePrice(conversationId: string, name?: string, voice?: string): Promise<IStoryVoicePrice> {
+    const about = name && voice ? `?${new URLSearchParams({ name, voice })}` : '';
+    return lastValueFrom(this.http.get<IStoryVoicePrice>(this.storyUrl(conversationId, `/cast/price${about}`), this.getHttpOptions()));
+  }
+
+  /** How a voice sounds (MP3), the voice service's own sample. */
+  async getStoryVoiceSample(conversationId: string, voice: string): Promise<Blob> {
+    return lastValueFrom(
+      this.http.get(this.storyUrl(conversationId, `/voice/${encodeURIComponent(voice)}/sample`),
+        { ...this.getHttpOptions(), responseType: 'blob' })
+    );
+  }
+
+  /** A line of the story with another voice (MP3). It costs what the line costs, and isn't kept. */
+  async tryStoryVoice(conversationId: string, trial: { scene: number; line: number; voice: string }): Promise<Blob> {
+    return lastValueFrom(
+      this.http.post(this.storyUrl(conversationId, '/cast/trial'), trial, { ...this.getHttpOptions(), responseType: 'blob' })
+    );
   }
 
   /** The chat with the story's builder. */

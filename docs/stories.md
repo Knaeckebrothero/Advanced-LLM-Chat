@@ -61,6 +61,17 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 
 **Free checks.** After a part is made the server looks at what came back (`voices._odd()`): nearly silent, a silence of three seconds or more, a line three times as long as its words need. Before, it looks for brackets that aren't tags and may be read aloud (`odd_brackets()`). Only the builder sees both, in `story_read`, as a hint where to listen. Nothing is made again because of them.
 
+## The cast
+
+**Voices**, the card under the notes, lists who speaks in the scripts and with which voice. A tap opens the voices of the account: search by words ("young brit"), female or male, the service's own sample of each (free), a line of this story with the picked voice (costs what the line costs, isn't kept), and how somebody speaks. What the change takes stands there before it is taken. Everybody may do this for their own story; the builder does the same with `story_cast`.
+
+- **The story's own voices** (`stories.speech`, in the shape of `personas.speech`; `backend/services/story/cast.py`). Without it the agent's count. The first change writes all of them down, also those that were picked by themselves for somebody the agent has no voice for, since giving one of these a voice changed another's before. From then on a change at the agent doesn't change this story, until **Back to the agent's voices**.
+- **A change makes no audio and costs nothing.** `runs.fit_voices()` goes through the scenes again, and only the lines of that character are without a voice, together with those that can't be cut apart from them. **Make the voices** makes them, with the price as always. A scene that is being voiced goes on if it takes no more than before.
+- **The price is exact, not an estimate** (`cast.price()`): the scenes are cut for the new voice without keeping it. That can be far more than what the character says, where its lines can't be cut out.
+- **How somebody speaks** (`manner`) is for the model that writes the scenes. It counts for what is written from then on and makes no audio old. The narrator has none, how it tells belongs into the notes.
+- **It can be taken back** like any other change, with the notice's **Undo** or later (below, "Taking something back"). The audio with the voice before is still there, so that costs nothing.
+- **A voice the account doesn't have** is refused before anything is changed. `story_cast` takes a voice by its id or name, and by the first word of a name if only one has it ("Lily" for "Lily - Velvety Actress").
+
 ## What the builder may spend
 
 `STORY_CREDITS_WITHOUT_ASKING` in the `.env`, 1,000 credits without it, for each story (`backend/services/story/budget.py`, `stories.agent_spent`). What wasn't made, since it failed, was refused or was stopped, is given back.
@@ -100,7 +111,7 @@ An agent in a chat beside the story. The chat is a conversation of its own (`con
 | `story_edit` | Change single lines by replacing text, or choose which take of a line plays |
 | `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete. Every scene that loses its text that way has to be named in `remove`, or nothing is changed: a scene that was forgotten in the list was lost with its voices. With `back` it takes an earlier change back (below) |
 | `story_voice` | Make the voices that are missing, or speak lines again. The only one that costs credits (above) |
-
+| `story_cast` | Who speaks with which voice, how, and what another one would take; look through the voices by words; give somebody another voice or another way to speak, for this story. Makes no audio |
 | `story_listen` | Hear a scene or some of its lines, ask something about them, or compare two takes of a line. Only for a model that understands audio (below). Changes nothing |
 
 They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
@@ -131,7 +142,7 @@ Which model hears well enough is not said by its provider: `python -m backend.ll
 
 ## Taking something back
 
-Under an answer that changed the story stands a line that says what it changed: the scenes, the notes, the title. A tap on one shows it on the page. **Undo** takes all of it back at once, **Bring back** undoes that. The builder can do the same (`story_change` with `back`; `story_read` lists the last changes with their numbers). New messages of the chat that were added are such a change too, for the builder: no answer stands above them, so the page has no line for them.
+Under an answer that changed the story stands a line that says what it changed: the scenes, the voices of the cast, the notes, the title. A tap on one shows it on the page. **Undo** takes all of it back at once, **Bring back** undoes that. The builder can do the same (`story_change` with `back`; `story_read` lists the last changes with their numbers). New messages of the chat that were added are such a change too, for the builder: no answer stands above them, so the page has no line for them.
 
 It lives in `backend/services/story/versions.py`, table `story_versions`, one row per answer that changed something:
 
@@ -182,6 +193,12 @@ Only for the conversation's owner, 403 for guests. All under `/api/story/{conver
 | `DELETE /mark/{id}` | Take a mark away |
 | `GET /scene/{id}/source` | The messages it is from |
 | `GET /scene/{id}/audio` | The MP3 |
+| `GET /cast` | Who speaks, with which voice, and the voices there are |
+| `PATCH /cast` | `{name, voice, manner}`: another voice, or how they speak. Answers with the story. 404 `unknown_name` or `unknown_voice` |
+| `DELETE /cast` | The agent's voices again |
+| `GET /cast/price` | `?name=&voice=`: what that would take. Without both: the way back to the agent's voices |
+| `POST /cast/trial` | `{scene, line, voice}`: the line with this voice, an MP3. It costs what the line does |
+| `GET /voice/{voice}/sample` | The service's sample of a voice, an MP3 |
 | `GET /credits` | What is left at the voice service (admins) |
 | `POST /builder` | The builder's chat, made with the first call |
 
@@ -191,7 +208,7 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 
 ## Browser
 
-`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, `StoryChangeComponent` for what an answer changed and `StoryProposalComponent` for the voices it wants to have made), and the start dialog. What a line, the player and the builder ask of the page goes through `StoryHost`. `StoryOpenerService` is what the conversation's menu calls.
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the cast (`StoryCastComponent`, with the dialog `StoryVoiceDialogComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, `StoryChangeComponent` for what an answer changed and `StoryProposalComponent` for the voices it wants to have made), and the start dialog. What a line, the player and the builder ask of the page goes through `StoryHost`. `StoryOpenerService` is what the conversation's menu calls.
 
 The scenes stand where a chat has its messages, in the same column and on the same frosted cards when there is a background image (`--story-card`), under a head bar with the title and the steps. The builder is a side chat like the main chat's ([side_chats.md](side_chats.md)): the same stylesheet, messages (`ChatUiMessageComponent`, with `StoryBuilderComponent` as their `MessageHost`), composer and picker, and the same edge to change its width (`PanelEdgeComponent`, one width for all panels of a device). It is beside the story from 769 pixels on, where it can be closed (kept on the device), else a sheet with a button.
 
@@ -208,11 +225,11 @@ The joints of that scene are at −61 dB or quieter, and the new lines as loud a
 
 ## Tests
 
-`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. With names behind it only those tests run, so two halves can run at the same time (`--database` for the second). The browser's side: `story.component.spec.ts`, `story-scene.component.spec.ts`, `story-builder.component.spec.ts`, `story-listen.component.spec.ts`, `story-line.component.spec.ts`, `story-marks.spec.ts`, `story-places.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
+`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. With names behind it only those tests run, so two halves can run at the same time (`--database` for the second). The browser's side: `story.component.spec.ts`, `story-scene.component.spec.ts`, `story-builder.component.spec.ts`, `story-listen.component.spec.ts`, `story-line.component.spec.ts`, `story-marks.spec.ts`, `story-places.spec.ts`, `story-cast.component.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
 
 ## Not built
 
-- What the agent beside the story should be able to do next (change voices, work from start to finish): designed and decided in [story_agent.md](story_agent.md).
+- What the agent beside the story should be able to do next (work from start to finish): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

@@ -18,7 +18,7 @@
       <ol class="story-steps" [attr.aria-label]="'story.steps.title' | translate">
         @for (step of steps; track step.label; let i = $index) {
           <li [class]="'is-' + step.state" [attr.aria-current]="step.state === 'now' ? 'step' : null">
-            <button type="button" (click)="showScenes(step.label === 'notes')">
+            <button type="button" (click)="showScenes(step.label === 'notes' ? 'notes' : null)">
               <span aria-hidden="true">{{ step.state === 'done' ? '✓' : i + 1 }}</span>
               <b>{{ 'story.steps.' + step.label | translate }} {{ step.count }}</b>
             </button>
@@ -136,7 +136,7 @@
           }
 
           @if (story.scenes.length) {
-            <article class="story-notes">
+            <article class="story-notes story-card-notes">
               <button type="button" class="story-notes-row" (click)="notesOpen = !notesOpen" [attr.aria-expanded]="notesOpen" [disabled]="!story.notes && !story.error">
                 <mat-icon aria-hidden="true">auto_stories</mat-icon>
                 <span>
@@ -167,6 +167,21 @@
                 </div>
               }
             </article>
+            @if (story.hasVoices) {
+              <article class="story-notes story-card-voices">
+                <button type="button" class="story-notes-row" (click)="castOpen = !castOpen" [attr.aria-expanded]="castOpen">
+                  <mat-icon aria-hidden="true">record_voice_over</mat-icon>
+                  <span>
+                    <strong>{{ 'story.cast.title' | translate }}</strong>
+                    <span>{{ speakers }}</span>
+                  </span>
+                  <mat-icon aria-hidden="true">{{ castOpen ? 'expand_less' : 'expand_more' }}</mat-icon>
+                </button>
+                @if (castOpen) {
+                  <app-story-cast [story]="story" [busy]="busy" (changed)="recast($event)" (forgotten)="forgetCast()"></app-story-cast>
+                }
+              </article>
+            }
           }
 
           <section class="story-scenes" [attr.aria-label]="'story.steps.scenes' | translate">

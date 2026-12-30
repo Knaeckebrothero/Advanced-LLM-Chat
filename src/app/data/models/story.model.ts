@@ -1,4 +1,5 @@
 import { IConversationSelection } from './catalog.model';
+import { ISpeechVoice } from './speech.model';
 
 /** A chat retold as an audio play, scene by scene (docs/stories.md, backend/api/stories.py). */
 
@@ -66,7 +67,7 @@ export interface IChangedScene {
 /** What was changed since a change, and has to be asked about before that is taken back. */
 export interface IStorySince {
   scenes: string[];  // Their titles
-  texts: ('title' | 'notes')[];
+  texts: ('title' | 'notes' | 'speech')[];  // speech: the voices
   all: boolean;  // It is everything the change made: keeping it leaves nothing to go back
   whole: boolean;  // Scenes came or went since as well: all of the story goes back, or nothing
 }
@@ -78,6 +79,7 @@ export interface IStoryChange {
   takenBack: boolean;
   title: boolean;
   notes: boolean;
+  voices: string[];  // Who speaks with another voice, or in another way
   scenes: IChangedScene[];
   since: IStorySince;
 }
@@ -161,7 +163,43 @@ export interface IStory {
   seconds: number;  // Of what is ready
   changes: IStoryChange[];  // Oldest first
   marks: IStoryMark[];  // Oldest first, one per line
+  castVersion: string;  // Changes with who speaks and their voices (IStoryCast)
   version: string;
+}
+
+/** Somebody who speaks in the story. */
+export interface IStoryCastMember {
+  name: string;
+  role: 'narrator' | 'player' | 'character';
+  voice: string;  // A voice's id
+  manner?: string | null;  // How they speak, for who writes the scenes
+  chosen: boolean;  // For this story, and not by its agent
+  scenes: number[];  // The numbers of the scenes they speak in
+  lines: number;
+  trial: { scene: number; line: number; text: string };  // What a voice for them can be tried with
+}
+
+/** Who speaks in the story with which voice, and the voices to pick from. */
+export interface IStoryCast {
+  version: string;  // IStory.castVersion
+  provider: string;  // The voice service's name
+  characters: IStoryCastMember[];  // The narrator first, then who says most
+  voices: ISpeechVoice[];
+  own: boolean;  // The story has voices of its own, and not its agent's
+}
+
+export interface IStoryCastChange {
+  name: string;
+  voice?: string;
+  manner?: string;  // '' for none
+}
+
+/** What has to be spoken anew with another voice. */
+export interface IStoryVoicePrice {
+  characters: number;
+  scenes: number;  // In how many of them
+  seconds: number;
+  credits?: number | null;
 }
 
 /** 'free' retells the chat, 'close' keeps what is said. */

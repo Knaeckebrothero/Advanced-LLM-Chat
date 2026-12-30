@@ -1,0 +1,52 @@
+@if (cast) {
+  <ul class="cast">
+    @for (member of cast.characters; track member.name) {
+      @let voice = voiceOf(member);
+      <li>
+        <button type="button" class="cast-who" [class]="'speaker-' + colorOf(member)" [disabled]="busy" (click)="pick(member)"
+          [title]="'story.cast.change' | translate">
+          <span class="cast-name">
+            <strong>{{ member.role === 'narrator' ? ('speech.narrator' | translate) : member.name }}</strong>
+            @if (member.role === 'player') {
+              <small>{{ 'story.cast.player' | translate }}</small>
+            }
+          </span>
+          <span class="cast-voice">
+            @if (voice) {
+              @let known = nameOf(voice);
+              {{ known.name }}
+              <small>{{ known.about }}</small>
+            } @else {
+              {{ 'story.cast.gone' | translate }}
+            }
+            @if (member.chosen) {
+              <small>{{ 'story.cast.chosen' | translate }}</small>
+            }
+          </span>
+          <mat-icon aria-hidden="true">chevron_right</mat-icon>
+        </button>
+        <button mat-icon-button type="button" [disabled]="!voice" (click)="playSample(member)"
+          [title]="(sampler.current === member.voice ? 'speech.agent.stopSample' : 'speech.agent.sample') | translate"
+          [attr.aria-label]="((sampler.current === member.voice ? 'speech.agent.stopSample' : 'speech.agent.sample') | translate) + ': ' + (voice?.name ?? '')">
+          @if (sampler.current === member.voice && sampler.loading) {
+            <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
+          } @else {
+            <mat-icon>{{ sampler.current === member.voice ? 'stop' : 'volume_up' }}</mat-icon>
+          }
+        </button>
+      </li>
+    } @empty {
+      <li class="cast-none">{{ 'story.cast.nobody' | translate }}</li>
+    }
+  </ul>
+  @if (cast.own) {
+    <button mat-stroked-button type="button" class="cast-forget" [disabled]="busy" (click)="forgotten.emit()">
+      {{ (agentsCredits ? 'story.cast.agentsFor' : 'story.cast.agents') | translate: { credits: agentsCredits } }}
+    </button>
+  }
+} @else if (!error) {
+  <mat-spinner diameter="24" strokeWidth="3"></mat-spinner>
+}
+@if (error) {
+  <p role="alert">{{ 'story.failed' | translate: { error } }}</p>
+}

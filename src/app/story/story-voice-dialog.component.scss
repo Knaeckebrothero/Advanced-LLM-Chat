@@ -1,0 +1,206 @@
+.voices.mat-mdc-dialog-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(72vh, 640px);
+}
+
+.voices-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  input {
+    flex: 1 1 280px; // On a phone in a row of its own
+    min-width: 0;
+  }
+
+  button {
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--theme-border);
+    border-radius: 20px;
+    background: transparent;
+    color: var(--theme-text);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+
+    &.is-on {
+      border-color: var(--theme-primary);
+      background: var(--theme-row-selected);
+      font-weight: 600;
+    }
+  }
+}
+
+input,
+textarea {
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-input-bg);
+  color: var(--theme-text);
+  font: 400 16px/1.5 Roboto, sans-serif; // Below 16px iOS zooms in
+}
+
+:is(input, textarea, .voice, .voices-find button):focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: -1px;
+}
+
+.voices-list {
+  flex: none;
+  height: clamp(170px, 32vh, 320px);
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--theme-border);
+  border-radius: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    border-radius: 10px;
+
+    &.is-picked {
+      background: var(--theme-row-selected);
+    }
+  }
+
+  li > button:last-child {
+    flex: none;
+    color: var(--theme-text-secondary);
+  }
+
+  .voices-none {
+    padding: 14px;
+    font-size: 14px;
+    color: var(--theme-text-secondary);
+  }
+}
+
+.voice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 4px 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--theme-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  mat-icon {
+    flex: none;
+    color: var(--theme-text-secondary);
+  }
+
+  [aria-checked='true'] > mat-icon,
+  .is-picked & mat-icon {
+    color: var(--theme-primary);
+  }
+
+  > span {
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--theme-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--theme-text);
+  }
+
+  em {
+    margin-inline-start: 6px;
+    font-style: normal;
+    font-weight: 600;
+    color: var(--theme-text);
+  }
+}
+
+.voices-trial {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+
+  q {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--theme-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  button {
+    min-height: 40px;
+    height: auto;
+    padding-block: 8px;
+    text-align: start;
+    --mdc-outlined-button-label-text-color: var(--theme-text);
+  }
+
+  mat-icon {
+    flex: none;
+  }
+}
+
+.voices-manner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  textarea {
+    width: 100%;
+    resize: vertical;
+  }
+
+  small {
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--theme-text-secondary);
+  }
+}
+
+// Always in view, above the buttons
+.voices-takes {
+  padding: 0 24px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--theme-text);
+
+  p {
+    margin: 10px 0 0;
+  }
+
+  .voices-error {
+    color: var(--theme-danger, #d32f2f);
+  }
+}
+
+mat-dialog-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+mat-spinner ::ng-deep circle {
+  stroke: var(--theme-primary);
+}
