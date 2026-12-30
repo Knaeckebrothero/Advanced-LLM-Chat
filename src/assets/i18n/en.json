@@ -1313,6 +1313,43 @@
       "failed": "It couldn't be spoken again. The take before stays.",
       "refusedBefore": "The voice service refused this line before. It takes it with other words or another voice."
     },
+    "line": {
+      "menu": "What to do with this line",
+      "edit": "Edit",
+      "ask": "Ask",
+      "title": "Scene {{scene}}, line {{line}}",
+      "hint": "Words in [square brackets] say how it is spoken and are not read out.",
+      "saveAndSpeak": "Save and speak",
+      "saveAndSpeakFor": "Save and speak, about {{credits}} credits"
+    },
+    "mark": {
+      "set": "Mark",
+      "remove": "Unmark",
+      "hint": "Mark the line you hear. It plays on.",
+      "marked": "Marked",
+      "of": "Marked: “{{words}}”",
+      "before": "I mean the line before",
+      "after": "I mean the line after",
+      "why": "What is wrong?",
+      "loud": "Too loud",
+      "quiet": "Too quiet",
+      "voice": "Wrong voice",
+      "tone": "Wrong tone",
+      "words": "Wrong words",
+      "one": "1 mark",
+      "some": "{{count}} marks",
+      "list": "Your marks",
+      "give": "Give to the builder",
+      "goThrough": "Go through my marks.",
+      "newTake": "New take",
+      "newText": "New text"
+    },
+    "place": {
+      "scene": "Scene {{number}}",
+      "line": "Scene {{number}}, line {{line}}",
+      "leave": "The message is not about this place",
+      "gone": "This place isn't in the story any more."
+    },
     "proposal": {
       "title": "Make these voices?",
       "scene": "Scene {{scenes}}",

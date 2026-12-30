@@ -34,6 +34,9 @@ export type FileFinder = (reference: string) => IFileRef | null | undefined;
 /** Where a link to a placed file points (in a table, where the file itself has no room). */
 export const FILE_LINK = '#file:';
 
+/** What a link of a story's builder begins with, before "3:14" for scene 3, line 14 (docs/stories.md). */
+export const STORY_LINK = '#story:';
+
 const FILE_ID_RE = /^file_\d+_[0-9a-f]+$/;
 // ![[target]], ![[target|size]] or ![text](address "title"); the address may have spaces and (brackets)
 const PLACED_RE = /!\[\[([^[\]|\n]+)(?:\|[^[\]\n]*)?\]\]|!\[((?:[^[\]\\\n]|\\.|\[[^[\]\n]*\])*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)/g;

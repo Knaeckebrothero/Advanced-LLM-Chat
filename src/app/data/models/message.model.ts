@@ -7,6 +7,7 @@
 
 import { IFilePreview } from './file.model';
 import { IMessageUsage } from './catalog.model';
+import { IMessageStory } from './story.model';
 
 // ============================================================================
 // Core Types
@@ -40,6 +41,8 @@ export interface IMessageMetadata {
   syncStatus?: SyncStatus;
   // An answer with other versions (docs/answer_versions.md); null or missing for one without
   alternatives?: IAnswerAlternatives | null;
+  // In the chat with a story's builder: what the message points at in the story
+  story?: IMessageStory | null;
 }
 
 /** Which version of an answer is shown (1 for the first) and how many there are. */

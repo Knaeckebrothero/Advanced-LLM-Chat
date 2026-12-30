@@ -32,7 +32,7 @@ import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/model
 import { IChatSearchResult } from '../data/models/chat-search.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
 import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
-import { IStory, IStoryBuilder, IStorySceneChange, IStorySource, IStorySpeakAgain, IStoryStart } from '../data/models/story.model';
+import { IStory, IStoryBuilder, IStoryMarkLine, IStoryPlace, IStorySceneChange, IStorySource, IStorySpeakAgain, IStoryStart } from '../data/models/story.model';
 import {
   IKBFile,
   IKBMemory,
@@ -263,12 +263,18 @@ export class ApiService {
     );
   }
 
-  /** Store a message on the server. Returns the id and time (seconds) the server gave it. */
-  async sendMessage(message: Message): Promise<{ id: number, time: number }> {
+  /**
+   * Store a message on the server. Returns the id and time (seconds) the server gave it.
+   * @param storyPlace To the builder of a story: the place in it the message is about.
+   */
+  async sendMessage(message: Message, storyPlace?: IStoryPlace | null): Promise<{ id: number, time: number }> {
     const endpoint = `${this.baseUrl}/api/message/send`;
 
     // Use the new toApiSend method which handles all message types
-    const body = message.toApiSend();
+    const body = {
+      ...message.toApiSend(),
+      ...(storyPlace && { storyPlace: { ...storyPlace, marks: !!storyPlace.marks } })
+    };
 
     try {
       const response = await lastValueFrom(
@@ -845,6 +851,15 @@ export class ApiService {
     return lastValueFrom(
       this.http.post<IStory>(this.storyUrl(conversationId, `/scene/${sceneId}/again`), again, this.getHttpOptions())
     );
+  }
+
+  /** Mark a line that isn't right, or change a mark; 409 if no line says that any more. */
+  async markStoryLine(conversationId: string, mark: IStoryMarkLine): Promise<IStory> {
+    return lastValueFrom(this.http.post<IStory>(this.storyUrl(conversationId, '/mark'), mark, this.getHttpOptions()));
+  }
+
+  async removeStoryMark(conversationId: string, id: number): Promise<IStory> {
+    return lastValueFrom(this.http.delete<IStory>(this.storyUrl(conversationId, `/mark/${id}`), this.getHttpOptions()));
   }
 
   /** Say yes or no to the voices the builder wants made (IStoryProposal); 409 if that isn't asked any more. */

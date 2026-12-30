@@ -160,6 +160,27 @@ class AgentContent(BaseModel):
     error: Optional[str] = None
 
 
+class StoryPlace(BaseModel):
+    """
+    In the chat with a story's builder: the place in the story a message is about
+    (docs/stories.md, "Marks and places").
+
+    :ivar scene: The scene's id, None if only the marks are given.
+    :ivar line: Its line as the page shows it, from 0; None for the whole scene.
+    :ivar text: The line's words there ("Mara: [dry] Ninety steps."), which find it in a script
+        that was changed.
+    :ivar how: It is heard ('playing'), the user stopped there ('paused'), or asks about it
+        ('asked').
+    :ivar marks: The lines the user marked go with the message.
+    """
+
+    scene: Optional[int] = None
+    line: Optional[int] = None
+    text: Optional[str] = None
+    how: Literal["playing", "paused", "asked"] = "asked"
+    marks: bool = False
+
+
 class ApiMessageSend(BaseModel):
     """
     Represents a message being sent via the API.
@@ -191,6 +212,8 @@ class ApiMessageSend(BaseModel):
     :type lastModified: Optional[int]
     :ivar attachments: Optional list of file attachments (frontend sends at top level).
     :type attachments: Optional[List[dict]]
+    :ivar storyPlace: Only to the builder of a story: the place in it the message is about.
+    :type storyPlace: Optional[StoryPlace]
     """
 
     conversationId: str  # Now using UUID
@@ -203,6 +226,7 @@ class ApiMessageSend(BaseModel):
     version: Optional[int] = 1
     lastModified: Optional[int] = None
     attachments: Optional[List[dict]] = None  # Frontend sends attachments at top level
+    storyPlace: Optional[StoryPlace] = None
 
 
 class ApiMessageGenerate(BaseModel):
@@ -413,6 +437,9 @@ class MessageResponse(BaseModel):
     # there are with it; None for one without
     alternativePosition: Optional[int] = None
     alternativeCount: Optional[int] = None
+    # In the chat with a story's builder (docs/stories.md, "Marks and places"): {"place": ...}, what a
+    # message of the user is about, or {"links": [...]}, where those of an answer lead
+    story: Optional[dict] = None
 
 
 class SendAndGenerateResponse(BaseModel):

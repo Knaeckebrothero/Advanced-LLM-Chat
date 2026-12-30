@@ -12,9 +12,19 @@
     </button>
   </header>
 
+  <!-- On a phone it lies over the player -->
+  @if (!page.wide) {
+    <app-story-heard [story]="story"></app-story-heard>
+  }
+
   <div class="side-panel__body" #talk (scroll)="onScroll()">
     <div class="side-panel__messages">
       @for (message of messages; track message.id; let last = $last) {
+        @if (message.story?.place; as about) {
+          <button type="button" class="builder-about" [disabled]="!about.scene" (click)="showPlace(about)">
+            <app-story-place [place]="about"></app-story-place>
+          </button>
+        }
         <app-chat-ui-message [message]="message" [isLastAiMessage]="last"></app-chat-ui-message>
         @if (changeOf(message); as change) {
           <app-story-change [change]="change" [story]="story" [busy]="busy || turning"
@@ -39,7 +49,15 @@
     @if (transcribing) {
       <p class="side-panel__transcribing" role="status">{{ 'sideChat.transcribing' | translate }}</p>
     }
-    <app-chat-ui-inputfield [ownDrops]="true" placeholderKey="story.builder.placeholder" [externalFiles]="pendingFiles"
+    @if (place; as about) {
+      <div class="builder-place">
+        <app-story-place [place]="about"></app-story-place>
+        <button type="button" (click)="leavePlace()" [title]="'story.place.leave' | translate" [attr.aria-label]="'story.place.leave' | translate">
+          <mat-icon>close</mat-icon>
+        </button>
+      </div>
+    }
+    <app-chat-ui-inputfield (focusin)="onFocus($event)" [ownDrops]="true" placeholderKey="story.builder.placeholder" [externalFiles]="pendingFiles"
       [isMobile]="uiState.isMobile" [isStreaming]="isStreaming" [busy]="busy" (messageSent)="onMessageSent($event)"
       (filesSelected)="onFilesSelected($event)" (stopRequested)="chat?.stop()">
       @if (chat) {

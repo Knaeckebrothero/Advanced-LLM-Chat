@@ -37,4 +37,7 @@ export abstract class MessageHost {
   abstract resendMessage(messageId: number): Promise<void>;
   abstract regenerateMessage(message: Message, modelId?: number): void;
   abstract rateMessage(message: Message, rating: number | null): void;
+
+  /** Follow a link of an answer to a place in a story, "3:14", or play from there (only a story's builder has them). */
+  followStoryLink?(message: Message, link: string, play: boolean): void;
 }

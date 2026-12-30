@@ -66,6 +66,8 @@
     --theme-tier-trusted-bg: #{map.get($theme-map, 'tier-trusted-bg')};
     --theme-tier-untrusted: #{map.get($theme-map, 'tier-untrusted')};
     --theme-tier-untrusted-bg: #{map.get($theme-map, 'tier-untrusted-bg')};
+    --theme-mark: #{map.get($theme-map, 'mark')};
+    --theme-mark-contrast: #{map.get($theme-map, 'mark-contrast')};
 
     // Apply base background and text color to the body
     background-color: var(--theme-background);

@@ -1313,6 +1313,43 @@
       "failed": "Das hat nicht geklappt. Die Aufnahme von vorher bleibt.",
       "refusedBefore": "Der Sprachdienst hat diese Zeile schon einmal abgelehnt. Mit anderen Worten oder einer anderen Stimme nimmt er sie."
     },
+    "line": {
+      "menu": "Was mit dieser Zeile geschehen soll",
+      "edit": "Ändern",
+      "ask": "Fragen",
+      "title": "Szene {{scene}}, Zeile {{line}}",
+      "hint": "Wörter in [eckigen Klammern] sagen, wie sie gesprochen wird, und werden nicht vorgelesen.",
+      "saveAndSpeak": "Speichern und sprechen",
+      "saveAndSpeakFor": "Speichern und sprechen, etwa {{credits}} Credits"
+    },
+    "mark": {
+      "set": "Markieren",
+      "remove": "Markierung entfernen",
+      "hint": "Die Zeile markieren, die du hörst. Es läuft weiter.",
+      "marked": "Markiert",
+      "of": "Markiert: „{{words}}“",
+      "before": "Ich meine die Zeile davor",
+      "after": "Ich meine die Zeile danach",
+      "why": "Was stimmt nicht?",
+      "loud": "Zu laut",
+      "quiet": "Zu leise",
+      "voice": "Falsche Stimme",
+      "tone": "Falscher Ton",
+      "words": "Falsche Wörter",
+      "one": "1 Markierung",
+      "some": "{{count}} Markierungen",
+      "list": "Deine Markierungen",
+      "give": "An die Regie geben",
+      "goThrough": "Geh meine Markierungen durch.",
+      "newTake": "Neue Aufnahme",
+      "newText": "Neuer Text"
+    },
+    "place": {
+      "scene": "Szene {{number}}",
+      "line": "Szene {{number}}, Zeile {{line}}",
+      "leave": "Die Nachricht meint nicht diese Stelle",
+      "gone": "Diese Stelle gibt es in der Geschichte nicht mehr."
+    },
     "proposal": {
       "title": "Diese Stimmen erstellen?",
       "scene": "Szene {{scenes}}",

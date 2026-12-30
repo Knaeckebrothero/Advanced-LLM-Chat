@@ -445,11 +445,13 @@ CREATE TABLE IF NOT EXISTS stories (
     error_detail TEXT,
     agent_spent INTEGER,                 -- credits the builder spent since the user last said yes to a proposal, NULL = none
     proposal JSONB,                      -- voices the builder wants made and may not without a yes, or what the user said to that
+    known JSONB,                         -- the story as the builder knows it since its last answer, to tell it what changed (told.py)
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS agent_spent INTEGER;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS proposal JSONB;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS known JSONB;
 CREATE TABLE IF NOT EXISTS story_scenes (
     id SERIAL PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,
@@ -524,6 +526,24 @@ CREATE TABLE IF NOT EXISTS message_story_notes (
     message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     note TEXT NOT NULL                   -- as the model got it, at the start of the message
+);
+-- The lines the user marked while listening (backend/services/story/marks.py)
+CREATE TABLE IF NOT EXISTS story_marks (
+    id SERIAL PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,
+    scene_id INTEGER NOT NULL REFERENCES story_scenes(id) ON DELETE CASCADE,
+    line INTEGER NOT NULL,               -- its number then, from 0
+    text TEXT NOT NULL,                  -- its words then, which find it in a changed script
+    take TEXT,                           -- when the audio of it was made that was heard, NULL = it had none
+    reason TEXT,                         -- 'loud' | 'quiet' | 'voice' | 'tone' | 'words', NULL = none said
+    made_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_story_marks_conversation ON story_marks(conversation_id, id);
+-- In the chat with the builder: the place in the story a message is about, or where an answer's links lead
+CREATE TABLE IF NOT EXISTS message_story_places (
+    message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    place JSONB NOT NULL                 -- {"place": {...}} of the user's, {"links": [...]} of an answer
 );
 
 -- name: add_model_price_columns

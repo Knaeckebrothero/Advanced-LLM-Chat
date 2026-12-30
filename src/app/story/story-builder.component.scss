@@ -6,3 +6,68 @@
   overflow-wrap: anywhere;
   color: var(--theme-tier-untrusted);
 }
+
+// What the next message is about, above the composer
+.builder-place {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 8px;
+  padding-inline-start: 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 18px;
+  background: var(--theme-background);
+
+  app-story-place {
+    color: var(--theme-text);
+  }
+
+  button {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    color: var(--theme-text-secondary);
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--theme-primary);
+      outline-offset: -2px;
+    }
+  }
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+}
+
+// And what a message was about, above its bubble
+.builder-about {
+  display: flex;
+  margin: 8px 0 -4px auto;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+  }
+
+  @media (hover: hover) {
+    &:hover:not(:disabled) app-story-place {
+      color: var(--theme-text);
+    }
+  }
+}

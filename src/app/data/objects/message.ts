@@ -154,6 +154,8 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
   get rating() { return this.metadata.rating; }
   /** The versions of an answer (docs/answer_versions.md), null for a message without others. */
   get alternatives() { return this.metadata.alternatives ?? null; }
+  /** What a message in the chat with a story's builder points at, null for any other. */
+  get story() { return this.metadata.story ?? null; }
 
   // Setters for metadata (maintaining compatibility with existing code)
   set id(newId: number) { this.metadata.id = newId; }
@@ -249,7 +251,8 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
       version: data.version || 1,
       lastModified: data.lastModified || data.time,
       rating: data.rating !== undefined ? data.rating : null,
-      alternatives: Message.readAlternatives(data.alternativePosition, data.alternativeCount)
+      alternatives: Message.readAlternatives(data.alternativePosition, data.alternativeCount),
+      ...(data.story && { story: data.story })
     };
 
     if (data.type === 'agent') {

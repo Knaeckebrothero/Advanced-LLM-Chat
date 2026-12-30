@@ -841,13 +841,16 @@ def format_messages_for_client(messages_data: List[dict]) -> None:
     Turn stored message rows into what the frontend expects, in place: an agent message's
     columns become steps, finalResponse, status, error and its model, a text message
     stored as JSON becomes its text and its attachments. An answer with other versions gets
-    the place of the one shown and their number (docs/answer_versions.md).
+    the place of the one shown and their number (docs/answer_versions.md). In the chat with a
+    story's builder they get what they point at in the story.
     """
     with_versions = [
         msg["id"] for msg in messages_data if msg.get("alternative_position")
     ]
     counts = db.get_alternative_counts(with_versions) if with_versions else {}
+    places = db.get_story_places([msg["id"] for msg in messages_data])
     for msg in messages_data:
+        msg["story"] = places.get(msg["id"])
         position = msg.pop("alternative_position", None)
         others = counts.get(msg["id"], 0)
         msg["alternativePosition"] = position if others else None
