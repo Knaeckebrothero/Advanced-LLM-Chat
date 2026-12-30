@@ -69,6 +69,7 @@ import { ModelCapabilitiesComponent } from './model-capabilities.component';
           @if (variant === 'field') {
             <app-model-capabilities [supportsTools]="selectedModel.supportsTools"
                                     [supportsVision]="selectedModel.supportsVision"
+                                    [supportsAudio]="!!selectedModel.supportsAudio"
                                     [reasoning]="selectedModel.reasoning"></app-model-capabilities>
           }
         } @else {
@@ -114,6 +115,7 @@ import { ModelCapabilitiesComponent } from './model-capabilities.component';
                 <app-privacy-badge [tier]="model.privacyTier"></app-privacy-badge>
                 <app-model-capabilities [supportsTools]="model.supportsTools"
                                         [supportsVision]="model.supportsVision"
+                                        [supportsAudio]="!!model.supportsAudio"
                                         [reasoning]="model.reasoning"
                                         [slots]="true"></app-model-capabilities>
                 <mat-icon class="model-option-check" [class.model-option-check--off]="model.id !== selectedId"

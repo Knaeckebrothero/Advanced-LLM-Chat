@@ -47,6 +47,10 @@
     <div class="toggle-grid">
       <mat-slide-toggle formControlName="supportsTools">{{ 'catalog.capability.tools' | translate }}</mat-slide-toggle>
       <mat-slide-toggle formControlName="supportsVision">{{ 'catalog.capability.vision' | translate }}</mat-slide-toggle>
+      <div class="toggle-with-hint">
+        <mat-slide-toggle formControlName="supportsAudio">{{ 'catalog.capability.audio' | translate }}</mat-slide-toggle>
+        <p class="toggle-hint">{{ 'catalog.admin.models.audioHint' | translate }}</p>
+      </div>
     </div>
 
     <!-- What the model gets of images (backend/llm/images.py): only for a model that sees them -->

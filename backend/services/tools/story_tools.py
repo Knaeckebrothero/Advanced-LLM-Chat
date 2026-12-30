@@ -8,13 +8,14 @@ The scenes have the numbers the page shows, from 1. Writing and voices are made 
 
 import asyncio
 import time
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from backend.database import db
 from backend.llm.tools import Tool, ToolError, ToolInputError
+from backend.llm.types import ModelConfig
 from backend.services import answer_runs
 from backend.services.speech.script import parse_script
-from backend.services.story import budget, prompts, runs, versions, voices
+from backend.services.story import budget, listen, prompts, runs, versions, voices
 from backend.services.story import state as states
 from backend.services.story.transcript import Transcript
 from backend.services.story.transcript import bounds as places
@@ -59,11 +60,16 @@ def _name(line: dict) -> tuple[int, int]:
 
 
 def story_tools(
-    conversation_id: str, user: dict, answer_id: Optional[int] = None
+    conversation_id: str,
+    user: dict,
+    answer_id: Optional[int] = None,
+    config: Optional[ModelConfig] = None,
 ) -> list[Tool]:
     """
     The builder's tools, bound to the story of a conversation and to its user, for one answer.
 
+    :param config: The model that answers. It gets story_listen if it understands audio: nobody but the
+        model the user picked for the chat hears the story.
     :param answer_id: The id of the answer that is written, under which its changes can be taken back.
     """
     version: Optional[int] = None
@@ -603,8 +609,164 @@ def story_tools(
             else "The new take plays now."
         )
 
+    def sound_of(scene: dict, line: int, take: int) -> bytes:
+        """What was made of a line, as one of its takes."""
+        part = budget.part_of(scene, line - 1)
+        takes = part["takes"] if part else []
+        if not 1 <= take <= len(takes):
+            raise ToolInputError(
+                f"Line {line} has {'no takes' if not takes else f'the takes 1 to {len(takes)}'}."
+            )
+        path = voices.audio_path(conversation_id, takes[take - 1]["key"])
+        if not path.is_file():
+            raise ToolError("The audio of this take isn't there any more.")
+        return path.read_bytes()
+
+    async def compared(scene: dict, compare: dict) -> str:
+        line, takes = compare.get("line"), compare.get("takes") or []
+        quality = str(compare.get("quality") or "").strip()
+        if not isinstance(line, int) or len(set(takes)) != 2 or not quality:
+            raise ToolInputError(
+                "compare takes a line, two of its takes and a quality."
+            )
+        first, second = takes
+        part = budget.part_of(scene, line - 1)
+        sounds = [sound_of(scene, line, take) for take in (first, second)]
+        said = " ".join(
+            one["text"] for one in scene["lines"][part["first"] : part["last"] + 1]
+        )
+        try:
+            which, clear, why = await listen.compare(config, said, quality, *sounds)
+        except listen.NotHeard as e:
+            return f"Not compared: {listen.why(e.reason)}."
+        if not which:
+            return (
+                f"No difference between take {first} and take {second} of line {line}: neither is {quality} in both "
+                "orders they were heard in. The user has to choose."
+            )
+        winner, other = (first, second) if which == 1 else (second, first)
+        if clear:
+            return f"Take {winner} of line {line} is clearly {quality} than take {other}: {why}."
+        return (
+            f"Take {winner} of line {line} may be slightly {quality} than take {other}: {why}. Such a small difference is "
+            "also heard between takes that are equal, so leave the choice to the user."
+        )
+
+    def numbered(lines: list[int]) -> str:
+        return f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines))}"
+
+    def heard_wrong(scene: dict, line: int, row: dict) -> list[str]:
+        """What isn't as in the script, of a line that was listened to."""
+        words, said = row["words"], []
+        if words and words.lower().startswith("missing"):
+            return ["it isn't spoken"]
+        if words:
+            said.append(f"other words, {words}")
+        if row["voice"]:
+            said.append(
+                f"not in {scene['lines'][line]['speaker']}'s voice: {row['voice']}"
+            )
+        wishes = listen.tags_of(scene["lines"][line]["text"])
+        if not listen.mood_fits(row, wishes):
+            said.append(
+                f"directed as {', '.join(wishes)}, sounds {', '.join(row['mood'])}"
+            )
+        if row["sound"]:
+            said.append(f"the recording: {row['sound']}")
+        return said
+
+    async def hear(
+        scene: int,
+        lines: Optional[list[int]] = None,
+        question: Optional[str] = None,
+        compare: Optional[dict] = None,
+    ) -> str:
+        story = load()
+        target = scene_of(story, scene)
+        if compare:
+            return await compared(target, compare)
+        voiced = [
+            n
+            for part in target["parts"]
+            if part["status"] == "ready"
+            for n in range(part["first"], part["last"] + 1)
+        ]
+        silent = [n for n in lines or [] if n - 1 not in voiced]
+        if silent or not voiced:
+            raise ToolInputError(
+                f"There is no voice yet for {f'the lines {silent}' if silent else 'this scene'}."
+            )
+        wanted = sorted({n - 1 for n in lines}) if lines else voiced
+        row = runs.scene_of(conversation_id, target["id"])
+        if question and question.strip():
+            answers = await listen.answer(
+                config, conversation_id, row, target["lines"], wanted, question.strip()
+            )
+            return "\n".join(f"Lines {which}: {said}" for which, said in answers)
+        heard, not_heard = await listen.check(
+            config, conversation_id, row, target["lines"], wanted
+        )
+        faults = {n: heard_wrong(target, n, heard[n]) for n in sorted(heard)}
+        said = [
+            f"Line {n + 1}: {'; '.join(what)}." for n, what in faults.items() if what
+        ]
+        fine = [n + 1 for n, what in faults.items() if not what]
+        if fine:
+            said.append(
+                f"As in the script, in words, voice and tone, without a gap or a cut word: {numbered(fine)}."
+            )
+        for reason in dict.fromkeys(not_heard.values()):
+            which = [n + 1 for n, why in not_heard.items() if why == reason]
+            said.append(f"Not heard, {listen.why(reason)}: {numbered(which)}.")
+        return "\n".join(said)
+
     number = {"type": "integer", "description": "The scene's number, from 1"}
     numbers = {"type": "array", "items": {"type": "integer"}}
+    listening = Tool(
+        name="story_listen",
+        title="Listen",
+        description=(
+            "Listen to the audio of a scene. Without a question it is compared with the script, line by line: "
+            "missing or other words, a wrong voice, whether it sounds as its tags ask for, gaps and cut words. With "
+            "a question you get what is heard about it. compare says which of two takes of a line is more "
+            "of something. A separate call of your model hears a minute at a time and knows only these lines, not this "
+            "conversation. It changes nothing and costs no credits. What was heard is kept until the audio changes."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "scene": number,
+                "lines": {
+                    **numbers,
+                    "description": "The numbers of the lines, as in story_read; all of them without it",
+                },
+                "question": {
+                    "type": "string",
+                    "description": 'Something that can be heard, asked openly: "How is line 7 spoken?" and not "Is line 7 angry?". Not what could be better: a listener always finds something',
+                },
+                "compare": {
+                    "type": "object",
+                    "description": "On its own, with the scene",
+                    "properties": {
+                        "line": {"type": "integer"},
+                        "takes": {
+                            **numbers,
+                            "description": "The numbers of two takes",
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "quality": {
+                            "type": "string",
+                            "description": 'What one of them may be more: "softer", "more nervous". Not "better"',
+                        },
+                    },
+                    "required": ["line", "takes", "quality"],
+                },
+            },
+            "required": ["scene"],
+        },
+        func=hear,
+    )
     return [
         Tool(
             name="story_read",
@@ -815,6 +977,7 @@ def story_tools(
             },
             func=voice,
         ),
+        *([listening] if config and config.supports_audio else []),
     ]
 
 
@@ -827,6 +990,11 @@ _AGENT_RULES = """
 - What is said about you above still holds, and what you know about the people and places helps. But here you work on the story with the user: don't play it, and don't tell scenes in your answers.
 - The story retells what happened, it isn't part of it: save nothing of it to your memory or knowledge base unless the user asks."""
 
+_HEARS = """- You can listen to the audio with story_listen. Do it when the user asks, when they say that something sounds wrong and you have to find out what or where, and once after a line was spoken again because of a fault that can be heard. Say whether you listened or only read the text.
+- What it reports about words, a wrong voice, whispering, laughing and crying is mostly right. A mood heard as one beside it, such as teasing as amused, is no fault. Whether the acting fits, a scene works or a take is better is for the user to say. Have a line spoken again for a fault you can name or because the user wants it, never because another take might be better."""
+_DEAF = "- You can't hear the audio. If something sounds wrong, the user has to say what it is."
+_OTHERS_HEAR = " If they want you to listen, they can pick a model that can for this chat, below the message field: {models}."
+
 BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is retold as an audio play. It was cut into scenes, notes were written that hold for all of them, each scene was written as a script by another model, and a voice service speaks it. The user sees the story on a page, with this chat beside it, and tells you what should be different.
 
 - Do what the user asks with your tools, then say in a sentence or two what changed. The page shows the scripts, so don't repeat them.
@@ -835,7 +1003,8 @@ BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is reto
 - The chat below is the source. {{player}} is the player's character. Paragraphs are numbered [message.paragraph], which is how story_change names where a scene begins and ends.
 - The story may leave out, merge, reorder and reword what the chat says, dialogue too. It should sound like a story, not like a chat.
 - Voices cost money. Make them when the user asks, or when what they ask for can only be heard with new ones, such as a line of a finished scene that you changed for them. For a large job the app asks the user itself: then end your answer, and don't ask in words as well.
-- You can't hear the audio. If a line sounds wrong, the user has to say what is wrong with it. Then have that line spoken again and not its scene, and change one thing per try: first only another take, then its tag, then its punctuation or length, then its words. After two or three tries say that it doesn't work, and what else they could do.
+{{hearing}}
+- If a line sounds wrong, have that line spoken again and not its scene, and change one thing per try: first only another take, then its tag, then its punctuation or length, then its words. After two or three tries say that it doesn't work, and what else they could do.
 - When the voice service refused something, it doesn't say why, and nothing is sent again by itself. Tell the user, and settle with them what to do: other words that keep the moment, another voice, the narrator leading over it, or leaving it out. Then do that and have it spoken.
 - If a tool says that something failed, tell the user what and why.
 - What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again. A <story-update> at the start of a message is from the app and says what they took back themselves.{{rules}}
@@ -845,17 +1014,29 @@ The chat:
 {{chat}}"""
 
 
-def builder_prompt(conversation_id: str, agent: bool = False) -> str:
+def builder_prompt(
+    conversation_id: str,
+    agent: bool = False,
+    hears: bool = False,
+    listeners: Sequence[str] = (),
+) -> str:
     """
     The builder's system prompt, with the chat the story is from. For an agent the user picked for
     the builder's chat (agent) it is the section after the agent's own prompt.
+
+    :param hears: The model has story_listen.
+    :param listeners: The names of the models that would have it, for one that hasn't.
     """
+    hearing = _HEARS if hears else _DEAF
+    if not hears and listeners:
+        hearing += _OTHERS_HEAR.format(models=", ".join(listeners))
     story = db.get_story(conversation_id)
     player = runs.player_name(story) if story else prompts.PLAYER
     chat = Transcript.load(conversation_id).text(player)
     return (
         BUILDER.replace("{{who}}", _AGENT_BUILDER if agent else _BUILDER)
         .replace("{{rules}}", _AGENT_RULES if agent else "")
+        .replace("{{hearing}}", hearing)
         .replace("{{player}}", player)
         .replace("{{chat}}", chat)
     )

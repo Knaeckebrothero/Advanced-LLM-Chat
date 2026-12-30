@@ -59,6 +59,7 @@ class ModelConfig:
     )
     supports_tools: bool = True
     supports_vision: bool = False
+    supports_audio: bool = False  # understands recordings (a story's story_listen)
     reasoning: str = "none"  # one of REASONING_MODES
     reasoning_passback: bool = False  # send reasoning_content back on assistant messages, in tool loops and later turns
     context_window: Optional[int] = None

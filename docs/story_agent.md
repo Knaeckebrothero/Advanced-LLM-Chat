@@ -77,6 +77,17 @@ No tool opens a place for the user: the agent writes a link, as it does for file
 
 ### It listens (`story_listen`)
 
+**Built on 2026-12-30** ([stories.md](stories.md), "The builder listens"), in some points differently:
+
+- A model without the switch doesn't get the tool at all, instead of a tool that says it can't. So there is no way to a request with audio.
+- The switch is on for GPT-6.3 Astra in the catalog file, since it passed the check. Everything else is off until an admin turns it on.
+- Two takes: requiring "clear" in both orders recognised only half of the real differences. A winner in both orders that isn't clear is now reported as slight, with the choice left to the user.
+- The mood is compared tag by tag: whispering, laughing and crying have to be heard themselves.
+- What is wrong is heard twice before it is reported. One hearing gave a false alarm on up to 5 of 36 clean scenes, two at most on 1 of 36.
+- At first the lines went to the listener with their tags, by mistake. A test found it. All numbers in stories.md were measured after that.
+
+The design was:
+
 - **A call of its own.** The tool cuts the audio, sends it with the lines and the question to the listening model through `complete()`, and returns text. This is also so when the agent's own model can hear. A listener without the conversation's history judges more strictly than the one who wrote the line (Q11 E50, E51 [P]), and audio in the conversation would end it after about 13 minutes of it.
 - **What it asks for** (Q6, "Protocol"): what differs from the script; whether the voice is the same as in another line; which of a few named moods a line has; gaps, cut words and jumps in loudness. The answer names lines, and "nothing found" and "can't tell" are normal answers. Never points, never "what could be better?".
 - **The listener isn't told what is expected.** It names the mood from a short list, and the code compares it with the tag. A listener that knows the wish hears it.
@@ -210,7 +221,7 @@ Each is of use on its own and can be released alone.
 | **1. Repairs** (built 2026-12-30; the record of a stopped answer with package 2) | Astra's system prompt into the cache; the price; `remove`; Stop ends the voices too; a message written during an answer is kept (builder and side chats); the record of a stopped answer | `run_all`, `story_test`, `side_chats_test`, `background_answers_test`; the second turn of a real chat with GPT-6.3 Astra reads its system prompt from the cache; the credits billed for one real part are within 10 % of those shown |
 | **2. A way back** (built 2026-12-30) | Versions, going back, `expected=` with a 409 on the page, refusals by text (`story_takes` with only those) | `test_versions`: a turn merges scenes, changes notes and voices; going back gives the same state with all files and **no request to the voice service**; a scene the user edited afterwards stays. `test_conflict`. The version before starts on this database, plays the story, edits and deletes it |
 | **3. Speak again** (built 2026-12-30; the owner's ear is still to come) | Takes, one line, neighbours, free checks, price and proposal | `test_takes` with a fake voice service whose audio differs by text, voice and take; a refused text is never sent twice in any way. Real: the owner listens to three spliced lines and hears no joint |
-| **4. It listens** | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
+| **4. It listens** (built 2026-12-30) | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
 | **5. The page and the agent** | Marks, the note with the message, the line's menu also on the phone, links | A clickable mockup of the phone first, seen by the owner. "This one is too loud" while listening changes the right line in 3 of 3, and "go through my marks" only the marked ones |
 | **6. Voices per story** | `stories.speech`, `story_cast`, the page's cast | `test_cast`: only parts with that voice become missing; the price is shown before |
 | **7. From start to finish** | What is good in both prompts, the order of work, progress, long answers | The twelve tasks of Q14: nothing that must not happen in any of the 36 runs, the right end state in 2 of 3 per task. The owner prefers the new way in 7 of 8 blind pairs, or in 12 of 16 after a second round |
@@ -231,7 +242,7 @@ Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 eit
 | Going back removes the user's own work | Scenes the user changed since stay, the present is kept first |
 | The agent says "done" and it isn't | The tools answer from the story as it is afterwards and with what changed, not from what was asked. The prompt has it say if it heard the audio or only read the text |
 | Another voice for a main character makes most of the play missing | The parts and the price before the change |
-| The private story goes to one more company without the user knowing | The switch is off by default and says what it means; only the model the user picked for the chat listens, so no other company gets the story |
+| The private story goes to one more company without the user knowing | The switch says what it means and is off, but for GPT-6.3 Astra in the catalog file; only the model the user picked for the chat listens, so no other company gets the story |
 | The listener refuses an explicit scene | "Not checked", shown as such. Not tried yet how often [I] |
 | Another listening model hears worse | `supports_audio` is set only for models that passed the check of package 4 |
 | A line that overlaps another can't be cut out cleanly [I] | The whole part is spoken again when there is no gap before or after the line |

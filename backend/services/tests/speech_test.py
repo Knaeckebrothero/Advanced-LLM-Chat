@@ -1294,6 +1294,8 @@ def main() -> int:
     app, db = backend_app, database
     migrate_schema(db.engine, logging.getLogger("speech-test"))
     db.init_tables()
+    with db.connection() as conn:  # The guest's logins of earlier runs count for hours
+        conn.exec_driver_sql("DELETE FROM guest_usage")
 
     MP3 = subprocess.run(
         "ffmpeg -loglevel error -f lavfi -i sine=440:duration=1 -b:a 128k -f mp3 -".split(),

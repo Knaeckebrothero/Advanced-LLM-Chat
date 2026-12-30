@@ -9,7 +9,8 @@ where only what changed is spoken again; what the user changes while a model wri
 the model and of the voice service, trying again, leaving out; scenes that are written at the same
 time and joined, also with what the user edits meanwhile, and without a model that does it; the messages since then; the
 builder's chat and its tools; taking back what it changed, also with what was changed since;
-changes at the same moment; texts that were refused; stop, a restart, deleting; only the owner,
+changes at the same moment; texts that were refused; lines that are spoken again, what the
+builder may spend, and the model that listens; stop, a restart, deleting; only the owner,
 no guests.
 
 It creates the database <POSTGRES_DB>_story_test if needed (or --database, whose name must
@@ -22,6 +23,7 @@ Exit code 0 if every check passed.
 
 import argparse
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -32,6 +34,7 @@ import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 from uuid import uuid4
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -1933,6 +1936,260 @@ async def test_what_is_odd():
         assert results[0].count("Line ") == 2, results
 
 
+def listened(body: dict) -> list[list[tuple[str, int]]]:
+    """What is said in the recordings of a request to listen, each line with its take."""
+    return [
+        [
+            (text, take)
+            for text, _, take, begins, ends in base.speech.heard(
+                base64.b64decode(part["input_audio"]["data"])
+            )
+            if ends - begins > 0.15  # Where a tone begins it can be taken for another
+        ]
+        for part in content_of(body)
+        if part["type"] == "input_audio"
+    ]
+
+
+def hears(answer: Callable[[dict], str] | str, finish_reason="stop"):
+    """The model that listens says this."""
+    from backend.llm.tests.fake_openai_server import completion
+
+    def respond(body):
+        assert not body.get("stream") and "tools" not in body, body
+        result = completion(answer(body) if callable(answer) else answer)
+        result["choices"][0]["finish_reason"] = finish_reason
+        return result
+
+    return respond
+
+
+def row(number: int, words="ok", voice="ok", mood="neutral", sound="ok") -> str:
+    return f"{number} | {words} | {voice} | {mood} | {sound}"
+
+
+def test_what_was_heard():
+    """What a listener wrote, and whether it fits the tags."""
+    from backend.services.story import listen
+
+    rows = listen.read_rows(
+        "\n".join(
+            [
+                "line | words | voice | mood | sound",
+                row(1, mood="Dry, ?"),
+                "| 2 | missing | ? | ? | ? |",
+                f"**{row(3, words='?', voice='Mara.')}**",
+                row(9, words="not one of the lines asked for"),
+                "4 | ok | ok",
+            ]
+        ),
+        [0, 1, 2, 3],
+    )
+    assert rows == {
+        0: {"words": None, "voice": None, "mood": ["dry"], "sound": None},
+        1: {"words": "missing", "voice": None, "mood": [], "sound": None},
+        2: {"words": None, "voice": "Mara", "mood": ["neutral"], "sound": None},
+    }, rows
+
+    wishes = listen.tags_of("[low, amused] So. [Long pause] [laughs softly] Well?")
+    assert wishes == ["low", "amused", "laughs softly"], wishes
+    for tags, moods, fits in (
+        (["dry"], ["dry"], True),
+        (["dry"], ["angry"], False),
+        (["laughs softly"], ["laughing"], True),
+        (["amused", "teasing"], ["teasing", "happy"], True),
+        # A whisper isn't there because the fear is
+        (["whispering", "frightened"], ["frightened"], False),
+        (["whispering", "frightened"], ["whispering"], True),
+        (["sobbing"], ["crying", "sad"], True),
+    ):
+        assert listen.as_directed(tags, moods) is fits, (tags, moods)
+
+
+def test_heard_twice():
+    """Only what both hearings have is wrong."""
+    from backend.services.story import listen
+
+    def one(line: str) -> dict:
+        return listen.read_rows(line, [0])[0]
+
+    whisper = ["whispering"]
+    fine, loud = one(row(1, mood="whispering")), one(row(1, mood="angry"))
+    noise = one(row(1, mood="whispering", sound="noise"))
+    assert listen.is_as_written(fine, whisper)
+    assert not listen.is_as_written(loud, whisper)
+    assert not listen.is_as_written(noise, whisper)
+    assert listen.is_as_written(loud, [])  # Nothing was asked for
+    assert listen.in_both(noise, fine, whisper) == fine
+    assert listen.in_both(noise, noise, whisper) == noise
+    assert listen.in_both(loud, fine, whisper) == fine
+    assert listen.in_both(loud, loud, whisper) == loud
+    missing = one(row(1, words="missing"))
+    assert listen.in_both(missing, missing, whisper) == missing
+
+
+async def test_listening():
+    """The builder has a model listen: to the right piece, without a hint what it should hear."""
+    from backend.catalog import service
+    from backend.models.catalog import ModelUpdate
+    from backend.services.story import listen
+
+    def switch(name: str, on: bool) -> None:
+        service.update_model(writer(name), ModelUpdate(supportsAudio=on))
+
+    async with Browser(ADMIN) as browser, may_spend(1000):
+        conversation, _, story = await browser.written()
+        scene = story["scenes"][0]["id"]
+        base.speech.acts = True
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        ask = asker(browser, builder)
+        to_all = calls("story_listen", {"scene": 1})
+
+        def prompt() -> tuple[str, set[str]]:
+            request = base.model.requests[0]
+            return (
+                request["messages"][0]["content"],
+                {tool["function"]["name"] for tool in request["tools"]},
+            )
+
+        # A model that hears nothing has no way to: no tool, and it knows who could
+        await browser.change(conversation, {"id": scene}, script=TALK)
+        await browser.voiced(conversation, scenes=[scene])
+        switch("Small", True)
+        await ask("Listen to it")
+        said, tools = prompt()
+        assert "can't hear the audio" in said and "Small" in said, said[:3000]
+        assert "story_listen" not in tools and "{{" not in said, tools
+        results, _ = await ask("Listen to it", to_all)
+        assert "input_audio" not in str(base.model.requests), results
+
+        # One that does gets the recording and the lines, but not how they should sound
+        switch("Writer", True)
+        found = [
+            row(1, sound="a click"),
+            row(2, mood="angry"),
+            row(3, words='"nineteen" instead of "ninety"', voice="Mara"),
+            row(4, words="missing", voice="?", mood="?", sound="?"),
+            row(5, sound="the last word is cut off"),
+        ]
+        # What is wrong is heard twice, and what is only heard once is let go
+        again = [row(1), *found[1:4], row(5, voice="Alex", sound="cut off")]
+        results, _ = await ask(
+            "Listen to it", to_all, *(hears("\n".join(rows)) for rows in (found, again))
+        )
+        said, tools = prompt()
+        assert "can listen to the audio" in said and "story_listen" in tools, tools
+        assert len(base.model.requests) == 4, base.model.requests
+        request = base.model.requests[1]
+        assert content_of(request) == content_of(base.model.requests[2])
+        assert listened(request) == [[(text, 1) for text in SAID]], listened(request)
+        text = content_of(request)[0]["text"]
+        assert "2. Mara: Ninety steps." in text and "[dry]" not in text, text
+        assert "lines 1 to 5" in text and "Only for context" not in text, text
+        assert re.search(r"commas: angry, crying, dry, happy,", text), text
+        assert results[-1].splitlines() == [
+            "Line 2: directed as dry, sounds angry.",
+            'Line 3: other words, "nineteen" instead of "ninety"; not in Alex\'s voice: Mara.',
+            "Line 4: it isn't spoken.",
+            "Line 5: the recording: the last word is cut off.",
+            results[-1].splitlines()[-1],
+        ], results
+        assert results[-1].endswith("or a cut word: line 1."), results
+        assert not base.speech.requests
+
+        # The same audio isn't listened to twice; one that was changed is, with its lines around it
+        only = calls("story_listen", {"scene": 1, "lines": [2]})
+        results, _ = await ask("And line 2?", only)
+        assert len(base.model.requests) == 2, base.model.requests
+        assert results[-1] == "Line 2: directed as dry, sounds angry.", results
+        await ask("Again", calls("story_voice", {"again": [{"scene": 1, "line": 2}]}))
+        fine = "\n".join(row(n, mood="dry") for n in range(1, 6))
+        results, _ = await ask("Better?", only, hears(fine))
+        takes = [take for _, take in listened(base.model.requests[1])[0]]
+        assert takes == [1, 2, 1, 1, 1], takes
+        assert results[-1].startswith("As in the script, in words"), results
+        # What was heard belongs to the take: the first one is as it was
+        await ask(
+            "Back", calls("story_edit", {"scene": 1, "takes": [{"line": 2, "take": 1}]})
+        )
+        results, _ = await ask("And now?", only)
+        assert "sounds angry" in results[-1], results
+        assert len(base.model.requests) == 2, base.model.requests
+
+        # A question, and a listener that refuses: that is an answer, and it isn't asked again
+        question = {"scene": 1, "lines": [3], "question": "How is line 3 spoken?"}
+        results, _ = await ask(
+            "Hm", calls("story_listen", question), hears("Line 3 is out of breath.")
+        )
+        assert results[-1] == "Lines 1 to 5: Line 3 is out of breath.", results
+        assert "How is line 3 spoken?" in content_of(base.model.requests[1])[0]["text"]
+        results, _ = await ask(
+            "Hm", calls("story_listen", question), hears("", "content_filter")
+        )
+        assert "not heard, the model refused to listen" in results[-1], results
+        assert len(base.model.requests) == 3, base.model.requests
+
+        # Two takes, in both orders: a winner has to win both
+        def louder(clear: str, honest=True):
+            def answer(body):
+                first, second = (piece[0][1] for piece in listened(body))
+                assert {first, second} == {1, 2}, (first, second)
+                which = 1 if first == 2 or not honest else 2
+                return f"{which} | {clear} | it is louder"
+
+            return [hears(answer)] * 2
+
+        compare = {"line": 2, "takes": [1, 2], "quality": "louder"}
+        both = calls("story_listen", {"scene": 1, "compare": compare})
+        for script, says in (
+            (louder("clear"), "Take 2 of line 2 is clearly louder than take 1"),
+            (louder("slight"), "Take 2 of line 2 may be slightly louder than take 1"),
+            (louder("clear", honest=False), "No difference between take 1 and take 2"),
+            ([hears("same | clear | equal")] * 2, "No difference between"),
+            ([hears("", "content_filter")] * 2, "Not compared: the model refused"),
+        ):
+            results, _ = await ask("Which is louder?", both, *script)
+            assert results[-1].startswith(says), (says, results)
+            assert len(base.model.requests) == 4, base.model.requests
+        for wrong in ({**compare, "takes": [1, 3]}, {**compare, "takes": [1]}):
+            results, _ = await ask(
+                "Wrong", calls("story_listen", {"scene": 1, "compare": wrong})
+            )
+            assert "takes" in results[-1], results
+            assert len(base.model.requests) == 2, base.model.requests
+        results, _ = await ask("Two?", calls("story_listen", {"scene": 2}))
+        assert "no voice yet" in results[-1], results
+
+        # A long scene is heard in pieces, each with the lines beside it. One that fails leaves a gap
+        for take in base.db.get_story_takes(conversation):
+            base.db.set_story_take_heard(conversation, take["key"], {})
+        before, listen.PIECE_SECONDS = listen.PIECE_SECONDS, 1.6
+        try:
+            pieces = {}
+
+            def answer(body):
+                text = content_of(body)[0]["text"]
+                asked = re.search(r"of the lines (\d+)(?: to (\d+))?", text)
+                first, last = int(asked[1]), int(asked[2] or asked[1])
+                pieces[first, last] = [said for said, _ in listened(body)[0]]
+                if first > 1:
+                    return "I can't help with that."
+                return "\n".join(row(n, mood="dry") for n in range(first, last + 1))
+
+            results, _ = await ask("Listen to it", to_all, *[hears(answer)] * 3)
+        finally:
+            listen.PIECE_SECONDS = before
+        assert pieces == {
+            (1, 2): SAID[:3],
+            (3, 4): SAID[1:],
+            (5, 5): SAID[3:],
+        }, pieces
+        assert "or a cut word: lines 1, 2." in results[-1], results
+        assert "refused to listen: lines 3, 4, 5." in results[-1], results
+
+
 async def test_what_it_may_spend():
     """The builder makes small jobs at once; for a larger one the user is asked, once."""
     from backend.services.story import budget
@@ -2179,6 +2436,9 @@ TESTS = [
     test_takes,
     test_takes_that_fail,
     test_what_is_odd,
+    test_what_was_heard,
+    test_heard_twice,
+    test_listening,
     test_what_it_may_spend,
     test_stop_restart_delete,
     test_who,

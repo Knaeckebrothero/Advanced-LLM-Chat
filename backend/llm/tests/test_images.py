@@ -11,7 +11,7 @@ limit a provider names when it refuses a request (Arkane, vLLM, OVH, Mistral), t
 keep a result's images as references to their files, requests without the runtime-only keys of
 parts, and the agent loop: each model call with at most the model's images, the history of the
 answer (and its record) with all of them, one more try with the limit a provider named, which the
-process keeps.
+process keeps. Also what each API gets of a recording.
 """
 
 import asyncio
@@ -23,6 +23,7 @@ from dataclasses import replace
 from backend.llm import images
 from backend.llm.agent_loop import run_agent
 from backend.llm.client import create_openai_client
+from backend.llm.common import UNHEARD
 from backend.llm.anthropic_chat import _user_blocks
 from backend.llm.images import (
     IMAGE_FILE_KEY,
@@ -558,8 +559,30 @@ async def test_images_are_sent_after_their_captions():
     ]
 
 
+async def test_audio():
+    """A recording goes as each API takes it; where it can't go, the model is told so."""
+    sound = {"type": "input_audio", "input_audio": {"data": "QUJD", "format": "mp3"}}
+    question = {"role": "user", "content": [{"type": "text", "text": "Hm?"}, sound]}
+    result = {
+        "role": "tool",
+        "tool_call_id": "a",
+        "content": [{"type": "text", "text": "The sound:"}, sound],
+    }
+    # Chat Completions takes it from the user, but not from a tool
+    chat = prepare_messages(make_config("http://unused"), [question, result], None)
+    assert chat[0]["content"] == question["content"], chat
+    assert chat[1]["content"] == f"The sound:\n{UNHEARD}", chat
+    assert len(chat) == 2, chat
+    assert _input_content(result["content"])[1] == {
+        "type": "input_audio",
+        "audio_url": "data:audio/mpeg;base64,QUJD",
+    }
+    assert _user_blocks([sound]) == [{"type": "text", "text": UNHEARD}]
+
+
 TESTS = [
     test_images_are_sent_after_their_captions,
+    test_audio,
     test_oldest_images_are_left_out_in_chunks,
     test_same_history_gives_the_same_request,
     test_limit_a_provider_names,

@@ -192,6 +192,7 @@ export class CatalogAdminStore {
         modelId: model.id,
         supportsTools: true,
         supportsVision: false,
+        supportsAudio: false,
         reasoning: 'none',
         reasoningPassback: false,
         contextWindow: model.contextWindow ?? null,

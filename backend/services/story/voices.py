@@ -537,14 +537,32 @@ async def split(
             "error": None,
         }
         new.pop("again", None)
-        origin = (
-            {"request_id": take["request_id"], "made_at": take["made_at"]}
-            if take
-            else {}
-        )
-        _keep(conversation_id, new, piece, **origin)
+        _keep(conversation_id, new, piece, **_about_lines(take, start, end))
         result.append(new)
     return result
+
+
+def _about_lines(take: Optional[dict], start: int, end: int) -> dict:
+    """What is known of a take, for these of its lines."""
+    if take is None:
+        return {}
+    heard = {
+        model: {
+            str(int(n) - start): row for n, row in rows.items() if start <= int(n) < end
+        }
+        for model, rows in (take["heard"] or {}).items()
+    }
+    found = [
+        {**one, "line": one["line"] - start}
+        for one in take["found"] or []
+        if start <= one["line"] < end
+    ]
+    return {
+        "request_id": take["request_id"],
+        "made_at": take["made_at"],
+        "heard": heard or None,
+        "found": found or None,
+    }
 
 
 async def _what_is_left(

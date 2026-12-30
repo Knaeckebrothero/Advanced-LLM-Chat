@@ -2906,6 +2906,18 @@ class Database:
             )
             return [self._row_to_dict(row) for row in rows]
 
+    def set_story_take_heard(self, conversation_id: str, key: str, heard: dict) -> None:
+        """What a model heard in a take (backend/services/story/listen.py)."""
+        with self.connection() as conn:
+            conn.execute(
+                update(story_takes)
+                .where(
+                    story_takes.c.conversation_id == conversation_id,
+                    story_takes.c.key == key,
+                )
+                .values(heard=heard)
+            )
+
     def keep_story_takes(self, conversation_id: str, keys: Iterable[str]) -> None:
         """Forget the takes whose files aren't among these."""
         with self.connection() as conn:

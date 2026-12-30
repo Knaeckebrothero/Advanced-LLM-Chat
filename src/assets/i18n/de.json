@@ -305,6 +305,7 @@
     "capability": {
       "tools": "Werkzeuge",
       "vision": "Bildeingabe",
+      "audio": "Versteht Ton",
       "thinking": "Nachdenken",
       "thinkingOptional": "Nachdenken (optional)"
     },
@@ -450,6 +451,7 @@
         "tokensHint": "In Tokens",
         "passbackHint": "Kimi K3 und Qwen mit preserve_thinking brauchen ihren Gedankengang bei Werkzeugaufrufen zurück",
         "maxImagesHint": "So viele, wie der Anbieter annimmt. Leer: kein Limit; darüber werden die ältesten Bilder weggelassen",
+        "audioHint": "Für die Regie einer Geschichte: Mit diesem Modell kann sie sich die Stimmen anhören. Der Ton der Geschichte geht dann an diesen Anbieter, in den Chats, in denen jemand das Modell auswählt.",
         "scaleUploadsHint": "Wie die Bilder von Werkzeugen. Aus: wie hochgeladen, mit mehr Details und mehr Tokens bei Modellen, die sie nicht selbst verkleinern",
         "requestSection": "Anfrage-Einstellungen",
         "apiHint": "Die GPT-6-Modelle von OpenAI brauchen die Responses API für Werkzeuge",
