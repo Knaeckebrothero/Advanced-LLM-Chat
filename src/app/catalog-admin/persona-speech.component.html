@@ -1,6 +1,6 @@
 <!-- Material shows nothing for null, so "default" and "automatic" are '' in the selects -->
 <ng-template #sampleIcon let-active>
-  @if (active && sampleLoading) {
+  @if (active && sampler.loading) {
     <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
   } @else {
     <mat-icon>{{ active ? 'stop' : 'volume_up' }}</mat-icon>

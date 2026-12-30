@@ -10,7 +10,8 @@ the model and of the voice service, trying again, leaving out; scenes that are w
 time and joined, also with what the user edits meanwhile, and without a model that does it; the messages since then; the
 builder's chat and its tools; taking back what it changed, also with what was changed since;
 changes at the same moment; texts that were refused; lines that are spoken again, what the
-builder may spend, and the model that listens; marks, places and links; stop, a restart, deleting; only the owner,
+builder may spend, and the model that listens; other voices for a story, and what of it is
+spoken anew; marks, places and links; stop, a restart, deleting; only the owner,
 no guests.
 
 It creates the database <POSTGRES_DB>_story_test if needed (or --database, whose name must
@@ -35,6 +36,7 @@ import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 from uuid import uuid4
 
@@ -1023,6 +1025,7 @@ async def test_builder():
             "story_edit",
             "story_change",
             "story_voice",
+            "story_cast",
         }, request["tools"]
 
         results, _ = await ask("Read the first", calls("story_read", {"scenes": [1]}))
@@ -2705,6 +2708,276 @@ def revoice(persona_id: int, speech: dict) -> None:
         )
 
 
+# Two that the agent has no voice for, and Alex by a longer name
+TOM = "\nOld Tom: [gruff] Who is there?\nWidow Hale: [tired] Nobody.\nAlex Reed: [low] Only me."
+
+
+def voices_of(cast: dict) -> dict[str, str]:
+    return {who["name"]: who["voice"] for who in cast["characters"]}
+
+
+async def test_cast():
+    """Another voice for one of the story: only what that one says is spoken anew."""
+    from backend.services.story import versions
+
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        base.speech.acts = True
+        two = story["scenes"][1]
+        await browser.change(conversation, two, script=two["script"] + TOM)
+        before = await browser.voiced(conversation)
+        assert statuses(before) == ["voiced"] * 2, before
+        had = files(conversation)
+
+        # Who speaks, with the agent's voices and those that were picked; looking changes nothing
+        cast = await browser.story(conversation, path="/cast")
+        names = ["Narrator", "Mara", "Alex", "Old Tom", "Widow Hale"]
+        assert {w["name"] for w in cast["characters"]} == {*names}, cast
+        assert cast["characters"][0]["name"] == "Narrator" and not cast["own"], cast
+        by_name = {who["name"]: who for who in cast["characters"]}
+        assert by_name["Alex"]["role"] == "player" and by_name["Alex"]["lines"] == 3
+        assert by_name["Mara"]["manner"] == "slow and dry", cast
+        assert by_name["Mara"]["scenes"] == [1, 2], cast
+        assert by_name["Old Tom"]["trial"] == {
+            "scene": two["id"],
+            "line": 3,
+            "text": "[gruff] Who is there?",
+        }, cast
+        speaks = voices_of(cast)
+        assert (speaks["Narrator"], speaks["Mara"]) == ("v-narrator", "v-mara"), speaks
+        assert {speaks["Old Tom"], speaks["Widow Hale"]} <= {"v-f1", "v-m1"}, speaks
+        assert [v["name"] for v in cast["voices"]] == ["Nora", "Iris", "Otto", "Emil"]
+        assert await browser.story(conversation) == before
+
+        # What it takes, before anything is changed
+        base.speech.requests.clear()
+        price = await browser.story(
+            conversation, path="/cast/price?name=Mara&voice=v-iris"
+        )
+        hers = len("[dry] Ninety steps.") + len("[startled] It went out.")
+        assert price["characters"] == hers and price["scenes"] == 2, price
+        assert price["credits"] == round(hers * 0.4), price
+        assert await browser.story(conversation) == before
+        assert files(conversation) == had
+        for body, code in (
+            ({"name": "Mara", "voice": "v-nobody"}, "unknown_voice"),
+            ({"name": "Theo", "voice": "v-iris"}, "unknown_name"),
+        ):
+            response = await browser.call(
+                "PATCH", f"/api/story/{conversation}/cast", json=body
+            )
+            assert response.status_code == 404, response.text
+            assert response.json()["detail"] == code, response.text
+        assert await browser.story(conversation) == before
+
+        # Her lines have no voice then, all others keep theirs, and nothing is made by itself
+        body = {"name": "Mara", "voice": "v-iris"}
+        story = await browser.story(conversation, "PATCH", "/cast", json=body)
+        assert not story["running"] and not base.speech.requests, story
+        assert story["missing"]["characters"] == hers, story["missing"]
+        for scene in story["scenes"]:
+            missing = [p for p in scene["parts"] if p["status"] != "ready"]
+            assert [(p["first"], p["last"]) for p in missing] == [(1, 1)], scene
+        assert story["castVersion"] != before["castVersion"], story
+        cast = await browser.story(conversation, path="/cast")
+        assert voices_of(cast) == {**speaks, "Mara": "v-iris"}, cast
+        assert cast["own"] and [
+            w["name"] for w in cast["characters"] if w["chosen"]
+        ] == ["Mara"], cast
+        story = await browser.voiced(conversation)
+        sent = [line for r in base.speech.requests for line in r[1]["inputs"]]
+        assert {line["voice_id"] for line in sent} == {"v-iris"}, sent
+        assert len(sent) == 2 and story["missing"]["characters"] == 0, sent
+
+        # The agent gets other voices: a finished story keeps its own
+        persona_id = base.db.get_conversation_by_id(conversation)["persona_id"]
+        revoice(persona_id, {**CAST, "voice": "v-otto", "otherVoices": {}})
+        base.speech.requests.clear()
+        assert (await browser.voiced(conversation))["missing"]["characters"] == 0
+        assert not base.speech.requests, base.speech.requests
+
+        # Back and forth costs nothing
+        change = story["changes"][-1]
+        assert change["voices"] == ["Mara"] and change["messageId"] is None, change
+        for voice in ("v-mara", "v-iris"):
+            story = await browser.story(
+                conversation, "POST", "/back", json={"change": change["id"]}
+            )
+            assert story["missing"]["characters"] == 0, (voice, story["missing"])
+            cast = await browser.story(conversation, path="/cast")
+            assert voices_of(cast) == {**speaks, "Mara": voice}, cast
+            sound = await browser.call(
+                "GET",
+                f"/api/story/{conversation}/scene/{two['id']}/audio",
+            )
+            heard = {t: v for t, v, *_ in base.speech.heard(sound.content)}
+            assert heard["[startled] It went out."] == voice, heard
+        assert not base.speech.requests
+
+        # Somebody who has two names has one voice. How they speak is for the writers
+        body = {"name": "Alex", "voice": "v-emil", "manner": " in  short words "}
+        story = await browser.story(conversation, "PATCH", "/cast", json=body)
+        his = sum(
+            len(line["text"])
+            for scene in story["scenes"]
+            for line in scene["lines"]
+            if line["speaker"].startswith("Alex")
+        )
+        assert story["missing"]["characters"] == his, story["missing"]
+        cast = await browser.story(conversation, path="/cast")
+        alex = next(w for w in cast["characters"] if w["name"] == "Alex")
+        assert alex["manner"] == "in short words" and alex["voice"] == "v-emil", cast
+        story = await browser.voiced(conversation)
+        body = {"name": "Alex", "manner": ""}
+        story = await browser.story(conversation, "PATCH", "/cast", json=body)
+        assert story["missing"]["characters"] == 0, story["missing"]
+
+        # All of the agent's again, as they are by now: said before, too
+        price = await browser.story(conversation, path="/cast/price")
+        story = await browser.story(conversation, "DELETE", "/cast")
+        assert story["missing"]["characters"] == price["characters"] > 0, price
+        cast = await browser.story(conversation, path="/cast")
+        assert not cast["own"] and voices_of(cast)["Narrator"] == "v-otto", cast
+        story = await browser.story(
+            conversation, "POST", "/back", json={"change": story["changes"][-1]["id"]}
+        )
+        assert story["missing"]["characters"] == 0, story["missing"]
+
+        # A voice with one of their lines: it isn't kept, and a refused one isn't sent again
+        base.speech.requests.clear()
+        trial = {"scene": two["id"], "line": 3, "voice": "v-emil"}
+        path, had = f"/api/story/{conversation}/cast/trial", files(conversation)
+        response = await browser.call("POST", path, json=trial)
+        assert response.status_code == 200 and response.content, response.text
+        assert len(base.speech.requests) == 1 and files(conversation) == had
+        base.speech.failures.append(REFUSED)
+        trial["voice"] = "v-nora"
+        for _ in range(2):
+            response = await browser.call("POST", path, json=trial)
+            assert response.status_code == 502, response.text
+            assert response.json()["detail"] == "refused", response.text
+        assert len(base.speech.requests) == 2, base.speech.requests
+        response = await browser.call("POST", path, json={**trial, "line": 99})
+        assert response.status_code == 404, response.text
+        response = await browser.call(
+            "GET", f"/api/story/{conversation}/voice/v-nobody/sample"
+        )
+        assert response.status_code == 404, response.text
+
+        # What the user changes while an answer is written isn't the answer's
+        version = versions.begin(conversation, None)
+        await browser.story(conversation, "PATCH", json={"title": "By hand"})
+        body = {"name": "Old Tom", "voice": "v-otto"}
+        await browser.story(conversation, "PATCH", "/cast", json=body)
+        versions.end(conversation, version)
+        assert base.db.get_story_version(conversation, version) is None
+
+
+async def test_cast_while_it_speaks():
+    """Another voice while the voices are made: what is being asked for goes on, with that one."""
+    async with Browser(ADMIN) as browser:
+        conversation, _, _ = await browser.written()
+        base.speech.hold.clear()
+        await browser.story(conversation, "POST", "/run", json={"what": "voices"})
+        for _ in range(200):
+            if base.speech.requests:
+                break
+            await asyncio.sleep(0.02)
+        body = {"name": "Mara", "voice": "v-iris"}
+        await browser.story(conversation, "PATCH", "/cast", json=body)
+        base.speech.hold.set()
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["voiced"] * 2, story
+        said = {
+            line["voice_id"]
+            for r in base.speech.requests[-2:]
+            for line in r[1]["inputs"]
+        }
+        assert "v-iris" in said and "v-mara" not in said, base.speech.requests
+
+
+LONG_NAMES = ("Lily - Velvety Actress", "Jessica - Playful, Bright", "Jessica - Warm")
+
+
+async def test_the_builder_casts():
+    """The builder looks through the voices and gives somebody another one."""
+    from backend.services.speech.providers import Voice
+    from backend.services.story import cast
+
+    async with Browser(ADMIN) as browser:
+        conversation, _, _ = await browser.written()
+        base.speech.acts = True
+        await browser.voiced(conversation)
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        ask = asker(browser, builder)
+        base.speech.requests.clear()
+
+        results, _ = await ask("Who speaks?", calls("story_cast", {}))
+        assert "Narrator (tells the story): " in results[-1], results
+        assert "Speaks: slow and dry. 2 lines in scenes 1 to 2" in results[-1], results
+        told = re.search(r"Mara.*about (\d+) credits with another", results[-1])
+        assert told, results
+        results, _ = await ask("Look", calls("story_cast", {"find": "young FEM"}))
+        assert results[-1].splitlines() == [
+            "- Nora: female, young",
+            "- Iris: female, young",
+        ], results
+        results, _ = await ask("Look", calls("story_cast", {"find": "whale"}))
+        assert "None of the 4 voices" in results[-1] and "female" in results[-1]
+        before = await browser.story(conversation)
+        for wrong, said in (
+            ({"name": "Mara", "voice": "Moby"}, 'There is no voice "Moby"'),
+            ({"name": "Theo", "voice": "Iris"}, "Nobody in the scripts is called Theo"),
+            ({"name": "Mara"}, "a name with a voice or a manner"),
+            ({"name": "Narrator", "manner": "slow"}, "belongs into the notes"),
+        ):
+            results, _ = await ask("Change", calls("story_cast", {"changes": [wrong]}))
+            assert said in results[-1], results
+            assert await browser.story(conversation) == before, wrong
+
+        # The first word of a name does, unless two voices have it
+        long = [Voice(str(n), name, "") for n, name in enumerate(LONG_NAMES)]
+        there = SimpleNamespace(voices=lambda: asyncio.sleep(0, long))
+        assert (await cast.voice_named(there, " lily")).id == "0"
+        assert (await cast.voice_named(there, "Jessica - Warm")).id == "2"
+        for unclear in ("Jessica", "Velvety Actress", ""):
+            try:
+                raise AssertionError(await cast.voice_named(there, unclear))
+            except cast.UnknownVoice:
+                pass
+
+        change = {"changes": [{"name": "mara", "voice": "iris"}]}
+        results, message = await ask("Iris for Mara", calls("story_cast", change))
+        assert "Changed for the whole story: Mara." in results[-1], results
+        assert "Voices are missing in scenes 1 to 2" in results[-1], results
+        assert f"about {told[1]} credits more" in results[-1], (told, results)
+        assert not base.speech.requests, base.speech.requests
+        story = await browser.story(conversation)
+        assert story["changes"][-1]["voices"] == ["Mara"], story["changes"]
+        assert story["changes"][-1]["messageId"], story["changes"]
+        results, _ = await ask("Make them", calls("story_voice", {}))
+        assert "with its voices" in results[-1], results
+        assert "Another voice" not in str(base.model.requests[0]), "its own change"
+        sent = {i["voice_id"] for r in base.speech.requests for i in r[1]["inputs"]}
+        assert sent == {"v-iris"}, sent
+
+        # It takes that back; what the user does on the page it is told, once
+        number = story["changes"][-1]["id"]
+        results, _ = await ask("As it was", calls("story_change", {"back": number}))
+        assert "Taken back: the voice of Mara." in results[-1], results
+        assert "is missing" not in results[-1], results
+        body = {"name": "Mara", "voice": "v-nora"}
+        await browser.story(conversation, "PATCH", "/cast", json=body)
+        await ask("Go on", calls("story_read", {}))
+        note = base.model.requests[0]["messages"][-1]["content"]
+        assert "Another voice, or how they speak: Mara" in note, note
+        await ask("And on", calls("story_read", {}))
+        note = base.model.requests[0]["messages"][-1]["content"]
+        assert "Another voice" not in note, note
+
+
 async def test_stop_restart_delete():
     from backend.services.story import runs
 
@@ -2779,6 +3052,12 @@ async def test_who():
             ("POST", "/builder", None),
             ("POST", "/back", {"change": 1}),
             ("GET", "/credits", None),
+            ("GET", "/cast", None),
+            ("PATCH", "/cast", {"name": "Mara", "voice": "v-iris"}),
+            ("DELETE", "/cast", None),
+            ("GET", "/cast/price", None),
+            ("POST", "/cast/trial", {"scene": scene, "line": 0, "voice": "v-iris"}),
+            ("GET", "/voice/v-iris/sample", None),
             ("GET", f"/scene/{scene}/source", None),
             ("GET", f"/scene/{scene}/audio", None),
             ("PATCH", f"/scene/{scene}", {"script": "Mara: x"}),
@@ -2836,6 +3115,9 @@ TESTS = [
     test_what_it_is_told,
     test_links,
     test_what_it_may_spend,
+    test_cast,
+    test_cast_while_it_speaks,
+    test_the_builder_casts,
     test_stop_restart_delete,
     test_who,
 ]

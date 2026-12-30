@@ -446,12 +446,14 @@ CREATE TABLE IF NOT EXISTS stories (
     agent_spent INTEGER,                 -- credits the builder spent since the user last said yes to a proposal, NULL = none
     proposal JSONB,                      -- voices the builder wants made and may not without a yes, or what the user said to that
     known JSONB,                         -- the story as the builder knows it since its last answer, to tell it what changed (told.py)
+    speech JSONB,                        -- its own voices, as personas.speech (backend/services/story/cast.py), NULL = the agent's
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS agent_spent INTEGER;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS proposal JSONB;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS known JSONB;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS speech JSONB;
 CREATE TABLE IF NOT EXISTS story_scenes (
     id SERIAL PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,

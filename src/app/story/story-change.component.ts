@@ -1,7 +1,8 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, Output } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
-import { TranslateModule } from '@ngx-translate/core';
-import { IChangedScene, IStory, IStoryChange } from '../data/models/story.model';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { isNarrator } from '../chat-ui/chat-ui-message/speech-player/speech-script';
+import { IStory, IStoryChange } from '../data/models/story.model';
 
 // So many scenes are named, of more only the number
 const NAMED = 3;
@@ -18,17 +19,8 @@ const NAMED = 3;
     <mat-icon aria-hidden="true">{{ change.takenBack ? 'undo' : 'edit_note' }}</mat-icon>
     <p>
       {{ (change.takenBack ? 'story.builder.takenBack' : 'story.builder.changed') | translate }}&ngsp;
-      @for (scene of named; track $index; let last = $last) {
-        <span>@if (isThere(scene)) {<button type="button" (click)="shown.emit(scene.id)">{{ scene.number }}. {{ scene.title }}</button>} @else {{{ scene.number }}. {{ scene.title }}}@if (scene.how !== 'changed') { ({{ 'story.builder.' + scene.how | translate }})}@if (!last || more || change.notes || change.title) {,&ngsp;}</span>
-      }
-      @if (more) {
-        <span>{{ 'story.builder.more' | translate: { count: more } }}@if (change.notes || change.title) {,&ngsp;}</span>
-      }
-      @if (change.notes) {
-        <span><button type="button" (click)="shown.emit('notes')">{{ 'story.notes' | translate }}</button>@if (change.title) {,&ngsp;}</span>
-      }
-      @if (change.title) {
-        <span>{{ 'story.builder.titleOf' | translate }}</span>
+      @for (one of items; track $index; let last = $last) {
+        <span>@if (one.shows) {<button type="button" (click)="shown.emit(one.shows)">{{ one.text }}</button>} @else {{{ one.text }}}{{ one.how }}@if (!last) {,&ngsp;}</span>
       }
     </p>
     <button type="button" class="back" [disabled]="busy" (click)="turned.emit()">{{ (change.takenBack ? 'story.builder.bringBack' : 'story.undo') | translate }}</button>
@@ -111,25 +103,35 @@ const NAMED = 3;
     }
   `]
 })
-export class StoryChangeComponent {
+export class StoryChangeComponent implements OnChanges {
   @Input({ required: true }) change!: IStoryChange;
   @Input({ required: true }) story!: IStory;
   @Input() busy = false;
 
-  /** Show a scene (its id) or the notes on the page. */
-  @Output() shown = new EventEmitter<number | 'notes'>();
+  /** Show a scene (its id), the notes or the voices on the page. */
+  @Output() shown = new EventEmitter<number | 'notes' | 'voices'>();
   /** Take it back, or bring it back. */
   @Output() turned = new EventEmitter<void>();
 
-  get named(): IChangedScene[] {
-    return this.change.scenes.slice(0, NAMED);
-  }
+  /** What it changed, as it is said; shows: what a tap on it shows on the page. */
+  items: { text: string; how: string; shows: number | 'notes' | 'voices' | null }[] = [];
 
-  get more(): number {
-    return this.change.scenes.length - this.named.length;
-  }
+  constructor(private translate: TranslateService) {}
 
-  isThere(scene: IChangedScene): boolean {
-    return this.story.scenes.some(one => one.id === scene.id);
+  ngOnChanges(): void {
+    const { scenes, notes, voices, title } = this.change;
+    const say = (key: string, params = {}) => this.translate.instant(key, params) as string;
+    this.items = scenes.slice(0, NAMED).map(({ id, number, title: name, how }) => ({
+      text: `${number}. ${name}`, how: how === 'changed' ? '' : ` (${say(`story.builder.${how}`)})`,
+      shows: this.story.scenes.some(one => one.id === id) ? id : null
+    }));
+    const more = scenes.length - NAMED;
+    if (more > 0) this.items.push({ text: say('story.builder.more', { count: more }), how: '', shows: null });
+    if (voices.length) {
+      const names = voices.map(name => isNarrator(name) ? say('speech.narrator') : name).join(', ');
+      this.items.push({ text: say('story.builder.voicesOf', { names }), how: '', shows: 'voices' });
+    }
+    if (notes) this.items.push({ text: say('story.notes'), how: '', shows: 'notes' });
+    if (title) this.items.push({ text: say('story.builder.titleOf'), how: '', shows: null });
   }
 }

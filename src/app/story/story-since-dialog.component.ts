@@ -8,6 +8,8 @@ import { IStorySince } from '../data/models/story.model';
 /** What becomes of what was changed since: it stays, or goes as well. */
 export type SinceChoice = 'keep' | 'take';
 
+const TEXTS = { title: 'story.builder.titleOf', notes: 'story.notes', speech: 'story.cast.title' };
+
 interface SinceQuestion {
   since: IStorySince;
   anew: boolean;  // The answer is written anew after it
@@ -58,7 +60,7 @@ export class StorySinceDialogComponent {
     this.canKeep = !since.whole && (anew || !since.all);
     this.names = [
       ...since.scenes.map(title => `“${title}”`),
-      ...since.texts.map(name => translate.instant(name === 'notes' ? 'story.notes' : 'story.builder.titleOf'))
+      ...since.texts.map(name => translate.instant(TEXTS[name]))
     ].join(', ');
   }
 }

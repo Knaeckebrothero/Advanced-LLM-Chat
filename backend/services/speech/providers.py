@@ -770,6 +770,24 @@ PROVIDERS: dict[str, Provider] = {
 }
 
 
+# Samples of voices already loaded, so playing one again costs nothing
+_samples: dict[tuple[str, str], bytes] = {}
+MAX_SAMPLES = 100
+
+
+async def sample_of(provider: Provider, voice: str) -> Optional[bytes]:
+    """How a voice sounds, an MP3. None if the provider has no such voice; raises SpeechError."""
+    if voice not in {known.id for known in await provider.voices()}:
+        return None
+    sample = _samples.get((provider.id, voice))
+    if sample is None:
+        sample = await provider.sample(voice)
+        if len(_samples) >= MAX_SAMPLES:
+            _samples.pop(next(iter(_samples)))
+        _samples[(provider.id, voice)] = sample
+    return sample
+
+
 def available() -> list[Provider]:
     """The providers that are set up."""
     return [provider for provider in PROVIDERS.values() if provider.available()]

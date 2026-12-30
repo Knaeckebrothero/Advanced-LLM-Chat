@@ -12,8 +12,8 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { combineLatest, Subscription } from 'rxjs';
 import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
-import { lineAt, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
-import { IStory, IStoryPlace, IStoryScene, IStorySceneChange, IStorySpeakAgain } from '../data/models/story.model';
+import { isNarrator, lineAt, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
+import { IStory, IStoryCastChange, IStoryPlace, IStoryScene, IStorySceneChange, IStorySpeakAgain } from '../data/models/story.model';
 import { ApiService } from '../services/api.service';
 import { CatalogService } from '../services/catalog.service';
 import { ChatStateService } from '../services/chat-state.service';
@@ -21,6 +21,7 @@ import { isReady, ListenService } from '../services/listen.service';
 import { SpeechService } from '../services/speech.service';
 import { fileNameOf, saveBlob } from '../utils/download.util';
 import { StoryBuilderComponent } from './story-builder.component';
+import { StoryCastComponent } from './story-cast.component';
 import { StoryHost } from './story-host';
 import { askForLine } from './story-line-dialog.component';
 import { StoryListenComponent } from './story-listen.component';
@@ -28,7 +29,7 @@ import { StoryMarks } from './story-marks';
 import { StoryOpenerService } from './story-opener.service';
 import { heardLines, IHeardLine, ILinePlace, isWhole, lineHeard, lineMeant, partOf, placeAt } from './story-places';
 import { StorySceneComponent } from './story-scene.component';
-import { about, errorKey, sceneScript } from './story-text';
+import { about, errorKey, sceneScript, speakersOf } from './story-text';
 
 // While something is made, the story is asked for this often; else after this long, for other devices
 const POLL_MS = 2000;
@@ -58,7 +59,7 @@ interface IStep {
   standalone: true,
   imports: [
     AsyncPipe, FormsModule, MatButtonModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatSnackBarModule,
-    StoryBuilderComponent, StoryListenComponent, StorySceneComponent, TranslateModule
+    StoryBuilderComponent, StoryCastComponent, StoryListenComponent, StorySceneComponent, TranslateModule
   ],
   templateUrl: './story.component.html',
   styleUrls: ['./story.component.scss'],
@@ -79,6 +80,7 @@ export class StoryComponent implements StoryHost, OnInit, DoCheck, OnDestroy {
   builderOpen = false;  // Beside the story, or on a phone a sheet over it
   builderUsed = false;  // Closed again it stays there unseen, with what is typed or waits to be sent
   wide = false;
+  castOpen = false;
   notesOpen = false;
   notesDraft: string | null = null;
   private notesBase = '';  // The version of the notes the draft was made of
@@ -576,10 +578,35 @@ export class StoryComponent implements StoryHost, OnInit, DoCheck, OnDestroy {
     void this.router.navigate(['/story', this.conversationId], { queryParams: { view: 'listen' } });
   }
 
-  /** @param notes Also open the notes for all of them. */
-  showScenes(notes = false): void {
-    if (notes && this.story!.notes) this.notesOpen = true;
+  /** @param open Also open the notes for all of them, or the voices. */
+  showScenes(open: 'notes' | 'voices' | null = null): void {
+    if (open === 'notes' && this.story!.notes) this.notesOpen = true;
+    if (open === 'voices') this.castOpen = true;
     if (this.listening) void this.router.navigate(['/story', this.conversationId]);
+  }
+
+  /** Who speaks: "Narrator, Mara, Alex". */
+  get speakers(): string {
+    return [this.translate.instant('speech.narrator'), ...speakersOf(this.story!)].join(', ');
+  }
+
+  /** Somebody gets another voice, or speaks in another way. What it takes was said before. */
+  async recast(change: IStoryCastChange): Promise<void> {
+    if (!await this.run(() => this.api.changeStoryCast(this.conversationId, change))) return;
+    const name = isNarrator(change.name) ? this.translate.instant('speech.narrator') : change.name;
+    this.offerUndo(this.translate.instant(change.voice ? 'story.cast.changed' : 'story.cast.mannerChanged', { name }));
+  }
+
+  async forgetCast(): Promise<void> {
+    if (await this.run(() => this.api.forgetStoryCast(this.conversationId))) this.offerUndo(this.translate.instant('story.cast.agentsNow'));
+  }
+
+  /** The user's own change of the voices, just made, can go back with the audio there was. */
+  private offerUndo(said: string): void {
+    const change = this.story!.changes.at(-1), id = this.conversationId;
+    if (!change || change.messageId) return;
+    this.snackBar.open(said, this.translate.instant('story.undo'), { duration: 8000 })
+      .onAction().subscribe(() => void this.run(() => this.api.turnStoryBack(id, change.id)));
   }
 
   editNotes(): void {
@@ -628,12 +655,12 @@ export class StoryComponent implements StoryHost, OnInit, DoCheck, OnDestroy {
     this.schedule();
   }
 
-  /** Show what the builder changed: a scene, or the notes. */
-  showChanged(what: number | 'notes'): void {
+  /** Show what the builder changed: a scene, the notes or the voices. */
+  showChanged(what: number | 'notes' | 'voices'): void {
     if (!this.wide) this.showBuilder(false);
-    this.showScenes(what === 'notes');
+    this.showScenes(typeof what === 'number' ? null : what);
     setTimeout(() => {
-      if (what === 'notes') document.querySelector('.story-notes')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      if (typeof what === 'string') document.querySelector(`.story-card-${what}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
       else this.sceneCards.find(card => card.scene.id === what)?.show();
     });
   }

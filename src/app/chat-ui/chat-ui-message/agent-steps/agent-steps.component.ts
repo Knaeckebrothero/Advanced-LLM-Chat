@@ -28,7 +28,8 @@ const MCP_STEP_TITLES: Array<[string, string]> = [
 
 /** The steps of a story's builder (backend/services/tools/story_tools.py), whose page is in the user's language. */
 const STORY_STEP_TITLES: Record<string, string> = {
-  'Read the story': 'read', 'Write scenes': 'write', 'Edit a scene': 'edit', 'Change the story': 'change', 'Make the voices': 'voice'
+  'Read the story': 'read', 'Write scenes': 'write', 'Edit a scene': 'edit', 'Change the story': 'change', 'Make the voices': 'voice',
+  'The voices': 'cast', Listen: 'listen'
 };
 
 /** Before a tool's title in the step of its result (backend/llm/agent_loop.py). */

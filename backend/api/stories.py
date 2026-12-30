@@ -19,10 +19,11 @@ from backend.security.auth import (
     verify_conversation_ownership,
 )
 from backend.security.logging import crud_logger
+from backend.services.speech import providers
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import parse_script, with_line
 from backend.services import answer_runs
-from backend.services.story import budget, marks, runs, told, versions, voices
+from backend.services.story import budget, cast, marks, runs, told, versions, voices
 from backend.services.story import state as states
 from backend.services.llm import generate_conversation_id
 
@@ -122,7 +123,7 @@ class ChangedSince(BaseModel):
     """What stands in the way of taking a change back."""
 
     scenes: list[str]  # Their titles
-    texts: list[str]  # title, notes
+    texts: list[str]  # title, notes, speech (the voices)
     whole: bool  # Scenes came or went with it and since: all of the story goes back, or nothing
     all: bool  # Everything it changed was changed since: keeping that leaves nothing to go back
 
@@ -137,6 +138,7 @@ class StoryChanged(BaseModel):
     takenBack: bool
     title: bool
     notes: bool
+    voices: list[str]  # Who speaks with another voice, or in another way
     scenes: list[ChangedScene]
     since: ChangedSince
 
@@ -177,6 +179,7 @@ class Story(BaseModel):
     seconds: int  # Of what is ready
     changes: list[StoryChanged]  # Oldest first
     marks: list[StoryMark]  # Oldest first
+    castVersion: str  # Changes with who speaks and their voices, see StoryCast
     version: str  # Changes with everything above
 
 
@@ -237,6 +240,63 @@ class MarkLine(BaseModel):
     text: str  # Its words there, "Mara: [dry] Ninety steps.", which find it in a script that was changed
     reason: Optional[Literal["loud", "quiet", "voice", "tone", "words"]] = None
     id: Optional[int] = None  # The mark that goes there, or gets that reason
+
+
+class Voice(BaseModel):
+    id: str
+    name: str
+    description: str  # "female, young, american"
+    kind: Optional[str] = None  # female or male, if known
+
+
+class TrialLine(BaseModel):
+    scene: int  # The scene's id
+    line: int  # From 0
+    text: str
+
+
+class CastMember(BaseModel):
+    """Somebody who speaks in the story."""
+
+    name: str
+    role: str  # narrator, player, character
+    voice: str  # A voice's id
+    manner: Optional[str] = None  # How they speak, for who writes the scenes
+    chosen: bool  # For this story, and not by its agent
+    scenes: list[int]  # The numbers of the scenes they speak in
+    lines: int
+    trial: TrialLine  # What a voice for them can be tried with
+
+
+class StoryCast(BaseModel):
+    """Who speaks with which voice (services/story/cast.py)."""
+
+    version: str  # Story.castVersion
+    provider: str  # Its name
+    characters: list[CastMember]  # The narrator first, then who says most
+    voices: list[Voice]  # All to pick from
+    own: bool  # The story has voices of its own, and not its agent's
+
+
+class CastChange(BaseModel):
+    name: str
+    voice: Optional[str] = None  # A voice's id
+    manner: Optional[str] = Field(default=None, max_length=300)  # '' for none
+
+
+class VoicePrice(BaseModel):
+    """What has to be spoken anew with another voice, about."""
+
+    characters: int
+    scenes: int  # In how many of them
+    seconds: int
+    credits: Optional[int] = None
+
+
+class TrialRequest(BaseModel):
+    scene: int  # The scene's id
+    line: int = Field(ge=0)
+    voice: str
 
 
 class ProposalAnswer(BaseModel):
@@ -368,6 +428,8 @@ async def change_story(
         _check_model(user, body.modelId)
         values["model_id"] = body.modelId
     if values:
+        for name in values.keys() & {"title", "notes"}:
+            versions.not_its_own(conversation_id, name, story[name], values[name])
         db.update_story(conversation_id, **values)
     return _story(conversation_id)
 
@@ -428,8 +490,8 @@ async def change_scene(
     elif body.edit is not None:
         if body.base != scene["scriptVersion"]:
             raise _changed_meanwhile("The scene was")
-        cast = voices.cast(voices.settings(conversation_id, story["player"]))
-        script = with_line(scene["script"], body.edit.line, body.edit.text, cast)
+        names = voices.cast(voices.settings(conversation_id, story["player"]))
+        script = with_line(scene["script"], body.edit.line, body.edit.text, names)
         if script is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="empty")
         if body.edit.speak:
@@ -541,7 +603,7 @@ async def turn_back(conversation_id: str, body: TurnBack, user: dict = Depends(_
             status_code=status.HTTP_409_CONFLICT, detail="The builder is answering"
         )
     try:
-        runs.turn_back(conversation_id, body.change, body.since, by_user=True)
+        await runs.turn_back(conversation_id, body.change, body.since, by_user=True)
     except versions.NoVersion:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="This can't be taken back"
@@ -555,6 +617,144 @@ async def turn_back(conversation_id: str, body: TurnBack, user: dict = Depends(_
     after = _story(conversation_id)
     told.turned_back(before, after)
     return after
+
+
+def _voice_failed(error: Exception) -> HTTPException:
+    """What went wrong with a voice, by its code."""
+    if isinstance(error, SpeechError):
+        if error.code == "unavailable":
+            return HTTPException(status.HTTP_400_BAD_REQUEST, detail=error.code)
+        logger.warning(f"The voices of a story: {error}")
+        return HTTPException(status.HTTP_502_BAD_GATEWAY, detail=error.code)
+    if isinstance(error, runs.Stopped):
+        return _changed_meanwhile("The cast was")
+    what = "voice" if isinstance(error, cast.UnknownVoice) else "name"
+    return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"unknown_{what}")
+
+
+VOICE_ERRORS = (cast.UnknownName, cast.UnknownVoice, runs.Stopped, SpeechError)
+
+
+@router.get("/cast", response_model=StoryCast)
+async def get_cast(conversation_id: str, user: dict = Depends(_owned)):
+    """Who speaks in the story with which voice, and the voices there are."""
+    story = _story(conversation_id)
+    try:
+        provider, characters = await cast.characters(conversation_id)
+        known = await provider.voices()
+    except SpeechError as e:
+        raise _voice_failed(e)
+    return {
+        "version": story["castVersion"],
+        "provider": provider.name,
+        "characters": [
+            {
+                "name": who.name,
+                "role": who.role,
+                "voice": who.voice,
+                "manner": who.manner,
+                "chosen": who.chosen,
+                "scenes": who.scenes,
+                "lines": len(who.lines),
+                "trial": vars(who.trial),
+            }
+            for who in characters
+        ],
+        "voices": [vars(voice) for voice in known],
+        "own": story["speech"] is not None,
+    }
+
+
+@router.patch("/cast", response_model=Story)
+async def change_cast(
+    conversation_id: str, body: CastChange, user: dict = Depends(_owned)
+):
+    """
+    Give somebody another voice for this story, or say how they speak. Nothing is made: what they say
+    is missing its voice then. 404 'unknown_name' or 'unknown_voice', 409 if the cast was changed at
+    the same moment.
+    """
+    _story(conversation_id)
+    what = {}
+    if body.voice:
+        what["voice"] = body.voice
+    if body.manner is not None:
+        what["manner"] = " ".join(body.manner.split()) or None
+    try:
+        await cast.change(conversation_id, {body.name: what})
+    except VOICE_ERRORS as e:
+        raise _voice_failed(e)
+    return _story(conversation_id)
+
+
+@router.delete("/cast", response_model=Story)
+async def forget_cast(conversation_id: str, user: dict = Depends(_owned)):
+    """Have the story speak with its agent's voices again."""
+    _story(conversation_id)
+    try:
+        await cast.forget(conversation_id)
+    except VOICE_ERRORS as e:
+        raise _voice_failed(e)
+    return _story(conversation_id)
+
+
+@router.get("/cast/price", response_model=VoicePrice)
+async def get_voice_price(
+    conversation_id: str,
+    name: Optional[str] = None,
+    voice: Optional[str] = None,
+    user: dict = Depends(_owned),
+):
+    """What has to be spoken anew if somebody gets this voice, or without both, with the agent's voices."""
+    story = _story(conversation_id)
+    try:
+        characters, scenes = await cast.price(conversation_id, name, voice)
+    except VOICE_ERRORS as e:
+        raise _voice_failed(e)
+    rate = story["creditsPerCharacter"]
+    return {
+        "characters": characters,
+        "scenes": scenes,
+        "seconds": voices.seconds_of(characters),
+        "credits": round(characters * rate) if rate else None,
+    }
+
+
+@router.get("/voice/{voice}/sample")
+async def get_voice_sample(
+    conversation_id: str, voice: str, user: dict = Depends(_owned)
+):
+    """How a voice sounds, the voice service's own sample, an MP3."""
+    _story(conversation_id)
+    try:
+        provider, _ = voices.provider_of(voices.settings(conversation_id, None))
+        sample = await providers.sample_of(provider, voice)
+    except SpeechError as e:
+        raise _voice_failed(e)
+    if sample is None:
+        raise _voice_failed(cast.UnknownVoice(voice))
+    return _sound(sample)
+
+
+@router.post("/cast/trial")
+async def try_voice(
+    conversation_id: str, body: TrialRequest, user: dict = Depends(_owned)
+):
+    """A line of the story with another voice, an MP3. It costs what the line does, and isn't kept."""
+    _story(conversation_id)
+    try:
+        sound = await cast.try_voice(conversation_id, body.scene, body.line, body.voice)
+    except VOICE_ERRORS as e:
+        raise _voice_failed(e)
+    return _sound(sound)
+
+
+def _sound(sound: bytes) -> Response:
+    return Response(
+        content=sound,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "private, no-cache"},
+    )
 
 
 @router.get("/scene/{scene_id}/source", response_model=list[SourceMessage])
@@ -581,11 +781,7 @@ async def get_audio(conversation_id: str, scene_id: int, user: dict = Depends(_o
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="No audio for this scene"
         )
-    return Response(
-        content=sound,
-        media_type="audio/mpeg",
-        headers={"Cache-Control": "private, no-cache"},
-    )
+    return _sound(sound)
 
 
 @router.get("/credits", response_model=StoryCredits)

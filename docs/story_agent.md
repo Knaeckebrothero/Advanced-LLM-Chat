@@ -1,6 +1,6 @@
 # The story's agent: from start to finish
 
-**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). Of the [work packages](#work-packages), 1 to 5 are built, 6 and 7 aren't.** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
+**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). Of the [work packages](#work-packages), 1 to 6 are built, 7 isn't.** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
 
 ## Goal
 
@@ -153,7 +153,7 @@ The design was:
 
 - **`stories.speech`:** a copy of the agent's cast, made with the first change, empty until then. The copy also holds the voices that were picked automatically for side characters, since giving one of them a voice changed another's in 4 of 4 tries (Q2 E31 [M]). Changing the agent later doesn't change a finished play.
 - Changing a voice says first which parts it affects and what they cost. For a main character that is most of the play.
-- Samples are the voice service's own, which are free. Trying a voice with a line of the play is a take like any other.
+- Samples are the voice service's own, which are free. Trying a voice with a line of the play costs what the line costs. It isn't kept as a take, since the line still has its old voice then.
 - How a character speaks (`manner`) is only a hint for the writers. Changing it changes no audio.
 
 ### Knowing what is good
@@ -223,7 +223,7 @@ Each is of use on its own and can be released alone.
 | **3. Speak again** (built 2026-12-30; the owner's ear is still to come) | Takes, one line, neighbours, free checks, price and proposal | `test_takes` with a fake voice service whose audio differs by text, voice and take; a refused text is never sent twice in any way. Real: the owner listens to three spliced lines and hears no joint |
 | **4. It listens** (built 2026-12-30) | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
 | **5. The page and the agent** (built 2026-12-30; gate passed, [stories.md](stories.md), "What the builder is told") | Marks, the note with the message, the line's menu also on the phone, links | A clickable mockup of the phone first, seen by the owner. "This one is too loud" while listening changes the right line in 3 of 3, and "go through my marks" only the marked ones |
-| **6. Voices per story** | `stories.speech`, `story_cast`, the page's cast | `test_cast`: only parts with that voice become missing; the price is shown before |
+| **6. Voices per story** (built 2026-12-31; gate passed, [stories.md](stories.md), "The cast") | `stories.speech`, `story_cast`, the page's cast | `test_cast`: only parts with that voice become missing; the price is shown before |
 | **7. From start to finish** | What is good in both prompts, the order of work, progress, long answers | The twelve tasks of Q14: nothing that must not happen in any of the 36 runs, the right end state in 2 of 3 per task. The owner prefers the new way in 7 of 8 blind pairs, or in 12 of 16 after a second round |
 
 Before package 7, ten requests to a roleplay agent as the builder: does it stay out of its role? If not, the builder answers itself and gets the agent's knowledge base and memory without its prompt.

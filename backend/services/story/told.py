@@ -15,7 +15,7 @@ from typing import Iterable, List, Optional, Tuple
 
 from backend.database import db
 from backend.services.memory_snapshot import noted
-from backend.services.story import marks, versions
+from backend.services.story import marks, versions, voices
 from backend.services.story import state as states
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,7 @@ def _known(story: dict) -> dict:
     return {
         "title": story["title"],
         "notes": story["notesVersion"],
+        "speech": story["speech"],
         "scenes": {
             str(scene["id"]): {
                 "title": scene["title"],
@@ -56,7 +57,7 @@ def _learn(
 
     :param known: What it knew, None before its first answer.
     :param scenes: Their ids, also of scenes that are gone.
-    :param texts: "title", "notes".
+    :param texts: "title", "notes", "speech" (the voices).
     """
     if known is None:
         return
@@ -87,7 +88,11 @@ def turned_back(before: dict, after: dict) -> None:
         [i for i in {*scripts, *now} if scripts.get(i) != now.get(i)],
         [
             name
-            for name, version in (("title", "title"), ("notes", "notesVersion"))
+            for name, version in (
+                ("title", "title"),
+                ("notes", "notesVersion"),
+                ("speech", "speech"),
+            )
             if before[version] != after[version]
         ],
     )
@@ -107,7 +112,15 @@ def answer_ended(conversation_id: str, message_id: int) -> None:
             story,
             known,
             [scene["id"] for change in mine for scene in change["scenes"]],
-            [name for name in ("title", "notes") if any(c[name] for c in mine)],
+            [
+                name
+                for name, what in (
+                    ("title", "title"),
+                    ("notes", "notes"),
+                    ("speech", "voices"),
+                )
+                if any(change[what] for change in mine)
+            ],
         )
     except Exception as e:
         # The answer is stored all the same, and versions.changes() ends the change later
@@ -157,6 +170,10 @@ def _happened(known: Optional[dict], story: dict) -> list[str]:
     if known is None:
         return []
     now = _known(story)
+    # What it knew before there was this isn't known
+    speak = (
+        voices.others_speak(known["speech"], now["speech"]) if "speech" in known else []
+    )
     named = {str(s["id"]): f"{s['number']} ({s['title']})" for s in story["scenes"]}
     new, other, takes = [], [], []
     for scene_id, scene in now["scenes"].items():
@@ -173,7 +190,7 @@ def _happened(known: Optional[dict], story: dict) -> list[str]:
                 )
                 if was and plays and was != plays
             ]
-            if lines:
+            if lines and not speak:  # Else that is why
                 takes.append(
                     f"- Another take plays now: line {', '.join(lines)} of scene {named[scene_id]}"
                 )
@@ -190,6 +207,11 @@ def _happened(known: Optional[dict], story: dict) -> list[str]:
             said.append(
                 f"- {what}: scene{'s' if len(scenes) > 1 else ''} {', '.join(scenes)}"
             )
+    if speak:
+        said.append(
+            f"- Another voice, or how they speak: {', '.join(speak)}. The lines around theirs can "
+            "have another take as well"
+        )
     said += takes
     if known["notes"] != now["notes"]:
         said.append("- Another text: the notes")

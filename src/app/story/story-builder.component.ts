@@ -62,8 +62,8 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   @Output() acted = new EventEmitter<void>();
   /** Something was taken back, or the user said yes or no: the story as it is now. */
   @Output() turned = new EventEmitter<IStory>();
-  /** A scene (its id) or the notes are to be shown on the page. */
-  @Output() shown = new EventEmitter<number | 'notes'>();
+  /** A scene (its id), the notes or the voices are to be shown on the page. */
+  @Output() shown = new EventEmitter<number | 'notes' | 'voices'>();
   @ViewChild('talk') private talk?: ElementRef<HTMLElement>;
   @ViewChild(ChatUiInputfieldComponent) private composer?: ChatUiInputfieldComponent;
 

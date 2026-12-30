@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { convertToParamMap } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
 import { IStory, IStoryScene } from '../data/models/story.model';
 import { StoryComponent } from './story.component';
@@ -23,13 +23,13 @@ describe('StoryComponent', () => {
   });
   const story = (scenes: IStoryScene[], more: Partial<IStory> = {}): IStory => ({
     conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', notesVersion: '', changes: [], marks: [], running: false, scenes, leftOut: '', newMessages: 0,
-    messages: 9, unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: 'v', ...more
+    messages: 9, unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, castVersion: 'c', version: 'v', ...more
   });
   const refused = { key: 'k', first: 0, last: 0, status: 'refused' as const, characters: 3, again: false, cuttable: true, takes: [] };
   const show = (value: IStory) => { page.story = value; return page; };
 
   beforeEach(() => {
-    api = jasmine.createSpyObj('ApiService', ['getStory', 'getStoryCredits', 'runStory', 'changeStoryScene', 'speakStoryLineAgain']);
+    api = jasmine.createSpyObj('ApiService', ['getStory', 'getStoryCredits', 'runStory', 'changeStoryScene', 'speakStoryLineAgain', 'changeStoryCast', 'turnStoryBack']);
     api.getStory.and.resolveTo(null);
     listen = {
       conversationId: null, playing: false, waiting: false, offset: 0, current: null, from: null, update: () => undefined,
@@ -117,7 +117,7 @@ describe('StoryComponent', () => {
     query.next(convertToParamMap({ view: 'listen' }));
     expect(show(story([scene(1, 'written'), scene(2, 'voicing', { duration: 5 })])).listening).toBeFalse();
     expect(show(story([scene(1, 'written'), scene(2, 'voiced')])).listening).toBeTrue();
-    page.showScenes(true);
+    page.showScenes('notes');
     expect(router.navigate).toHaveBeenCalledOnceWith(['/story', 'c1']);
     expect(page.notesOpen).toBeTrue();
     query.next(convertToParamMap({}));
@@ -204,6 +204,22 @@ describe('StoryComponent', () => {
     show(story([scene(1, 'voiced')]));
     await page.changeScene(page.story!.scenes[0], { take: { part: 'old', take: 'new' } });
     expect(listen.start).toHaveBeenCalledOnceWith(page.story, 1, 4);
+  });
+
+  it('gives somebody another voice, which can go back right away', async () => {
+    const change = { id: 5, messageId: null, takenBack: false, title: false, notes: false, voices: ['Ann'], scenes: [], since: { scenes: [], texts: [], all: false, whole: false } };
+    const after = story([scene(1, 'written')], { changes: [change] });
+    api.changeStoryCast.and.resolveTo(after);
+    api.turnStoryBack.and.resolveTo(story([scene(1, 'voiced')]));
+    const undo = new Subject<void>();
+    snackBar.open.and.returnValue({ onAction: () => undo });
+    show(story([scene(1, 'voiced')]));
+    await page.recast({ name: 'Ann', voice: 'v1' });
+    expect(api.changeStoryCast).toHaveBeenCalledOnceWith('c1', { name: 'Ann', voice: 'v1' });
+    expect(snackBar.open.calls.mostRecent().args.slice(0, 2)).toEqual(['story.cast.changed Ann', 'story.undo']);
+    undo.next();
+    await Promise.resolve();
+    expect(api.turnStoryBack).toHaveBeenCalledOnceWith('c1', 5);
   });
 
   it('gives a character the same color in every scene', () => {
