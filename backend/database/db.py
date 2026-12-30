@@ -68,6 +68,8 @@ from backend.database.tables import (
     message_tool_records,
     message_alternatives,
     message_speech,
+    stories,
+    story_scenes,
     sessions,
     guest_usage,
     user_settings,
@@ -1128,7 +1130,11 @@ class Database:
         with self.connection() as conn:
             stmt = (
                 select(conversations)
-                .where(conversations.c.userId == user_id)
+                .where(
+                    conversations.c.userId == user_id,
+                    # The chats with the builders of stories are only shown there (docs/stories.md)
+                    conversations.c.story_of.is_(None),
+                )
                 .order_by(
                     func.coalesce(
                         conversations.c.lastMessageAt, conversations.c.createdAt
@@ -1156,6 +1162,7 @@ class Database:
         parent_id: Optional[str] = None,
         fork_message_id: Optional[int] = None,
         side_chat: bool = False,
+        story_of: Optional[str] = None,
     ) -> dict:
         """
         Create a new conversation.
@@ -1175,6 +1182,7 @@ class Database:
             parent_id: A side chat: the conversation it was forked from (docs/side_chats.md).
             fork_message_id: A side chat: the message of the parent it was forked from.
             side_chat: A side chat.
+            story_of: The chat with a story's builder: the conversation the story is from (docs/stories.md).
 
         Returns:
             The created conversation dictionary.
@@ -1197,6 +1205,7 @@ class Database:
                     parent_id=parent_id,
                     fork_message_id=fork_message_id,
                     side_chat=bool(side_chat),
+                    story_of=story_of,
                 )
                 .returning(conversations)
             )
@@ -2584,6 +2593,147 @@ class Database:
             )
         with self.connection() as conn:
             conn.execute(stmt)
+
+    # The stories of conversations (docs/stories.md, backend/services/story/)
+
+    def get_story(self, conversation_id: str) -> Optional[dict]:
+        """The story of a conversation, without its scenes; None without one."""
+        with self.connection() as conn:
+            return self._row_to_dict(
+                conn.execute(
+                    select(stories).where(stories.c.conversation_id == conversation_id)
+                ).fetchone()
+            )
+
+    def create_story(self, conversation_id: str, **values) -> bool:
+        """Begin the story of a conversation; False if it has one."""
+        with self.connection() as conn:
+            result = conn.execute(
+                pg_insert(stories)
+                .values(conversation_id=conversation_id, **values)
+                .on_conflict_do_nothing(index_elements=["conversation_id"])
+            )
+            return result.rowcount > 0
+
+    @staticmethod
+    def _update_story(conn, conversation_id: str, values: dict) -> bool:
+        """Every change of a story or its scenes goes through here."""
+        result = conn.execute(
+            update(stories)
+            .where(stories.c.conversation_id == conversation_id)
+            .values(updated_at=func.now(), **values)
+        )
+        return result.rowcount > 0
+
+    def update_story(self, conversation_id: str, **values) -> bool:
+        """Change columns of a story; False if it is gone."""
+        with self.connection() as conn:
+            return self._update_story(conn, conversation_id, values)
+
+    def delete_story(self, conversation_id: str) -> None:
+        """Delete a story with its scenes and the chat with its builder."""
+        with self.connection() as conn:
+            conn.execute(
+                delete(conversations).where(conversations.c.story_of == conversation_id)
+            )
+            conn.execute(
+                delete(stories).where(stories.c.conversation_id == conversation_id)
+            )
+
+    def get_story_builder(self, conversation_id: str) -> Optional[dict]:
+        """The chat with the builder of a conversation's story, a conversations row."""
+        with self.connection() as conn:
+            return self._row_to_dict(
+                conn.execute(
+                    select(conversations).where(
+                        conversations.c.story_of == conversation_id
+                    )
+                ).fetchone()
+            )
+
+    def get_story_scenes(self, conversation_id: str) -> List[dict]:
+        """The scenes of a conversation's story, in order."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(story_scenes)
+                .where(story_scenes.c.conversation_id == conversation_id)
+                .order_by(story_scenes.c.position, story_scenes.c.id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def update_story_scene(
+        self, conversation_id: str, scene_id: int, expected: dict = None, **values
+    ) -> bool:
+        """
+        Change columns of a scene.
+
+        Args:
+            conversation_id: The conversation the story is from.
+            scene_id: The scene.
+            expected: Only if these columns still have these values: what a model wrote doesn't
+                replace what the user changed meanwhile.
+
+        Returns:
+            False if it is gone, or isn't as expected any more.
+        """
+        for column in ("parts", "earlier"):
+            if column in values:
+                values[column] = _jsonb(values[column])
+        stmt = update(story_scenes).where(
+            story_scenes.c.id == scene_id,
+            story_scenes.c.conversation_id == conversation_id,
+        )
+        for column, value in (expected or {}).items():
+            stmt = stmt.where(story_scenes.c[column].is_not_distinct_from(value))
+        with self.connection() as conn:
+            if conn.execute(stmt.values(**values)).rowcount == 0:
+                return False
+            return self._update_story(conn, conversation_id, {})
+
+    def set_story_scenes(
+        self, conversation_id: str, scenes: List[dict], **story_values
+    ) -> bool:
+        """
+        Replace the list of a story's scenes.
+
+        Args:
+            conversation_id: The conversation the story is from.
+            scenes: The scenes in order, as columns; one with an 'id' is kept and gets these
+                columns, the others are new. Scenes that aren't in the list are deleted.
+            story_values: Columns of the story that change with it.
+
+        Returns:
+            False if the story is gone.
+        """
+        kept = [scene["id"] for scene in scenes if scene.get("id")]
+        with self.connection() as conn:
+            if not self._update_story(conn, conversation_id, story_values):
+                return False
+            conn.execute(
+                delete(story_scenes).where(
+                    story_scenes.c.conversation_id == conversation_id,
+                    story_scenes.c.id.not_in(kept),
+                )
+            )
+            for position, scene in enumerate(scenes):
+                values = {k: v for k, v in scene.items() if k != "id"}
+                values["position"] = position
+                if scene.get("id"):
+                    conn.execute(
+                        update(story_scenes)
+                        .where(
+                            story_scenes.c.id == scene["id"],
+                            story_scenes.c.conversation_id == conversation_id,
+                        )
+                        .values(**values)
+                    )
+                else:
+                    conn.execute(
+                        insert(story_scenes).values(
+                            conversation_id=conversation_id, **values
+                        )
+                    )
+            return True
 
     def delete_messages_by_conversation(self, conversation_id: str) -> int:
         """

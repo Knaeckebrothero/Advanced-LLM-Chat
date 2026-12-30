@@ -1,0 +1,108 @@
+# Stories from chats
+
+A roleplay chat retold as an audio play: a model reads the whole chat, cuts it into scenes, rewrites each one, and the voices of [reading aloud](read_aloud.md) speak it. **Make a story** in a conversation's menu opens the story's page (`/story/<conversation>`). Built on 2026-12-30, not for guests.
+
+It replaced a first version that read a chat message by message. That sounded like a chat: messages take turns, answer each other late and tell the same thing from two sides. A story doesn't, so the chat is the source here and not the text.
+
+## Decided with the owner
+
+- **Scenes, not messages.** A new scene begins where the place, the time or the situation changes, also in the middle of a message. What isn't part of the story (planning it, wishes to the model) is in no scene.
+- **The writer is free:** it merges, moves and rewords. **Close to the chat** in the start dialog keeps the spoken words instead.
+- **It stops before the voices**, since those cost credits of the voice service. The start dialog can turn that off.
+- **The user and an agent change the same story:** on the page with buttons, or by telling the builder beside it.
+- **The narrator tells the user's actions** in the third person, and their character has a voice of its own ("Your character" in the agent's settings).
+- **How loud somebody speaks has to fit the place.** In the first sample a character whispered at a market, so the writer's rules now say when a whisper is one.
+
+## How it is made
+
+One story per conversation (tables `stories` and `story_scenes`). One task per story (`backend/services/story/runs.py`) does whatever is still to do, one step after the other, and reads the story anew before each:
+
+1. **Cut:** title, name of the user's character, and the scenes with their first and last paragraph.
+2. **Notes:** what every scene's writer has to know, since each scene is written on its own: people, what happened before, threads, arc, tone.
+3. **Text:** every scene that is `todo`, one after the other, each with the notes and the end of the scene before.
+4. **Voices:** of the scenes that want them (`voice`), two scenes at once.
+
+So everything else only changes the story and starts the task: an edit, a rewrite, a retry, and going on after a restart are the same. The app can be closed. A story that is `running` without a task was interrupted by a restart, and **Go on** continues it.
+
+- **Every request begins the same** (`prompts.py`): the system prompt and the whole chat with a number per paragraph (`[12.3]`), then what is wanted. So the provider's cache has the chat from the second request on, and every writer knows the whole story. A chat that doesn't fit the model's window is the error `too_long`.
+- **What a model wrote is only kept if the scene is still the one it was asked for.** What the user changes meanwhile stays.
+- **Is it a script?** A model that refuses says so in a few sentences, which would be read aloud in the scene's place. So an answer without turns, or a tiny one next to its part of the chat, is the error `refused` with the model's words, and the other scenes go on.
+- **A rewrite** keeps the old text until the new one is there, and **Undo** goes back to it (a second one takes that back). An edit does the same.
+- **The chat goes on:** the page says how many messages are new. **Add to the story** cuts only those; the last scene can grow. If messages of a scene were changed since it was written, the scene says so, and nothing is made anew by itself.
+- **The model** is the conversation's, or one picked in the start dialog or the page's menu.
+
+## Voices
+
+`voices.py` cuts a scene's script into parts, as much as the service takes at once (ElevenLabs: 1,900 characters and 10 voices). Every part is an MP3 of its own, `FILES_DIR/story_<conversation>_<key>.mp3`, named by what is said and by whom.
+
+- **A changed line only makes its own part again.** The others keep their audio.
+- **A refused part is never sent a second time,** since a service can count refusals against the account. The text has to change first, or the part is left out (**Leave them out**). The scene plays without it meanwhile.
+- **After three refused parts in one run it stops** (`refused_often`). **Make the voices** goes on with the others. It stops at once for what would fail everywhere: `key`, `quota`, `voice`, `unavailable`.
+- **What it takes** is shown before: minutes, credits (0.22 per character of the script, measured with the tags), and for admins how many are left.
+
+## The builder
+
+An agent in a chat beside the story. The chat is a conversation of its own (`conversations.story_of`), which only this page shows: the sidebar, past chats and the memory don't have it. It has the story's model, a prompt of its own (`builder_prompt()`), and only these tools (`backend/services/tools/story_tools.py`):
+
+| Tool | What |
+|---|---|
+| `story_read` | The scenes with their state and problems, or scripts line by line with the refused lines marked |
+| `story_write` | Have scenes written anew by another model call, with an instruction |
+| `story_edit` | Change single lines by replacing text |
+| `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete |
+| `story_voice` | Make the voices, only when the user asks for it |
+
+They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. What it says before anybody asked is made in the browser from the story, without a model.
+
+## Listening
+
+`ListenService` plays the scenes as one file, since an installed web app on a locked iPhone often can't start the next one (WebKit bugs [261554](https://bugs.webkit.org/show_bug.cgi?id=261554), [261858](https://bugs.webkit.org/show_bug.cgi?id=261858), [295518](https://bugs.webkit.org/show_bug.cgi?id=295518)).
+
+This works because all audio is kept in one format (`audio.standard()`): MP3 with 128 kbit/s, 44.1 kHz, mono, without the frame that says how long the file is. Such files can be put one after the other byte by byte, and a second is always 16,000 bytes. The server joins a scene's parts that way (with a pause at its end), and the browser joins the scenes.
+
+The file begins with the scene that plays. When more scenes are ready, the next file is put together where a scene ends, but only while the app is in sight. **So a locked phone plays what was ready when the file was put together**, and goes on once the app is opened.
+
+The bar below the top bar is there on every page as long as the chat is in the sidebar. It opens to the player: position in the whole story, the scene before and after, 10 seconds, speed, and the script. Where the user was is kept in the browser, and a start of the app comes back to it, paused.
+
+## API
+
+Only for the conversation's owner, 403 for guests. All under `/api/story/{conversation}` (`backend/api/stories.py`):
+
+| Endpoint | What |
+|---|---|
+| `GET` | The story with its scenes, `null` without one. `?version=` of the last answer: 204 if nothing changed (the page asks every 2 seconds while something is made) |
+| `POST` | Make it: `{style, modelId, voices}`. 409 if there is one |
+| `PATCH` | `{title, notes, modelId}` |
+| `DELETE` | The story, its audio and the builder's chat |
+| `POST /run` | `{what: "go_on" \| "voices" \| "new_messages", scenes}` |
+| `POST /stop` | Stop; what is there stays |
+| `PATCH /scene/{id}` | One of `script`, `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key) |
+| `GET /scene/{id}/source` | The messages it is from |
+| `GET /scene/{id}/audio` | The MP3 |
+| `GET /credits` | What is left at the voice service (admins) |
+| `POST /builder` | The builder's chat, made with the first call |
+
+Errors are codes the app has texts for (`story.errors`): `refused`, `cut_off`, `too_long`, `nothing`, `gone`, `interrupted`, `refused_often`, `quota`, `key`, `voice`, `unavailable`, `failed`.
+
+Deleting a conversation deletes its story, the audio and the builder's chat (`runs.forget()`).
+
+## Browser
+
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`), and the start dialog. `StoryOpenerService` is what the conversation's menu calls. The builder is beside the story from 1100 pixels on, else a sheet with a button.
+
+## Measured (2026-12-30)
+
+| What | Time | ElevenLabs credits |
+|---|---|---|
+| Invented chat, 16 messages, 2 scenes, Kimi K3.1 Pro | about 3 min for the text, 24 s for the voices (2:20 min of audio) | about 460 |
+| A long chat, 9 scenes, Kimi K3.1 Pro | about a minute per scene; 31 parts, 58 min of audio, none refused | 0.22 per character of the script |
+
+## Tests
+
+`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. The browser's side: `story.component.spec.ts` and `listen.service.spec.ts`.
+
+## Not built
+
+- A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
+- Sounds and music.
+- Exporting the story as one audio file.

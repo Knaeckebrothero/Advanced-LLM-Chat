@@ -112,6 +112,7 @@ from backend.services.conversation_summary import (
 )
 from backend.models.attachments import AttachmentType
 from backend.services.speech import runs as speech_runs
+from backend.services.tools.story_tools import builder_prompt, story_tools
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/message", tags=["Message"])
@@ -407,6 +408,8 @@ async def _answer_parts(
     in place of all of this but its system messages. The tools stay as they are.
     """
     conversation = db.get_conversation_by_id(conversation_id)
+    if (conversation or {}).get("story_of"):
+        return _builder_parts(current_user, conversation, config)
     # In a hidden conversation hidden content is plainly shown, so its agent sees all of its memory
     hide = hide and not conversation_hidden(conversation)
     # What the agent hides on its own: the user's words, else the server's (empty: nothing)
@@ -462,6 +465,23 @@ async def _answer_parts(
         history_builder.system_instructions(conversation_id, before_message),
         toolset.notices,
         memory,
+    )
+
+
+def _builder_parts(
+    current_user: dict, conversation: dict, config: ModelConfig
+) -> AnswerParts:
+    """The chat with a story's builder (docs/stories.md): its own prompt and tools, no agent and no memory."""
+    story_of = conversation["story_of"]
+    return AnswerParts(
+        ToolRegistry(story_tools(story_of, current_user))
+        if config.supports_tools
+        else None,
+        ConversationHistoryBuilder(db),
+        builder_prompt(story_of),
+        False,
+        [],
+        [],
     )
 
 

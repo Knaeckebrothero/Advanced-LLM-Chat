@@ -3,13 +3,9 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { TranslateModule } from '@ngx-translate/core';
-import { firstValueFrom } from 'rxjs';
 import { Message } from '../../../data/objects/message';
 import { ISpeech, ISpeechScript } from '../../../data/models/speech.model';
-import { AuthService } from '../../../auth/auth.service';
-import { ListenDialogService } from '../../../components/listen/listen-dialog.component';
 import { ApiService } from '../../../services/api.service';
-import { ChatStateService } from '../../../services/chat-state.service';
 import { SpeechService } from '../../../services/speech.service';
 import { SpeechScriptComponent } from './speech-script.component';
 
@@ -49,25 +45,7 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
   scriptError = false;
   private scriptOf: number | null = null;  // madeAt of the script that is loaded or loading
 
-  constructor(
-    private service: SpeechService,
-    private api: ApiService,
-    private auth: AuthService,
-    private chatState: ChatStateService,
-    private listenDialog: ListenDialogService
-  ) {}
-
-  /** The chat can be read on from here (docs/read_aloud.md, "A whole chat"). */
-  get canListen(): boolean {
-    return !this.auth.isGuest;
-  }
-
-  async listenOn(): Promise<void> {
-    this.audioRef?.nativeElement.pause();
-    const { conversationId, id } = this.message;
-    const conversations = await firstValueFrom(this.chatState.conversations$);
-    this.listenDialog.open(conversationId, conversations.find(c => c.id === conversationId)?.name ?? '', id!);
-  }
+  constructor(private service: SpeechService, private api: ApiService) {}
 
   get running(): boolean {
     return this.service.isRunning(this.speech);

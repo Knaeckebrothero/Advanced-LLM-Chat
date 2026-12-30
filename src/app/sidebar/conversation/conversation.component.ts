@@ -20,8 +20,7 @@ import { FamilyModeService } from '../../services/family-mode.service';
 import { ConversationFilesDialogService } from '../../components/conversation-files/conversation-files-dialog.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SideChatService } from '../../services/side-chat.service';
-import { SpeechService } from '../../services/speech.service';
-import { ListenDialogService } from '../../components/listen/listen-dialog.component';
+import { StoryOpenerService } from '../../story/story-opener.service';
 import {
   DeleteConversationChoice, DeleteConversationDialogComponent, DeleteConversationDialogData
 } from './delete-conversation-dialog.component';
@@ -64,8 +63,7 @@ export class ConversationComponent implements OnInit, OnDestroy {
     private filesDialog: ConversationFilesDialogService,
     private dialog: MatDialog,
     private sideChats: SideChatService,
-    private speech: SpeechService,
-    private listenDialog: ListenDialogService
+    private stories: StoryOpenerService
   ) {}
 
   onSelect(): void {
@@ -211,13 +209,18 @@ export class ConversationComponent implements OnInit, OnDestroy {
     this.filesDialog.open(this.conversation.id, this.conversation.name);
   }
 
-  /** The whole chat can be read aloud (docs/read_aloud.md): not for guests, and only if the server can read. */
-  get canListen(): boolean {
-    return !this.auth.isGuest && this.speech.available;
+  /** The chat can be retold as an audio play (docs/stories.md): not for guests. */
+  get canMakeStory(): boolean {
+    return !this.auth.isGuest;
   }
 
-  listenToChat(): void {
-    this.listenDialog.open(this.conversation.id, this.conversation.name);
+  /** The page of the chat's story; without one it asks how to make it. */
+  async openStory(): Promise<void> {
+    try {
+      await this.stories.open(this.conversation.id);
+    } catch (error) {
+      this.snackBar.open(this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
+    }
   }
 
   /** Whether the summary of this conversation is being written (summarizeConversation()). */

@@ -2,25 +2,26 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { RouterLink } from '@angular/router';
 import { TranslateModule } from '@ngx-translate/core';
 import { combineLatest, Subscription } from 'rxjs';
 import { SpeechScriptComponent } from '../../chat-ui/chat-ui-message/speech-player/speech-script.component';
 import { Conversation } from '../../data/objects/conversation';
 import { ChatStateService } from '../../services/chat-state.service';
-import { ListenService } from '../../services/listen.service';
+import { isReady, ListenService } from '../../services/listen.service';
 import { SpeechService } from '../../services/speech.service';
 import { clock } from './listen-time';
 
 const RATES = [1, 1.25, 1.5, 0.75];
 
 /**
- * The chat that is listened to (docs/read_aloud.md, "A whole chat"): a bar below the top bar, on
- * every page, that opens to the whole player with what is read.
+ * The story that is listened to (docs/stories.md): a bar below the top bar, on every page, that
+ * opens to the whole player with what is read.
  */
 @Component({
   selector: 'app-listen-bar',
   standalone: true,
-  imports: [MatButtonModule, MatIconModule, MatProgressSpinnerModule, SpeechScriptComponent, TranslateModule],
+  imports: [MatButtonModule, MatIconModule, MatProgressSpinnerModule, RouterLink, SpeechScriptComponent, TranslateModule],
   templateUrl: './listen-bar.component.html',
   styleUrls: ['./listen-bar.component.scss']
 })
@@ -46,16 +47,14 @@ export class ListenBarComponent implements OnInit, OnDestroy {
 
   /** The bar is there as long as its conversation is in the sidebar; a start of the app brings it back. */
   private follow(all: Conversation[], visible: Conversation[]): void {
-    const id = this.listen.conversationId;
+    const id = this.listen.known;
     const conversation = all.find(c => c.id === id);
     if (!conversation) {
       if (id && this.known === id) this.listen.close();  // Deleted
       return;
     }
     this.known = id;
-    const listed = conversation.sideChat && conversation.parentId ? conversation.parentId : id;
-    if (!visible.some(c => c.id === listed)) this.listen.close(true);
-    else if (this.listen.chat) this.listen.chat.name = conversation.name;
+    if (!visible.some(c => c.id === id)) this.listen.close(true);
     else void this.listen.restore();
   }
 
@@ -68,18 +67,8 @@ export class ListenBarComponent implements OnInit, OnDestroy {
   }
 
   get nextIsReady(): boolean {
-    return this.listen.sections.at(this.listen.index + 1)?.status === 'ready';
-  }
-
-  /** Why no more is made, or why it doesn't play. */
-  get problem(): string | null {
-    return this.listen.failure ?? this.listen.state?.error ?? null;
-  }
-
-  /** Something is still to be made and nobody makes it. */
-  get canMakeRest(): boolean {
-    const state = this.listen.state;
-    return !!state && !state.making && state.missing.messages > 0;
+    const next = this.listen.scenes[this.listen.index + 1];
+    return !!next && isReady(next);
   }
 
   seek(event: Event): void {
@@ -91,7 +80,7 @@ export class ListenBarComponent implements OnInit, OnDestroy {
   }
 
   playAt(offset: number): void {
-    this.listen.goTo(this.listen.current!.messageId, offset);
+    this.listen.goTo(this.listen.current!.id, offset);
     if (!this.listen.playing) this.listen.play();
   }
 

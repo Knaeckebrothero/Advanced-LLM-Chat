@@ -1,0 +1,423 @@
+"""
+The tools of a story's builder (docs/stories.md, "The builder"): the agent in the chat beside a
+story, which changes it as the user asks. They work on the same story as the buttons of the page.
+
+The scenes have the numbers the page shows, from 1. Writing and voices are made by the story's task
+(backend/services/story/runs.py); the tools wait for it, so the builder can say how it went.
+"""
+
+import asyncio
+import time
+from typing import Callable, Optional
+
+from backend.database import db
+from backend.llm.tools import Tool, ToolError, ToolInputError
+from backend.services.speech.script import parse_script
+from backend.services.story import prompts, runs, voices
+from backend.services.story import state as states
+from backend.services.story.transcript import Transcript
+
+# How long a tool waits for the story's task; it goes on after that
+WAIT_SECONDS = 900
+POLL_SECONDS = 1
+
+STATUS = {
+    states.WAITING: "not written yet",
+    states.WRITING: "being written",
+    states.WRITTEN: "written, no voices yet",
+    states.VOICING: "its voices are being made",
+    states.VOICED: "written, with its voices",
+}
+PROBLEMS = {
+    "refused": "the model refused to write it",
+    "cut_off": "the model's answer was cut off",
+    "gone": "its messages are no longer in the chat",
+    "too_long": "the chat is too long for the model",
+    "interrupted": "the server was restarted in the middle of it",
+    "refused_often": "the voice service refused several parts, so no more were sent",
+    "quota": "the credits of the voice service are used up",
+    "key": "the voice service doesn't accept the server's key",
+    "voice": "a voice isn't there any more",
+    "unavailable": "no voice service is set up",
+}
+
+
+def _problem(code: str, detail: Optional[str] = None) -> str:
+    text = PROBLEMS.get(code, f"it failed ({code})")
+    return f'{text}: "{detail}"' if detail else text
+
+
+def story_tools(conversation_id: str, user: dict) -> list[Tool]:
+    """The builder's tools, bound to the story of a conversation and to its user."""
+
+    def load() -> dict:
+        story = states.state(conversation_id)
+        if story is None:
+            raise ToolError("The story was deleted.")
+        return story
+
+    def scene_of(story: dict, number: int) -> dict:
+        if not 1 <= number <= len(story["scenes"]):
+            raise ToolInputError(
+                f"There is no scene {number}, the story has {len(story['scenes'])}."
+            )
+        return story["scenes"][number - 1]
+
+    def refused_lines(scene: dict) -> list[tuple[int, int]]:
+        return [
+            (part["first"], part["last"])
+            for part in scene["parts"]
+            if part["status"] == "refused"
+        ]
+
+    def line_about(scene: dict) -> str:
+        said = f"{scene['number']}. {scene['title']} ({scene['place']}), messages {scene['firstMessage']} to {scene['lastMessage']}: "
+        said += STATUS[scene["status"]]
+        if scene["duration"]:
+            said += f", {states.duration_text(scene['duration'])}"
+        elif scene["characters"]:
+            said += f", {scene['characters']} characters"
+        if scene["error"]:
+            said += f". Problem: {_problem(scene['error'], scene['errorDetail'])}"
+        if refused_lines(scene):
+            said += ". The voice service refused lines " + " and ".join(
+                f"{first + 1} to {last + 1}" for first, last in refused_lines(scene)
+            )
+        if scene["chatChanged"]:
+            said += ". The chat was changed since it was written"
+        return said + "."
+
+    async def wait_until(done: Callable[[dict], bool]) -> dict:
+        """The story once this is true, or once nobody works on it any more."""
+        end = time.monotonic() + WAIT_SECONDS
+        while True:
+            story = load()
+            if done(story) or not story["running"] or time.monotonic() > end:
+                return story
+            await asyncio.sleep(POLL_SECONDS)
+
+    def outcome(story: dict, numbers: list[int]) -> str:
+        said = [line_about(scene_of(story, n)) for n in numbers]
+        if story["error"]:
+            said.append(
+                f"The work stopped: {_problem(story['error'], story['errorDetail'])}."
+            )
+        return "\n".join(said)
+
+    async def read(scenes: Optional[list[int]] = None) -> str:
+        story = load()
+        if not scenes:
+            said = [f"Title: {story['title']}", "", "Scenes:"]
+            said += [line_about(scene) for scene in story["scenes"]]
+            if story["leftOut"]:
+                said.append(f"In no scene: messages {story['leftOut']}.")
+            if story["newMessages"]:
+                said.append(
+                    f"The chat went on: {story['newMessages']} messages are not in the story yet."
+                )
+            if story["error"]:
+                said.append(
+                    f"The work stopped: {_problem(story['error'], story['errorDetail'])}."
+                )
+            if story["missing"]["credits"]:
+                said.append(
+                    f"The missing voices take about {story['missing']['credits']} credits."
+                )
+            return "\n".join(
+                [*said, "", "Notes for all scenes:", story["notes"] or "-"]
+            )
+        said = []
+        cast = voices.cast(voices.settings(conversation_id, story["player"]))
+        for number in scenes:
+            scene = scene_of(story, number)
+            said.append(line_about(scene))
+            for n, line in enumerate(parse_script(scene["script"] or "", cast)):
+                mark = any(a <= n <= b for a, b in refused_lines(scene))
+                said.append(
+                    f"{n + 1}{' (refused)' if mark else ''}| {line.speaker}: {line.text}"
+                )
+            said.append("")
+        return "\n".join(said).strip()
+
+    async def change(
+        title: Optional[str] = None,
+        notes: Optional[str] = None,
+        scenes: Optional[list[dict]] = None,
+    ) -> str:
+        story, said = load(), []
+        if title and title.strip():
+            db.update_story(conversation_id, title=title.strip()[:120])
+            said.append("The title is changed.")
+        if notes and notes.strip():
+            db.update_story(conversation_id, notes=notes.strip())
+            said.append(
+                "The notes are changed. They count for what is written from now on; scenes that are "
+                "written stay as they are until story_write."
+            )
+        if scenes:
+            if story["step"] == "cut":
+                raise ToolError(
+                    "The chat is just being cut into scenes. Try again soon."
+                )
+            transcript = Transcript.load(conversation_id)
+            cuts = []
+            for number, scene in enumerate(scenes, 1):
+                first = transcript.find(str(scene.get("first") or ""))
+                last = transcript.find_end(str(scene.get("last") or ""))
+                if first is None or last is None or first.place > last.place:
+                    raise ToolInputError(
+                        f"Scene {number}: first and last have to be paragraphs of the chat, such as 4.1 and 6.3."
+                    )
+                if cuts and first.place <= cuts[-1].last:
+                    raise ToolInputError(
+                        f"Scene {number} begins before scene {number - 1} ends."
+                    )
+                cuts.append(
+                    prompts.SceneCut(
+                        first.place,
+                        last.place,
+                        str(scene.get("title") or f"Scene {number}")[:80],
+                        str(scene.get("place") or "")[:120],
+                        str(scene.get("happens") or "")[:300],
+                    )
+                )
+            new = runs.set_cut(conversation_id, cuts)
+            said.append(f"The story has {len(cuts)} scenes now.")
+            if new:
+                runs.start(conversation_id, user)
+                story = await wait_until(lambda s: _written(s, new))
+                said.append(outcome(story, new))
+        if not said:
+            raise ToolInputError("Give a title, notes or scenes.")
+        return "\n".join(said)
+
+    def _written(story: dict, numbers: list[int]) -> bool:
+        waiting = (states.WAITING, states.WRITING)
+        return all(
+            story["scenes"][n - 1]["status"] not in waiting
+            or story["scenes"][n - 1]["error"]
+            for n in numbers
+            if n <= len(story["scenes"])
+        )
+
+    async def write(scenes: list[int], instruction: str) -> str:
+        story = load()
+        ids = [scene_of(story, n)["id"] for n in scenes]
+        runs.write_again(conversation_id, ids, instruction)
+        runs.start(conversation_id, user)
+        return outcome(await wait_until(lambda s: _written(s, scenes)), scenes)
+
+    async def edit(scene: int, edits: list[dict]) -> str:
+        story = load()
+        target = scene_of(story, scene)
+        script = target["script"]
+        if not script:
+            raise ToolError(f"Scene {scene} isn't written yet.")
+        for number, change_ in enumerate(edits, 1):
+            old, new = str(change_.get("old") or ""), str(change_.get("new") or "")
+            if not old or script.count(old) != 1:
+                raise ToolInputError(
+                    f"Edit {number}: its old text is {'missing' if not old else f'there {script.count(old)} times'}. "
+                    "It has to be there exactly once, as in the script. Nothing was changed."
+                )
+            script = script.replace(old, new)
+        if not parse_script(script):
+            raise ToolInputError("Nothing would be left of the scene.")
+        await runs.edit_script(conversation_id, target["id"], script)
+        after = scene_of(load(), scene)
+        missing = [p for p in after["parts"] if p["status"] in ("none", "failed")]
+        return f"Changed. {line_about(after)}" + (
+            f" {len(missing)} of its {len(after['parts'])} voice parts have to be made (again)."
+            if missing and len(missing) < len(after["parts"])
+            else ""
+        )
+
+    async def voice(scenes: Optional[list[int]] = None) -> str:
+        story = load()
+        if not story["hasVoices"]:
+            raise ToolError(PROBLEMS["unavailable"].capitalize() + ".")
+        numbers = scenes or [scene["number"] for scene in story["scenes"]]
+        ids = [scene_of(story, n)["id"] for n in numbers]
+        runs.want_voices(conversation_id, ids)
+        runs.start(conversation_id, user)
+        busy = (states.WAITING, states.WRITING, states.VOICING)
+        story = await wait_until(
+            lambda s: all(s["scenes"][n - 1]["status"] not in busy for n in numbers)
+        )
+        return outcome(story, numbers)
+
+    number = {"type": "integer", "description": "The scene's number, from 1"}
+    numbers = {"type": "array", "items": {"type": "integer"}}
+    return [
+        Tool(
+            name="story_read",
+            title="Read the story",
+            description=(
+                "The story as it is now. Without scenes: its title, the notes, and all scenes with their messages, "
+                "length, state and problems. With scenes: their scripts line by line, with the lines the voice service "
+                "refused marked. The user can change the story on the page too, so read before you change something."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "scenes": {
+                        **numbers,
+                        "description": "The numbers of the scenes to read",
+                    }
+                },
+                "required": [],
+            },
+            func=read,
+        ),
+        Tool(
+            name="story_write",
+            title="Write scenes",
+            description=(
+                "Have scenes written anew. Another model writes each of them, with the chat, the notes, the script so "
+                "far and your instruction; it doesn't know this conversation, so say everything it needs. For changes "
+                "to a whole scene: its length, mood, order, or what is told. It takes up to a minute per scene, and "
+                "you get how it went."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "scenes": {**numbers, "description": "The scenes' numbers"},
+                    "instruction": {
+                        "type": "string",
+                        "description": "What should be different, and what has to stay",
+                    },
+                },
+                "required": ["scenes", "instruction"],
+            },
+            func=write,
+        ),
+        Tool(
+            name="story_edit",
+            title="Edit a scene",
+            description=(
+                "Change single lines of a scene's script yourself, by replacing text: for a word, a line, a tag such "
+                "as [teasing], or lines the voice service refused. The script has one line per turn, "
+                '"Name: [tag] text", with Narrator for narration.'
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "scene": number,
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old": {
+                                    "type": "string",
+                                    "description": "The text as it is in the script, there exactly once (without the line's number)",
+                                },
+                                "new": {
+                                    "type": "string",
+                                    "description": "What stands there instead; empty deletes it",
+                                },
+                            },
+                            "required": ["old", "new"],
+                        },
+                    },
+                },
+                "required": ["scene", "edits"],
+            },
+            func=edit,
+        ),
+        Tool(
+            name="story_change",
+            title="Change the story",
+            description=(
+                "Change the title, the notes for all scenes, or the list of scenes. scenes is the whole new list in "
+                "order, also with those that stay: this is how you merge, split, move the bounds of, rename or delete "
+                "scenes. A scene whose first and last paragraph stay the same keeps its script and voices, the others "
+                "are written, and you get how that went."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "notes": {
+                        "type": "string",
+                        "description": "The whole notes, in place of the ones before",
+                    },
+                    "scenes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "first": {
+                                    "type": "string",
+                                    "description": 'Its first paragraph in the chat, such as "4.1"',
+                                },
+                                "last": {
+                                    "type": "string",
+                                    "description": 'Its last paragraph, such as "6.3"',
+                                },
+                                "title": {
+                                    "type": "string",
+                                    "description": "One to four words",
+                                },
+                                "place": {
+                                    "type": "string",
+                                    "description": "Where and when, short",
+                                },
+                                "happens": {
+                                    "type": "string",
+                                    "description": "What happens, in a short sentence",
+                                },
+                            },
+                            "required": ["first", "last", "title", "place", "happens"],
+                        },
+                    },
+                },
+                "required": [],
+            },
+            func=change,
+        ),
+        Tool(
+            name="story_voice",
+            title="Make the voices",
+            description=(
+                "Have the voices made that are missing, of these scenes or of all. The voice service costs the user "
+                "money, so only when they ask for it. A part it refused isn't sent again until its text is changed. "
+                "It takes about a minute per scene."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "scenes": {
+                        **numbers,
+                        "description": "The scenes' numbers; all of them without it",
+                    }
+                },
+                "required": [],
+            },
+            func=voice,
+        ),
+    ]
+
+
+BUILDER = """You are the builder of a story: a roleplay chat between a player and a storyteller is retold as an audio play. It was cut into scenes, notes were written that hold for all of them, each scene was written as a script by another model, and a voice service speaks it. The user sees the story on a page, with this chat beside it, and tells you what should be different.
+
+- Do what the user asks with your tools, then say in a sentence or two what changed. The page shows the scripts, so don't repeat them.
+- Use the scenes' numbers and titles when you talk about them.
+- Read what you are about to change first: the user can edit everything on the page as well.
+- The chat below is the source. {{player}} is the player's character. Paragraphs are numbered [message.paragraph], which is how story_change names where a scene begins and ends.
+- The story may leave out, merge, reorder and reword what the chat says, dialogue too. It should sound like a story, not like a chat.
+- Voices cost money. Make them only when the user asks. One exception: after you reworded lines the voice service refused, have that scene spoken again, since that is what it was for.
+- When the service refused lines, it doesn't say why. Offer to reword them so that the moment stays, or to let the narrator lead over it.
+- If a tool says that something failed, tell the user what and why.
+
+The chat:
+
+{{chat}}"""
+
+
+def builder_prompt(conversation_id: str) -> str:
+    """The builder's system prompt, with the chat the story is from."""
+    story = db.get_story(conversation_id)
+    player = runs.player_name(story) if story else prompts.PLAYER
+    chat = Transcript.load(conversation_id).text(player)
+    return BUILDER.replace("{{player}}", player).replace("{{chat}}", chat)

@@ -1,0 +1,167 @@
+import { Component, ElementRef, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { TranslateModule } from '@ngx-translate/core';
+import { IShownLine, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
+import { clock } from '../components/listen/listen-time';
+import { IStory, IStoryPart, IStoryScene, IStorySceneChange, IStorySource } from '../data/models/story.model';
+import { ApiService } from '../services/api.service';
+import { errorKey, sceneScript } from './story-text';
+
+/** Lines of a scene that belong together: a part the voice service refused, or that is left out, is marked. */
+interface ILineGroup {
+  part: IStoryPart | null;
+  lines: { line: IShownLine; index: number }[];
+}
+
+/** A scene of a story: closed a row with its title and state, open its text, where it is from, and what can be done. */
+@Component({
+  selector: 'app-story-scene',
+  standalone: true,
+  imports: [FormsModule, MatButtonModule, MatIconModule, TranslateModule],
+  templateUrl: './story-scene.component.html',
+  styleUrls: ['./story-scene.component.scss']
+})
+export class StorySceneComponent implements OnChanges {
+  @Input({ required: true }) story!: IStory;
+  @Input({ required: true }) scene!: IStoryScene;
+  @Input() busy = false;  // A change of the story is on its way
+  @Input() line = -1;  // The line that is read now
+  @Input() playing = false;  // This scene is read now
+
+  @Output() changed = new EventEmitter<IStorySceneChange>();
+  @Output() retry = new EventEmitter<void>();
+  @Output() ask = new EventEmitter<string>();  // A question for the builder: a key under story.builder
+  @Output() listen = new EventEmitter<number>();  // From this second on
+  @Output() pause = new EventEmitter<void>();
+
+  readonly time = clock;
+  readonly errorKey = errorKey;
+  open = false;
+  view: 'text' | 'source' = 'text';
+  editing = false;
+  draft = '';
+  asking = false;
+  wish = '';
+  groups: ILineGroup[] = [];
+  source: IStorySource[] | null = null;
+  sourceFailed = false;
+
+  constructor(private api: ApiService, private host: ElementRef<HTMLElement>) {}
+
+  ngOnChanges(changes: SimpleChanges): void {
+    const change = changes['scene'];
+    if (!change) return;
+    const before = change.previousValue as IStoryScene | undefined;
+    this.groups = this.grouped();
+    if (before?.firstMessage !== this.scene.firstMessage || before?.lastMessage !== this.scene.lastMessage
+      || before?.chatChanged !== this.scene.chatChanged) {
+      this.source = null;
+      if (this.open && this.view === 'source') void this.loadSource();
+    }
+  }
+
+  get refused(): IStoryPart[] {
+    return this.scene.parts.filter(part => part.status === 'refused');
+  }
+
+  get canOpen(): boolean {
+    return !!this.scene.script || !!this.scene.error || this.scene.status !== 'waiting';
+  }
+
+  /** The state on the row: a key under story.status, or the length once there is something to hear. */
+  get status(): string | null {
+    const scene = this.scene;
+    if (scene.error) return 'error';
+    if (scene.status === 'waiting' || scene.status === 'writing' || scene.status === 'voicing') return scene.status;
+    if (this.refused.length) return 'refused';
+    return scene.duration ? null : 'written';
+  }
+
+  get messages(): string {
+    const { firstMessage, lastMessage } = this.scene;
+    return firstMessage === lastMessage ? `${firstMessage}` : `${firstMessage}–${lastMessage}`;
+  }
+
+  toggle(): void {
+    this.open = !this.open;
+    if (this.open && this.view === 'source') void this.loadSource();
+  }
+
+  /** Open it and bring it into view. */
+  show(): void {
+    this.open = true;
+    this.view = 'text';
+    setTimeout(() => this.host.nativeElement.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }
+
+  showView(view: 'text' | 'source'): void {
+    this.view = view;
+    if (view === 'source') void this.loadSource();
+  }
+
+  edit(): void {
+    this.view = 'text';
+    this.editing = true;
+    this.asking = false;
+    this.draft = this.scene.script ?? '';
+    // At the lines that need it
+    const first = this.refused[0]?.first;
+    setTimeout(() => {
+      const area = this.host.nativeElement.querySelector('textarea');
+      if (!area) return;
+      area.focus();
+      const at = first ? this.draft.split('\n').slice(0, first).join('\n').length + 1 : 0;
+      area.setSelectionRange(at, at);
+      area.scrollTop = at ? area.scrollHeight * at / this.draft.length - area.clientHeight / 3 : 0;
+    });
+  }
+
+  save(): void {
+    if (!this.draft.trim()) return;
+    this.changed.emit({ script: this.draft });
+    this.editing = false;
+  }
+
+  toggleWish(): void {
+    this.asking = !this.asking;
+    if (this.asking) setTimeout(() => this.host.nativeElement.querySelector<HTMLInputElement>('.scene-wish input')?.focus());
+  }
+
+  rewrite(): void {
+    this.changed.emit({ rewrite: this.wish.trim() });
+    this.asking = false;
+    this.wish = '';
+  }
+
+  play(line: IShownLine): void {
+    if (line.start !== null) this.listen.emit(line.start);
+  }
+
+  async loadSource(): Promise<void> {
+    if (this.source) return;
+    this.sourceFailed = false;
+    const scene = this.scene;
+    try {
+      const source = await this.api.getStorySource(this.story.conversationId, scene.id);
+      this.source = source;
+    } catch (error) {
+      console.error('Could not load what the scene is from:', error);
+      this.sourceFailed = true;
+    }
+  }
+
+  private grouped(): ILineGroup[] {
+    const groups: ILineGroup[] = [];
+    const lines = shownLines(sceneScript(this.scene, this.story));
+    lines.forEach((line, index) => {
+      const part = this.scene.parts.find(p => (p.status === 'refused' || p.status === 'left_out')
+        && p.first <= index && index <= p.last) ?? null;
+      const last = groups[groups.length - 1];
+      if (last && last.part === part) last.lines.push({ line, index });
+      else groups.push({ part, lines: [{ line, index }] });
+    });
+    return groups;
+  }
+}

@@ -18,7 +18,6 @@ export interface ISpeech {
   duration?: number | null;  // Seconds
   error?: string | null;     // Why it failed: a key under speech.errors
   madeAt: number;  // Changes with the audio
-  forChat?: boolean;  // Being made because the whole chat is read
 }
 
 /** What is read: the message as the model rewrote it. */
@@ -30,35 +29,12 @@ export interface ISpeechScript {
     start?: number | null;  // The second of the audio it begins at, if known
   }[];
   voices: Record<string, string>;  // The name of each speaker's voice
+  speakers?: string[];  // The order their colors go by, where it isn't the one they come up in
 }
 
 export interface IConversationSpeech {
   available: boolean;  // Whether the server can read aloud at all
   speech: ISpeech[];
-}
-
-/** A message of a chat that is read as a whole. */
-export interface IListenSection {
-  messageId: number;
-  byUser: boolean;
-  status: 'none' | ISpeech['status'];
-  leftOut: boolean;  // It has no speech and won't get one, see error
-  error?: string | null;
-  duration?: number | null;
-  madeAt: number;
-}
-
-/** A chat read as a whole, from a message on (GET /api/conversation/{id}/listen). */
-export interface IListenState {
-  making: boolean;
-  error?: string | null;  // Why the making stopped before the end: a key under speech.errors
-  sections: IListenSection[];
-  missing: {  // What isn't ready takes, about
-    messages: number;
-    seconds: number;
-    credits?: number | null;  // Of the voice service, if it counts in them
-  };
-  creditsLeft?: number | null;  // Only for admins
 }
 
 /** The default rules of a rewrite prompt, and the format the server adds to any rules. */
@@ -94,7 +70,7 @@ export interface ISpeechCastMember {
   manner?: string | null;  // How it speaks, for the model that directs the voices
 }
 
-/** The user's part when a whole chat is read. */
+/** The user's character in the story of a chat (docs/stories.md). */
 export interface ISpeechUser {
   name?: string | null;    // Their character's, in roleplay
   voice?: string | null;   // null = one is picked
