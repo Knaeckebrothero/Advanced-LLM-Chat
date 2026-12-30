@@ -517,6 +517,7 @@ stories = Table(
     Column("error_detail", Text),
     Column("agent_spent", Integer),  # Credits, since the user last said yes
     Column("proposal", JSONB),  # See backend/services/story/budget.py
+    Column("known", JSONB),  # What the builder knows of it, see story/told.py
     Column("created_at", DateTime, server_default=func.now()),
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )
@@ -623,6 +624,49 @@ message_story_notes = Table(
         nullable=False,
     ),
     Column("note", Text, nullable=False),
+)
+
+# The lines the user marked while listening (backend/services/story/marks.py)
+story_marks = Table(
+    "story_marks",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("stories.conversation_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column(
+        "scene_id",
+        Integer,
+        ForeignKey("story_scenes.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("line", Integer, nullable=False),  # Its number then, from 0
+    Column("text", Text, nullable=False),  # Its words then
+    Column("take", Text),  # When the audio was made that was heard
+    Column("reason", Text),
+    Column("made_at", DateTime, server_default=func.now()),
+)
+
+# In the chat with a story's builder: the place a message is about, or where an answer's links lead
+message_story_places = Table(
+    "message_story_places",
+    metadata,
+    Column(
+        "message_id",
+        BigInteger,
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("place", JSONB, nullable=False),
 )
 
 # Skills (docs/skills.md): texts that tell an agent how to do one kind of work, written by admins,

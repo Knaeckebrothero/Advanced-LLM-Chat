@@ -392,6 +392,58 @@
       font-weight: 500;
     }
 
+    // A link to a place in a story, with a button to play from there
+    .story-place {
+      display: inline-flex;
+      align-items: stretch;
+      max-width: 100%;
+      margin: 2px 0;
+      border: 1px solid var(--theme-border);
+      border-radius: 17px;
+      vertical-align: middle;
+
+      a {
+        padding: 4px 8px 4px 12px;
+        border-radius: 17px 0 0 17px;
+        font-weight: 500;
+        line-height: 1.4;
+      }
+
+      button {
+        flex: none;
+        width: 34px;
+        padding: 0;
+        border: 0;
+        border-inline-start: 1px solid var(--theme-border);
+        border-radius: 0 17px 17px 0;
+        background: transparent;
+        color: var(--theme-primary);
+        font-size: 20px;
+        cursor: pointer;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--theme-primary);
+        outline-offset: 0;
+      }
+
+      @media (hover: hover) {
+        :hover {
+          background: var(--theme-row-hover);
+        }
+      }
+
+      @media (max-width: 768px) {
+        a {
+          padding-block: 6px;
+        }
+
+        button {
+          width: 40px;
+        }
+      }
+    }
+
     // Inline code
     code {
       background-color: var(--theme-code-bg);

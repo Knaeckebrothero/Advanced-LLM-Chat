@@ -449,7 +449,18 @@ def test_script():
         plain_text,
         split_scene,
         system_prompt,
+        with_line,
     )
+
+    # Other words in one line, whatever the script around it looks like
+    script = "```\nIt is dark.\n**Mara** (female): Hi. *She waves to him.* Come in!\nBen: No."
+    changed = with_line(script, 3, "Come\nup!", ["Mara"])
+    assert changed == (
+        "Narrator: It is dark.\nMara (female): Hi.\nNarrator: She waves to him.\n"
+        "Mara (female): Come up!\nBen: No."
+    ), changed
+    assert len(parse_script(changed, ["Mara"])) == 5
+    assert with_line(script, 5, "x") is None and with_line(script, 0, " ") is None
 
     lines = parse_script(
         "```\n"

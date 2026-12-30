@@ -1,18 +1,32 @@
-import { Component, DoCheck, ElementRef, Input, OnChanges, SimpleChanges, ViewChild } from '@angular/core';
+import { Component, DoCheck, ElementRef, Input, OnChanges, OnDestroy, SimpleChanges, ViewChild } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { TranslateModule } from '@ngx-translate/core';
 import { IShownLine, lineAt, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
 import { clock } from '../components/listen/listen-time';
-import { IStory, IStoryScene } from '../data/models/story.model';
+import { IStory, IStoryMark, IStoryScene, StoryMarkReason } from '../data/models/story.model';
 import { isReady, ListenService } from '../services/listen.service';
 import { SpeechService } from '../services/speech.service';
-import { fileNameOf, saveBlob } from '../utils/download.util';
+import { StoryHost } from './story-host';
+import { StoryLineComponent } from './story-line.component';
+import { StoryMarkComponent } from './story-mark.component';
+import { heardLines, isWhole, partOf, saysBelow, wordsOf } from './story-places';
+import { StoryReasonsComponent } from './story-reasons.component';
 import { sceneScript } from './story-text';
 
 const RATES = [1, 1.25, 1.5, 0.75];
+// The strip of a line that was just marked goes by itself, sooner once it is said what is wrong
+const STRIP_MS = 7000;
+const SAID_MS = 1400;
+
+/** A marked line for the list of them. */
+interface IMarked {
+  mark: IStoryMark;
+  scene: IStoryScene;
+  words: string;
+  start: number | null;  // Its second in the scene, if it has a voice
+}
 
 /** A scene as it is heard. */
 interface IHeard {
@@ -24,16 +38,19 @@ interface IHeard {
 
 /**
  * The last step of a story (docs/stories.md, "Listening"): the text of all scenes, which follows
- * the audio, and below it the player of the whole story, which can also be downloaded.
+ * the audio, with a menu below the line that was tapped, and below it the player of the whole
+ * story, where a line that isn't right is marked while it plays on.
  */
 @Component({
   selector: 'app-story-listen',
   standalone: true,
-  imports: [MatButtonModule, MatIconModule, MatProgressSpinnerModule, MatSnackBarModule, TranslateModule],
+  imports: [
+    MatButtonModule, MatIconModule, MatProgressSpinnerModule, StoryLineComponent, StoryMarkComponent, StoryReasonsComponent, TranslateModule
+  ],
   templateUrl: './story-listen.component.html',
   styleUrls: ['./story-listen.component.scss']
 })
-export class StoryListenComponent implements OnChanges, DoCheck {
+export class StoryListenComponent implements OnChanges, DoCheck, OnDestroy {
   @Input({ required: true }) story!: IStory;
   @ViewChild('text') private textRef?: ElementRef<HTMLElement>;
 
@@ -41,18 +58,22 @@ export class StoryListenComponent implements OnChanges, DoCheck {
   scenes: IHeard[] = [];
   total = 0;
   dragged: number | null = null;  // Where the slider is held
-  saving = false;
   sceneId = 0;  // What is read now; 0: nothing
   line = -1;  // -1: which of its lines isn't known
 
-  private jumped = false;  // The user went somewhere else in the audio
+  picked: { scene: number; line: number } | null = null;  // The line that was tapped, with its menu
+  strip: number | null = null;  // The mark that was just made
+  listOpen = false;  // The marks, one below the other
+  readonly saysBelow = saysBelow;
 
-  constructor(
-    readonly listen: ListenService,
-    private speech: SpeechService,
-    private snackBar: MatSnackBar,
-    private translate: TranslateService
-  ) {}
+  private jumped = false;  // The user went somewhere else in the audio
+  private stripTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(readonly listen: ListenService, private speech: SpeechService, readonly page: StoryHost) {}
+
+  ngOnDestroy(): void {
+    this.openStrip(null);
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (!changes['story']) return;
@@ -74,7 +95,9 @@ export class StoryListenComponent implements OnChanges, DoCheck {
     const heard = this.mine && (playing || waiting || offset) ? this.scenes.find(h => h.scene.id === current?.id) : undefined;
     const sceneId = heard?.scene.id ?? 0;
     const line = heard?.ready ? lineAt(heard.lines, offset) : -1;
+    if (heard && !playing && offset >= heard.scene.duration! - 0.2) this.wasHeard(sceneId, line);  // The last one
     if (sceneId === this.sceneId && line === this.line) return;
+    if (playing && !this.jumped && sceneId) this.wasHeard(this.sceneId, this.line);
     const follow = this.jumped || !this.sceneId || this.isInSight();
     this.sceneId = sceneId;
     this.line = line;
@@ -111,6 +134,29 @@ export class StoryListenComponent implements OnChanges, DoCheck {
     return this.speech.rate;
   }
 
+  isPicked(scene: IStoryScene, line: number): boolean {
+    return this.picked?.scene === scene.id && this.picked.line === line;
+  }
+
+  /** The line is among those that are spoken again with the tapped one. */
+  isTogether(scene: IStoryScene, line: number): boolean {
+    const part = this.picked?.scene === scene.id ? partOf(scene, this.picked.line) : undefined;
+    return !!part && isWhole(part, this.page.uncut) && part.first <= line && line <= part.last;
+  }
+
+  /** The marks there is something to do about, in the order of the story. */
+  get marked(): IMarked[] {
+    return this.scenes.flatMap(({ scene }) => this.page.marks.open.filter(mark => mark.scene === scene.id && scene.lines[mark.line])
+      .sort((a, b) => a.line - b.line)
+      .map(mark => ({ mark, scene, words: wordsOf(scene.lines[mark.line]), start: scene.lines[mark.line].start ?? null })));
+  }
+
+  /** The mark that was just made, and its line. */
+  get stripped(): IMarked | undefined {
+    const mark = this.page.marks.get(this.strip);
+    return mark && this.marked.find(one => one.mark === mark);
+  }
+
   part(seconds: number): number {
     return this.total ? Math.min(1, seconds / this.total) : 0;
   }
@@ -126,6 +172,76 @@ export class StoryListenComponent implements OnChanges, DoCheck {
     if (offset === null || !isReady(scene)) return;
     this.jumped = true;
     this.listen.start(this.story, scene.id, offset);
+  }
+
+  /** A tap on a line plays from it and opens its menu; another one on the line that is read closes that. */
+  tap(scene: IStoryScene, line: number, start: number | null): void {
+    const isRead = this.sceneId === scene.id && this.line === line;
+    if (this.isPicked(scene, line) && (start === null || isRead)) {
+      this.picked = null;
+      return;
+    }
+    this.picked = { scene: scene.id, line };
+    this.playFrom(scene, start);
+  }
+
+  /** Bring a scene or a line into view, a line with its menu. */
+  show(scene: IStoryScene, line: number | null): void {
+    if (line !== null) this.picked = { scene: scene.id, line };
+    setTimeout(() => this.center(this.textRef?.nativeElement.querySelector(`[data-place="${scene.id}/${line ?? ''}"]`)));
+  }
+
+  // Marks
+
+  /** Something isn't right: mark the line that is heard. It plays on. */
+  mark(): void {
+    this.openStrip(this.page.markHeard());
+  }
+
+  /** The mark is meant for the line before or after. */
+  shift({ mark, scene }: IMarked, by: 1 | -1): void {
+    const next = this.beside(scene, mark.line, by);
+    if (!next) return;
+    this.page.marks.change(this.story.conversationId, mark.id, next.scene, next.line, mark.reason ?? null);
+    this.openStrip(this.strip);
+  }
+
+  /** The nearest line before or after that can be heard and has no mark. */
+  beside(scene: IStoryScene, line: number, by: 1 | -1): { scene: IStoryScene; line: number } | undefined {
+    const lines = heardLines(this.story);
+    let index = lines.findIndex(one => one.scene.id === scene.id && one.line === line);
+    if (index < 0) return undefined;
+    let next;
+    do next = lines[index += by];
+    while (next && this.page.marks.open.some(mark => mark.scene === next!.scene.id && mark.line === next!.line));
+    return next;
+  }
+
+  because({ mark, scene }: IMarked, reason: StoryMarkReason | null): void {
+    this.page.marks.change(this.story.conversationId, mark.id, scene, mark.line, reason);
+    this.openStrip(this.strip, reason ? SAID_MS : STRIP_MS);
+  }
+
+  unmark({ mark }: IMarked): void {
+    this.page.marks.remove(this.story.conversationId, mark.id);
+  }
+
+  give(): void {
+    this.openStrip(null);
+    this.listOpen = false;
+    void this.page.giveMarks();
+  }
+
+  private openStrip(id: number | null, wait = STRIP_MS): void {
+    if (this.stripTimer) clearTimeout(this.stripTimer);
+    this.stripTimer = id === null ? null : setTimeout(() => this.strip = null, wait);
+    this.strip = id;
+  }
+
+  /** A line that was repaired was heard to its end: nothing has to be said about it any more. */
+  private wasHeard(sceneId: number, line: number): void {
+    const mark = this.page.marks.at(sceneId, line);
+    if (mark?.changed) this.page.marks.remove(this.story.conversationId, mark.id);
   }
 
   drag(event: Event): void {
@@ -155,28 +271,15 @@ export class StoryListenComponent implements OnChanges, DoCheck {
     this.listen.nextRate(RATES[(RATES.indexOf(this.rate) + 1) % RATES.length]);
   }
 
-  /** Save all that can be heard as one MP3. */
-  async download(): Promise<void> {
-    const story = this.story;
-    this.saving = true;
-    try {
-      const files: Blob[] = [];
-      for (const scene of story.scenes.filter(isReady)) files.push(await this.listen.audioOf(story, scene));
-      const name = fileNameOf(story.title) || this.translate.instant('story.title');
-      saveBlob(new Blob(files, { type: 'audio/mpeg' }), `${name}.mp3`);
-    } catch (error) {
-      console.error('Could not download the story:', error);
-      this.snackBar.open(this.translate.instant('listen.downloadFailed'), undefined, { duration: 5000 });
-    } finally {
-      this.saving = false;
-    }
-  }
-
   /** Bring what is read into the middle of the text. */
   showCurrent(): void {
-    const box = this.textRef?.nativeElement, now = this.nowElement;
-    if (!box || !now) return;
-    const by = now.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - now.offsetHeight) / 2;
+    this.center(this.nowElement);
+  }
+
+  private center(element: HTMLElement | null | undefined): void {
+    const box = this.textRef?.nativeElement;
+    if (!box || !element) return;
+    const by = element.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - element.offsetHeight) / 2;
     box.scrollBy({ top: by, behavior: Math.abs(by) < box.clientHeight ? 'smooth' : 'instant' });
   }
 

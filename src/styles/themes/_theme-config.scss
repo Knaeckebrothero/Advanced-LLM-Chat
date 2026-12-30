@@ -40,6 +40,9 @@ $light-tier-trusted: #7a4f00;
 $light-tier-trusted-bg: #f9eed6;
 $light-tier-untrusted: #a3261c;
 $light-tier-untrusted-bg: #fbe5e2;
+// A line of a story that was marked while listening
+$light-mark: #b3420f;
+$light-mark-contrast: #ffffff;
 
 // Dark Theme Colors
 $dark-bg: #111518;
@@ -77,6 +80,8 @@ $dark-tier-trusted: #efc06a;
 $dark-tier-trusted-bg: rgba(239, 192, 106, 0.14);
 $dark-tier-untrusted: #f3a097;
 $dark-tier-untrusted-bg: rgba(243, 160, 151, 0.14);
+$dark-mark: #ff9d66;
+$dark-mark-contrast: #2b1204;
 
 // --- Theme Maps ---
 $light-theme: (
@@ -113,7 +118,9 @@ $light-theme: (
   'tier-trusted': $light-tier-trusted,
   'tier-trusted-bg': $light-tier-trusted-bg,
   'tier-untrusted': $light-tier-untrusted,
-  'tier-untrusted-bg': $light-tier-untrusted-bg
+  'tier-untrusted-bg': $light-tier-untrusted-bg,
+  'mark': $light-mark,
+  'mark-contrast': $light-mark-contrast
 );
 
 $dark-theme: (
@@ -150,7 +157,9 @@ $dark-theme: (
   'tier-trusted': $dark-tier-trusted,
   'tier-trusted-bg': $dark-tier-trusted-bg,
   'tier-untrusted': $dark-tier-untrusted,
-  'tier-untrusted-bg': $dark-tier-untrusted-bg
+  'tier-untrusted-bg': $dark-tier-untrusted-bg,
+  'mark': $dark-mark,
+  'mark-contrast': $dark-mark-contrast
 );
 
 // Central map of all themes

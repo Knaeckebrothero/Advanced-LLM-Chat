@@ -18,7 +18,7 @@ import { MessageHost } from '../chat-ui/message-host';
 import { ModelPickerComponent, SelectionSource } from '../chat-ui/model-picker/model-picker.component';
 import { PanelEdgeComponent } from '../components/panel-edge/panel-edge.component';
 import { IConversationSelection, IPublicModel, IPublicPersona, PersonaValues } from '../data/models/catalog.model';
-import { IStory, IStoryBuilder, IStoryChange, IStoryProposal } from '../data/models/story.model';
+import { IStory, IStoryBuilder, IStoryChange, IStoryPlace, IStoryProposal } from '../data/models/story.model';
 import { FilePreview } from '../data/objects/file-preview';
 import { Message } from '../data/objects/message';
 import { ApiService } from '../services/api.service';
@@ -29,6 +29,10 @@ import { StreamingService } from '../services/streaming.service';
 import { UIStateService } from '../services/ui-state.service';
 import { BuilderChat } from './builder-chat';
 import { StoryChangeComponent } from './story-change.component';
+import { StoryHeardComponent } from './story-heard.component';
+import { StoryHost } from './story-host';
+import { StoryPlaceComponent } from './story-place.component';
+import { linkTarget, placeTarget } from './story-places';
 import { StoryProposalComponent } from './story-proposal.component';
 import { askSince } from './story-since-dialog.component';
 
@@ -42,7 +46,7 @@ import { askSince } from './story-since-dialog.component';
   standalone: true,
   imports: [
     AsyncPipe, ChatUiInputfieldComponent, ChatUiMessageComponent, MatButtonModule, MatIconModule, ModelPickerComponent,
-    PanelEdgeComponent, StoryChangeComponent, StoryProposalComponent, TranslateModule
+    PanelEdgeComponent, StoryChangeComponent, StoryHeardComponent, StoryPlaceComponent, StoryProposalComponent, TranslateModule
   ],
   templateUrl: './story-builder.component.html',
   styleUrls: ['../chat-ui/side-chat-panel/side-chat-panel.component.scss', './story-builder.component.scss'],
@@ -74,6 +78,8 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   readonly effectiveModel$: Observable<IPublicModel | null>;
   readonly activePersona$: Observable<IPublicPersona | null>;
 
+  private given: IStoryPlace | null = null;  // The place the next message is about, if the user asked about one
+  private noPlace = false;  // The next message is about nothing in particular
   private builder: IStoryBuilder | null = null;
   private persona: IPublicPersona | null = null;
   private sending = false;
@@ -98,7 +104,8 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
     private translate: TranslateService,
     private dialog: MatDialog,
     catalog: CatalogService,
-    settings: SettingsStateService
+    settings: SettingsStateService,
+    readonly page: StoryHost
   ) {
     this.effectiveModel$ = combineLatest([this.selection$, catalog.models$, settings.settings$]).pipe(
       map(([selection, models, current]) => catalog.resolveModel(selection.modelId, current?.defaultModelId, models)),
@@ -146,20 +153,45 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   }
 
   /** Say something to the builder, after what it is doing now. */
-  ask(text: string): void {
+  ask(text: string, place: IStoryPlace | null = null): void {
+    this.given = place;
     if (this.busy) this.composer?.queue(text);
     else void this.send(text);
+  }
+
+  /** The user wants to ask about a place: the message is still to be written. */
+  about(place: IStoryPlace): void {
+    this.given = place;
+    this.composer?.focusInput();
+  }
+
+  /** What the next message is about: what the user asked about, or the line they hear. */
+  get place(): IStoryPlace | null {
+    return this.given ?? (this.noPlace ? null : this.page.place);
+  }
+
+  leavePlace(): void {
+    this.given = null;
+    this.noPlace = true;
+  }
+
+  /** Writing takes a while, so the audio waits. */
+  onFocus(event: FocusEvent): void {
+    if ((event.target as HTMLElement).tagName === 'TEXTAREA') this.page.writes();
   }
 
   private async send(text: string, files: FilePreview[] = []): Promise<void> {
     text = text.trim();
     if ((!text && !files.length) || this.sending || this.isStreaming) return;
+    const place = this.place;
+    this.given = null;
+    this.noPlace = false;
     this.sending = true;
     this.atEnd = true;
     try {
       const chat = await this.connect();
       this.error = null;
-      await chat.send(text, files);
+      await chat.send(text, files, place);
     } catch (error) {
       this.failed(error);
     } finally {
@@ -260,6 +292,22 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
     if (change && !change.takenBack && !await this.turnBack(change, true)) return;
     this.atEnd = true;
     this.chat?.regenerate(message, modelId);
+  }
+
+  // The places the messages point at
+
+  followStoryLink(message: Message, link: string, play: boolean): void {
+    this.goTo(linkTarget(this.story, message.story?.links, link), play);
+  }
+
+  /** Show what a message of the user is about. */
+  showPlace(place: IStoryPlace): void {
+    this.goTo(placeTarget(this.story, place), false);
+  }
+
+  private goTo(target: ReturnType<typeof linkTarget>, play: boolean): void {
+    if (target) this.page.goTo(target, play);
+    else this.snackBar.open(this.translate.instant('story.place.gone'), undefined, { duration: 5000 });
   }
 
   // What the answers changed in the story

@@ -38,6 +38,7 @@ export class ListenService {
   playing = false;
   waiting = false;  // Plays as soon as it can: the next scene is loading or being made
   offset = 0;  // Seconds into the current scene
+  from: { sceneId: number; offset: number } | null = null;  // Where the user last went to
 
   private currentId = 0;  // The scene that is read
   private audio: HTMLAudioElement | null = null;
@@ -136,7 +137,7 @@ export class ListenService {
     this.replaceUrl(null);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.conversationId = this.story = this.failure = null;
+    this.conversationId = this.story = this.failure = this.from = null;
     this.parts = [];
     this.blobs.clear();
     this.currentId = this.offset = 0;
@@ -204,6 +205,7 @@ export class ListenService {
     const part = this.partOf(sceneId);
     this.currentId = sceneId;
     this.offset = offset;
+    this.from = { sceneId, offset };
     // Of a scene that says something else by now the file is an old one
     if (part && this.audio && part.key === this.key(this.current!)) {
       this.audio.currentTime = part.start + offset;

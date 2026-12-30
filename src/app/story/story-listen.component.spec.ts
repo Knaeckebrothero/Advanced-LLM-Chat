@@ -6,6 +6,8 @@ import { StoryListenComponent } from './story-listen.component';
 describe('StoryListenComponent', () => {
   let view: StoryListenComponent;
   let listen: any;
+  let page: any;
+  let marks: any;
 
   const part = (key: string, first: number, last: number, status: IStoryPart['status']): IStoryPart =>
     ({ key, first, last, status, characters: 9, again: false, cuttable: true, takes: [] });
@@ -27,10 +29,12 @@ describe('StoryListenComponent', () => {
   beforeEach(() => {
     listen = {
       conversationId: null, story: null, playing: false, waiting: false, offset: 0, played: 0, current: null, scenes: [], index: -1,
-      start: jasmine.createSpy('start'), seek: jasmine.createSpy('seek'), toggle: jasmine.createSpy('toggle'),
-      audioOf: jasmine.createSpy('audioOf').and.callFake(async (_: IStory, s: IStoryScene) => new Blob([`<${s.id}>`]))
+      start: jasmine.createSpy('start'), seek: jasmine.createSpy('seek'), toggle: jasmine.createSpy('toggle')
     };
-    view = new StoryListenComponent(listen, { rate: 1 } as any, { open: () => undefined } as any, { instant: (key: string) => key } as any);
+    marks = { open: [], at: () => undefined, change: jasmine.createSpy('change'), remove: jasmine.createSpy('remove') };
+    marks.get = (id: number) => marks.open.find((mark: any) => mark.id === id);
+    page = { marks, uncut: new Set(), markHeard: jasmine.createSpy('markHeard') };
+    view = new StoryListenComponent(listen, { rate: 1 } as any, page);
   });
 
   it('knows where each scene begins, and what the story skips', () => {
@@ -72,15 +76,61 @@ describe('StoryListenComponent', () => {
     expect(view.played).toBe(5);
   });
 
-  it('saves the scenes that are ready as one file', async () => {
-    let name = '';
-    let saved: Blob | undefined;
-    spyOn(URL, 'createObjectURL').and.callFake(blob => { saved = blob as Blob; return 'blob:x'; });
-    spyOn(HTMLAnchorElement.prototype, 'click').and.callFake(function (this: HTMLAnchorElement) { name = this.download; });
-    show(scene(1, 10), scene(2, null), scene(3, 20));
-    await view.download();
-    expect(name).toBe('Play one two.mp3');
-    expect(await saved!.text()).toBe('<1><3>');
-    expect(view.saving).toBeFalse();
+  it('opens the menu of a line that is tapped, and closes it with another tap on it', () => {
+    show(scene(1, 10), scene(2, null));
+    const [first, second] = view.story.scenes;
+    view.tap(first, 1, 4);
+    expect(listen.start).toHaveBeenCalledOnceWith(view.story, 1, 4);
+    expect(view.isPicked(first, 1)).toBeTrue();
+    Object.assign(listen, { conversationId: 'c1', story: view.story, playing: true, current: first, offset: 5 });
+    view.ngDoCheck();
+    view.tap(first, 1, 4);
+    expect(view.picked).toBeNull();
+    view.tap(second, 0, null);  // Nothing to hear, but it can be edited
+    expect(view.isPicked(second, 0)).toBeTrue();
+    expect(listen.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows what was marked for a moment, and moves it to a line without a mark', () => {
+    jasmine.clock().install();
+    show(scene(1, 10), scene(2, 10));
+    const [first, second] = view.story.scenes;
+    marks.open = [{ id: 7, scene: 1, line: 0 }, { id: 8, scene: 1, line: 1 }];
+    page.markHeard.and.returnValue(7);
+    view.mark();
+    expect(view.stripped?.words).toBe('Dusk.');
+    expect(view.beside(first, 0, -1)).toBeUndefined();
+    view.shift(view.stripped!, 1);
+    expect(marks.change).toHaveBeenCalledOnceWith('c1', 7, second, 0, null);
+    jasmine.clock().tick(6000);
+    view.because(view.stripped!, 'loud');
+    expect(marks.change).toHaveBeenCalledWith('c1', 7, first, 0, 'loud');
+    jasmine.clock().tick(1300);
+    expect(view.strip).toBe(7);
+    jasmine.clock().tick(200);
+    expect(view.strip).toBeNull();
+    jasmine.clock().uninstall();
+  });
+
+  it('forgets that a line has a new take once it was heard to its end', () => {
+    show(scene(1, 10));
+    marks.at = (_: number, line: number) => line === 0 ? { id: 7, scene: 1, line, changed: 'take' } : undefined;
+    const at = (offset: number, playing = true) => {
+      Object.assign(listen, { conversationId: 'c1', story: view.story, playing, current: view.story.scenes[0], offset });
+      view.ngDoCheck();
+    };
+    at(1);
+    view.playFrom(view.story.scenes[0], 4);  // Gone on by hand
+    at(5);
+    expect(marks.remove).not.toHaveBeenCalled();
+    view.playFrom(view.story.scenes[0], 0);
+    at(1);
+    at(5);
+    expect(marks.remove).toHaveBeenCalledOnceWith('c1', 7);
+    marks.at = (_: number, line: number) => line === 1 ? { id: 8, scene: 1, line, changed: 'take' } : undefined;
+    at(9);
+    expect(marks.remove).toHaveBeenCalledTimes(1);
+    at(10, false);  // The last line of the story
+    expect(marks.remove).toHaveBeenCalledWith('c1', 8);
   });
 });

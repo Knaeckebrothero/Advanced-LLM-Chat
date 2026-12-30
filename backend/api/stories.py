@@ -20,9 +20,9 @@ from backend.security.auth import (
 )
 from backend.security.logging import crud_logger
 from backend.services.speech.providers import SpeechError
-from backend.services.speech.script import parse_script
+from backend.services.speech.script import parse_script, with_line
 from backend.services import answer_runs
-from backend.services.story import budget, runs, versions, voices
+from backend.services.story import budget, marks, runs, told, versions, voices
 from backend.services.story import state as states
 from backend.services.llm import generate_conversation_id
 
@@ -141,6 +141,17 @@ class StoryChanged(BaseModel):
     since: ChangedSince
 
 
+class StoryMark(BaseModel):
+    """A line the user marked while listening (services/story/marks.py)."""
+
+    id: int
+    scene: int  # The scene's id
+    line: int  # Where the line is now, from 0
+    reason: Optional[str] = None  # loud, quiet, voice, tone, words
+    # The line isn't what was marked any more: it has another 'text', or another 'take' plays
+    changed: Optional[str] = None
+
+
 class Story(BaseModel):
     conversationId: str
     title: str
@@ -165,6 +176,7 @@ class Story(BaseModel):
     proposal: Optional[StoryProposal] = None  # Waits for a yes or no
     seconds: int  # Of what is ready
     changes: list[StoryChanged]  # Oldest first
+    marks: list[StoryMark]  # Oldest first
     version: str  # Changes with everything above
 
 
@@ -193,11 +205,18 @@ class PickedTake(BaseModel):
     take: str  # The key of the take that is to play
 
 
+class LineChange(BaseModel):
+    line: int = Field(ge=0)  # Its number, from 0
+    text: str = Field(max_length=4000)  # What the same speaker says instead
+    speak: bool = False  # The voices the scene lacks then are made right away
+
+
 class SceneChange(BaseModel):
     """One of these."""
 
     script: Optional[str] = Field(default=None, max_length=MAX_SCRIPT)
-    # With script: the scriptVersion that was changed. 409 if it is another one by now
+    edit: Optional[LineChange] = None
+    # With script and edit: the scriptVersion that was changed. 409 if it is another one by now
     base: Optional[str] = None
     rewrite: Optional[str] = Field(default=None, max_length=4000)  # What should change
     undo: bool = False
@@ -210,6 +229,14 @@ class SpeakAgain(BaseModel):
     line: int = Field(ge=0)  # Its number, from 0
     base: str  # The scriptVersion the line was seen in. 409 if it is another one by now
     whole: bool = False  # Everything that was spoken with it
+
+
+class MarkLine(BaseModel):
+    scene: int  # The scene's id
+    line: int = Field(ge=0)  # As the page shows it, from 0
+    text: str  # Its words there, "Mara: [dry] Ninety steps.", which find it in a script that was changed
+    reason: Optional[Literal["loud", "quiet", "voice", "tone", "words"]] = None
+    id: Optional[int] = None  # The mark that goes there, or gets that reason
 
 
 class ProposalAnswer(BaseModel):
@@ -272,6 +299,13 @@ def _changed_meanwhile(what: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_409_CONFLICT, detail=f"{what} changed meanwhile"
     )
+
+
+def _check_voices(conversation_id: str) -> None:
+    try:
+        voices.provider_of(voices.settings(conversation_id, None))
+    except SpeechError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.code)
 
 
 def _check_model(user: dict, model_id: Optional[int]) -> None:
@@ -354,10 +388,7 @@ async def run_story(
     """Go on with what is still to do, make the voices, or add the chat's new messages."""
     _story(conversation_id)
     if body.what == "voices":
-        try:
-            voices.provider_of(voices.settings(conversation_id, None))
-        except SpeechError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.code)
+        _check_voices(conversation_id)
         runs.want_voices(conversation_id, body.scenes)
     elif body.what == "new_messages":
         db.update_story(conversation_id, extend=True)
@@ -394,6 +425,19 @@ async def change_scene(
         if body.base and body.base != scene["scriptVersion"]:
             raise _changed_meanwhile("The scene was")
         done = await runs.edit_script(conversation_id, scene_id, body.script)
+    elif body.edit is not None:
+        if body.base != scene["scriptVersion"]:
+            raise _changed_meanwhile("The scene was")
+        cast = voices.cast(voices.settings(conversation_id, story["player"]))
+        script = with_line(scene["script"], body.edit.line, body.edit.text, cast)
+        if script is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="empty")
+        if body.edit.speak:
+            _check_voices(conversation_id)
+        done = await runs.edit_script(conversation_id, scene_id, script)
+        if done and body.edit.speak:
+            runs.want_voices(conversation_id, [scene_id])
+            runs.go_on(conversation_id, user)
     elif body.rewrite is not None:
         runs.write_again(conversation_id, [scene_id], body.rewrite)
         runs.start(conversation_id, user)
@@ -441,6 +485,35 @@ async def speak_again(
     return _story(conversation_id)
 
 
+@router.post("/mark", response_model=Story)
+async def mark_line(conversation_id: str, body: MarkLine, user: dict = Depends(_owned)):
+    """
+    Mark a line that isn't right, or change a mark (with its id). A line has one mark at most. 409 if
+    no line of the scene says that any more.
+    """
+    story = _story(conversation_id)
+    scene = next((s for s in story["scenes"] if s["id"] == body.scene), None)
+    line = marks.find(scene["lines"], body.line, body.text) if scene else None
+    if line is None:
+        raise _changed_meanwhile("The scene was")
+    if scene["lines"][line]["made"] is None:  # Audio from before takes were kept
+        parts = (runs.scene_of(conversation_id, scene["id"]) or {}).get("parts") or []
+        for part in parts:
+            if part["status"] == "ready" and part["first"] <= line <= part["last"]:
+                voices.keep_as_take(conversation_id, part)
+                story = _story(conversation_id)
+                scene = next(s for s in story["scenes"] if s["id"] == body.scene)
+    marks.put(story, scene, line, body.reason, body.id)
+    return _story(conversation_id)
+
+
+@router.delete("/mark/{mark_id}", response_model=Story)
+async def remove_mark(conversation_id: str, mark_id: int, user: dict = Depends(_owned)):
+    """Take a mark away, also one that is gone already."""
+    db.delete_story_mark(conversation_id, mark_id)
+    return _story(conversation_id)
+
+
 @router.post("/proposal", response_model=Story)
 async def answer_proposal(
     conversation_id: str, body: ProposalAnswer, user: dict = Depends(_owned)
@@ -461,7 +534,7 @@ async def turn_back(conversation_id: str, body: TurnBack, user: dict = Depends(_
     answers or the chat is cut, and if something of it was changed since and `since` doesn't say
     what becomes of that.
     """
-    _story(conversation_id)
+    before = _story(conversation_id)
     builder = db.get_story_builder(conversation_id)
     if builder and answer_runs.running(builder["id"]):
         raise HTTPException(
@@ -479,7 +552,9 @@ async def turn_back(conversation_id: str, body: TurnBack, user: dict = Depends(_
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="The chat is being cut"
         )
-    return _story(conversation_id)
+    after = _story(conversation_id)
+    told.turned_back(before, after)
+    return after
 
 
 @router.get("/scene/{scene_id}/source", response_model=list[SourceMessage])

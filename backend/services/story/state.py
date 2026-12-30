@@ -7,7 +7,7 @@ from typing import Optional
 from backend.database import db
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import parse_script
-from backend.services.story import budget, runs, versions, voices
+from backend.services.story import budget, marks, runs, versions, voices
 from backend.services.story.transcript import Transcript, bounds
 
 WAITING, WRITING, WRITTEN = "waiting", "writing", "written"
@@ -67,6 +67,14 @@ def _scene(
             starts.setdefault(int(line), round(offset + start, 2))
         offset += part["duration"] or 0
     lines = parse_script(scene["script"] or "", cast)
+    # When the audio of each line was made, which tells one take from another. A piece that was cut out
+    # of a part has the time of the whole
+    made: dict[int, str] = {}
+    for part in parts:
+        for take in takes.get(voices.text_key(part), []):
+            if part["status"] == "ready" and take["key"] == part["key"]:
+                when = take["made_at"].isoformat()
+                made |= dict.fromkeys(range(part["first"], part["last"] + 1), when)
     pause = voices.pause_after(following)
     # What the audio is made of
     sound = [part["key"] for part in parts if part["status"] == "ready"]
@@ -90,6 +98,8 @@ def _scene(
                 "speaker": line.speaker,
                 "text": line.text,
                 "start": starts.get(n),
+                # For the marks and the builder (marks.py, told.py)
+                "made": made.get(n),
             }
             for n, line in enumerate(lines)
         ],
@@ -205,6 +215,7 @@ def state(conversation_id: str) -> Optional[dict]:
         "proposal": budget.shown(story, rows, provider),
         "seconds": round(sum(scene["duration"] or 0 for scene in scenes)),
         "changes": versions.changes(conversation_id),
+        "marks": marks.shown(db.get_story_marks(conversation_id), scenes),
     }
     result["version"] = hashlib.sha256(json.dumps(result).encode()).hexdigest()[:16]
     return result

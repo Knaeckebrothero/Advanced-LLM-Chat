@@ -141,7 +141,7 @@
     overflow-wrap: anywhere;
   }
 
-  p > * + * {
+  p > * + *:not(app-story-mark + *) {
     margin-inline-start: 0.35em;
   }
 
@@ -160,6 +160,11 @@
 
   .is-silent {
     opacity: 0.5;
+  }
+
+  // The lines that are spoken again with the one that was tapped
+  .is-together {
+    border-inline-start-color: var(--theme-border);
   }
 
   .is-now {
@@ -195,11 +200,170 @@
   }
 }
 
+// What was just marked, or how many marks there are
+.player-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--theme-border);
+
+  > div {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  p {
+    flex: 1;
+    min-width: 0;
+    display: -webkit-box;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+
+.player-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+
+  .mat-mdc-outlined-button {
+    flex: none;
+    height: 40px;
+    --mdc-outlined-button-label-text-color: var(--theme-text);
+  }
+}
+
+.player-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theme-mark);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+
+  mat-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+  }
+}
+
+.player-marks {
+  max-height: min(40vh, 340px);
+  overflow-x: hidden;
+  margin: 0 0 4px;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-bottom: 1px solid var(--theme-border);
+  }
+}
+
+.player-marked {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  small {
+    display: block;
+    font-size: 13px;
+    color: var(--theme-mark);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: -2px;
+  }
+}
+
+.player-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.player-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px 0 12px;
+  border: 1.5px solid var(--theme-mark);
+  border-radius: 22px;
+  background: transparent;
+  color: var(--theme-mark);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  &:active:not(:disabled) {
+    background: var(--theme-mark);
+    color: var(--theme-mark-contrast);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: 2px;
+  }
+}
+
 .player-now {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  width: 100%;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
   padding: 2px 4px;
   border: 0;
   border-radius: 6px;
@@ -217,18 +381,21 @@
     outline: 2px solid var(--theme-primary);
   }
 
-  strong {
-    flex: 1;
-    min-width: 0;
-    font-size: 14px;
-    font-weight: 600;
+  strong,
+  span {
+    max-width: 100%;
+    line-height: 1.4;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
   span {
-    flex: none;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--theme-text-secondary);
@@ -311,6 +478,12 @@
     height: 6px;
     background: var(--theme-surface);
     pointer-events: none;
+
+    &.is-mark {
+      top: 5px;
+      height: 8px;
+      background: var(--theme-mark);
+    }
   }
 }
 
@@ -359,7 +532,7 @@
     }
   }
 
-  .player-download {
+  .player-builder {
     display: inline-flex;
     align-items: center;
     justify-content: center;

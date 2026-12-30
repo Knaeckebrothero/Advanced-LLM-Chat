@@ -66,10 +66,12 @@ from backend.database.tables import (
     conversation_memory_snapshots,
     message_memory_notes,
     message_story_notes,
+    message_story_places,
     message_tool_records,
     message_alternatives,
     message_speech,
     stories,
+    story_marks,
     story_scenes,
     story_takes,
     story_versions,
@@ -2950,6 +2952,89 @@ class Database:
                     message_id=message_id, conversation_id=conversation_id, note=note
                 )
                 .on_conflict_do_nothing(index_elements=["message_id"])
+            )
+
+    def get_story_marks(self, conversation_id: str) -> List[dict]:
+        """The lines of a story the user marked, oldest first."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(story_marks)
+                .where(story_marks.c.conversation_id == conversation_id)
+                .order_by(story_marks.c.id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def set_story_mark(
+        self,
+        conversation_id: str,
+        mark_id: Optional[int],
+        replaced: Iterable[int],
+        **values,
+    ) -> int:
+        """
+        Mark a line, or change a mark (mark_id); a new one if it is gone.
+
+        :param replaced: The marks that go for it, those the line had.
+        :return: The mark's id.
+        """
+        with self.connection() as conn:
+            conn.execute(
+                delete(story_marks).where(
+                    story_marks.c.conversation_id == conversation_id,
+                    story_marks.c.id.in_(list(replaced)),
+                )
+            )
+            if mark_id is not None:
+                changed = conn.execute(
+                    update(story_marks)
+                    .where(
+                        story_marks.c.conversation_id == conversation_id,
+                        story_marks.c.id == mark_id,
+                    )
+                    .values(**values)
+                )
+                if changed.rowcount:
+                    return mark_id
+            return conn.execute(
+                insert(story_marks)
+                .values(conversation_id=conversation_id, **values)
+                .returning(story_marks.c.id)
+            ).scalar_one()
+
+    def delete_story_mark(self, conversation_id: str, mark_id: int) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                delete(story_marks).where(
+                    story_marks.c.conversation_id == conversation_id,
+                    story_marks.c.id == mark_id,
+                )
+            )
+
+    def get_story_places(self, message_ids: List[int]) -> Dict[int, dict]:
+        """What these messages of a builder's chat point at (story/marks.py), by message id."""
+        if not message_ids:
+            return {}
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(message_story_places).where(
+                    message_story_places.c.message_id.in_(list(message_ids))
+                )
+            )
+            return {row.message_id: row.place for row in rows}
+
+    def save_story_place(
+        self, message_id: int, conversation_id: str, place: dict
+    ) -> None:
+        """Keep what a message of a builder's chat points at, in place of what it had."""
+        with self.connection() as conn:
+            conn.execute(
+                pg_insert(message_story_places)
+                .values(
+                    message_id=message_id, conversation_id=conversation_id, place=place
+                )
+                .on_conflict_do_update(
+                    index_elements=["message_id"], set_={"place": place}
+                )
             )
 
     def delete_messages_by_conversation(self, conversation_id: str) -> int:
