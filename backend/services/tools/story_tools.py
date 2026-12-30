@@ -15,7 +15,16 @@ from backend.llm.tools import Tool, ToolError, ToolInputError
 from backend.llm.types import ModelConfig
 from backend.services import answer_runs
 from backend.services.speech.script import parse_script
-from backend.services.story import budget, listen, prompts, runs, versions, voices
+from backend.services.story import (
+    budget,
+    listen,
+    marks,
+    prompts,
+    runs,
+    told,
+    versions,
+    voices,
+)
 from backend.services.story import state as states
 from backend.services.story.transcript import Transcript
 from backend.services.story.transcript import bounds as places
@@ -159,6 +168,9 @@ def story_tools(
                 )
             if story["proposal"]:
                 said.append("Your proposal to make voices waits for the user's answer.")
+            marked = marks.listed(story)
+            if marked:
+                said += ["", "Lines the user marked while listening:", *marked]
             if story["changes"]:
                 said += [
                     "",
@@ -173,14 +185,24 @@ def story_tools(
                 [*said, "", "Notes for all scenes:", story["notes"] or "-"]
             )
         said = []
-        cast = voices.cast(voices.settings(conversation_id, story["player"]))
         for number in scenes:
             scene = scene_of(story, number)
             said.append(line_about(scene))
-            for n, line in enumerate(parse_script(scene["script"] or "", cast)):
-                mark = any(a <= n <= b for a, b in refused_lines(scene))
+            marked = {
+                mark[
+                    "line"
+                ]: f"marked: {marks.REASONS.get(mark['reason'], 'no reason said')}"
+                for mark in marks.open_marks(story)
+                if mark["scene"] == scene["id"]
+            }
+            for n, line in enumerate(scene["lines"]):
+                refused = any(a <= n <= b for a, b in refused_lines(scene))
+                about = [
+                    *(["refused"] if refused else []),
+                    *([marked[n]] if n in marked else []),
+                ]
                 said.append(
-                    f"{n + 1}{' (refused)' if mark else ''}| {line.speaker}: {line.text}"
+                    f"{n + 1}{f' ({", ".join(about)})' if about else ''}| {marks.said(line)}"
                 )
             said += [*about_takes(scene), *worth_a_look(scene), ""]
         return "\n".join(said).strip()
@@ -385,6 +407,7 @@ def story_tools(
         except runs.Stopped:
             raise ToolError("The chat is just being cut into scenes. Try again soon.")
         after = load()
+        told.turned_back(story, after)
         known = next(c for c in after["changes"] if c["id"] == number)
         missing = after["missing"]["characters"] and after["hasVoices"]
         return (
@@ -1007,7 +1030,10 @@ BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is reto
 - If a line sounds wrong, have that line spoken again and not its scene, and change one thing per try: first only another take, then its tag, then its punctuation or length, then its words. After two or three tries say that it doesn't work, and what else they could do.
 - When the voice service refused something, it doesn't say why, and nothing is sent again by itself. Tell the user, and settle with them what to do: other words that keep the moment, another voice, the narrator leading over it, or leaving it out. Then do that and have it spoken.
 - If a tool says that something failed, tell the user what and why.
-- What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again. A <story-update> at the start of a message is from the app and says what they took back themselves.{{rules}}
+- What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again.
+- A <story-update> at the start of a message is from the app. It says what changed on the page since your last answer, and the place in the story where the user is or that they ask about. "This", "here" and "that line" mean this place. If the message names another one, that one counts, and a message about the whole story isn't about the place.
+- While listening, the user marks lines that aren't right, if they want with a word such as "too loud". The marks are in story_read, and in the <story-update> if they give them to you. When they ask you to go through them, take care of each marked line and of no other: go by the word, and by what you hear if you can listen. If a mark has no word and you can't tell what is wrong, ask. A mark goes by itself once its line has another take or text. If other lines had to be spoken again with it, say which, so that the user can listen to them too. Something wrong that isn't marked you only name.
+- When you name a line or scene the user may want to see or hear, write it as a link with its numbers: [Scene 3, line 14](#story:3:14), or [Scene 3](#story:3). It opens the place on the page, and plays from there. Nothing plays or moves by itself.{{rules}}
 
 The chat:
 

@@ -13,7 +13,7 @@ Without a model, or if it fails, plain_text() and split_scene() do what they can
 
 import logging
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Awaitable, Callable, Iterable, Literal, Mapping, Optional
 
 from backend.config import TTS_PREPROCESS_ENABLED
@@ -176,6 +176,23 @@ def parse_script(script: str, cast: Iterable[str] = ()) -> list[Line]:
         else:
             lines.append(Line(NARRATOR, raw))
     return lines
+
+
+def with_line(
+    script: str, number: int, text: str, cast: Iterable[str] = ()
+) -> Optional[str]:
+    """
+    A script with other words in one of its lines (from 0, as parse_script() counts them), which
+    the same speaker says. None without that line, or without words.
+    """
+    lines, text = parse_script(script, cast), " ".join(text.split())
+    if number >= len(lines) or not text:
+        return None
+    lines[number] = replace(lines[number], text=text)
+    return "\n".join(
+        f"{line.speaker}{f' ({line.kind})' if line.kind else ''}: {line.text}"
+        for line in lines
+    )
 
 
 def _without_actions(line: Line) -> list[Line]:

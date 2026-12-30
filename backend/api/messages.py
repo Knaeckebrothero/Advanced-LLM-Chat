@@ -114,6 +114,7 @@ from backend.services.conversation_summary import (
 )
 from backend.models.attachments import AttachmentType
 from backend.services.speech import runs as speech_runs
+from backend.services.story import told as story_told
 from backend.services.story import versions as story_versions
 from backend.services.tools.story_tools import builder_prompt, story_tools
 
@@ -560,7 +561,7 @@ async def ask_after_message(
         scale_uploads=config.scale_uploads,
     )
     entries = memory_snapshot.with_notes(entries, memory, conversation_id, store=False)
-    entries = story_versions.with_notes(entries, conversation_id, store=False)
+    entries = story_told.with_notes(entries, conversation_id, store=False)
     max_images, read_file = (
         image_limit(config),
         reads_files(tools if config.supports_tools else None),
@@ -843,6 +844,13 @@ async def user_send_message(
             version=request_body.version or 1,
             last_modified=msg_time,
         )
+
+        if request_body.storyPlace:
+            story_told.keep_place(
+                request_body.conversationId,
+                message_id,
+                request_body.storyPlace.model_dump(),
+            )
 
         crud_logger.info(f"Message sent successfully - Message ID: {message_id}")
         return {"id": message_id, "time": msg_time}
@@ -1954,7 +1962,7 @@ async def stream_generate(
                     message_id, request_body.conversationId, **fields
                 )
                 speech_runs.forget(request_body.conversationId, message_id)
-            story_versions.answer_ended(message_id)
+            story_told.answer_ended(request_body.conversationId, message_id)
             if row is None:  # Not regenerated, or the answer was deleted meanwhile
                 row = db.create_agent_message(
                     message_id=message_id,
@@ -1962,6 +1970,9 @@ async def stream_generate(
                     role_name=request_body.aiParticipant,
                     **fields,
                 )
+            story_told.keep_links(
+                request_body.conversationId, message_id, final_response
+            )
             stored = True
             return row, fields["usage"]
 
@@ -2053,8 +2064,8 @@ async def stream_generate(
             entries = memory_snapshot.with_notes(
                 entries, memory, request_body.conversationId
             )
-            # In the chat with a story's builder: what the user took back of its changes
-            entries = story_versions.with_notes(entries, request_body.conversationId)
+            # In the chat with a story's builder: what the user did since, and the place it is about
+            entries = story_told.with_notes(entries, request_body.conversationId)
             # At most the images the model's provider takes, the oldest left out (backend/llm/images.py),
             # so that the budget and the summary count only what is sent
             max_images, read_file = (
@@ -2494,7 +2505,7 @@ async def context_size(
     entries = memory_snapshot.with_notes(
         entries, memory, conversation_id, store=False
     )  # Estimated, not stored
-    entries = story_versions.with_notes(entries, conversation_id, store=False)
+    entries = story_told.with_notes(entries, conversation_id, store=False)
     # Only the images the model's provider takes count (backend/llm/images.py)
     entries = limit_entry_images(
         entries,

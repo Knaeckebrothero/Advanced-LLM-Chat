@@ -17,17 +17,13 @@ What is compared are marks: {"title", "notes" (a hash), "cut_until", "scenes": [
 """
 
 import hashlib
-import logging
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Optional
 
 from backend.database import db
 from backend.database.tables import story_scenes
 from backend.services import answer_runs
-from backend.services.memory_snapshot import noted
 from backend.services.story import voices
-
-log = logging.getLogger(__name__)
 
 # How many versions of a story are kept, with their audio
 KEPT = 20
@@ -39,9 +35,6 @@ SCENE_COLUMNS = [
     if column.name not in ("conversation_id", "position", "voice")
 ]
 TEXTS = ("title", "notes", "cut_until")
-
-NOTE_START = "<story-update>"
-NOTE_END = "</story-update>"
 
 
 class ChangedSince(Exception):
@@ -242,17 +235,6 @@ def end(conversation_id: str, version_id: int) -> None:
     db.update_story_version(version_id, left_as=marks, what=what)
 
 
-def answer_ended(message_id: int) -> None:
-    """An answer was stored: if it changed a story, that change is complete."""
-    try:
-        for version in db.get_open_story_versions(message_id):
-            end(version["conversation_id"], version["id"])
-    except (
-        Exception
-    ) as e:  # The answer is stored all the same, and changes() ends it later
-        log.error(f"The changes of answer {message_id} stay open: {e}", exc_info=True)
-
-
 def answer_replaced(message_id: int) -> None:
     """An answer is written anew under its id: what the one before changed isn't the new one's."""
     db.release_story_versions(message_id)
@@ -310,7 +292,7 @@ def turn(conversation_id: str, version_id: int, since: str, by_user: bool) -> bo
 
     :param since: What becomes of what was changed since: 'ask' (nothing happens, ChangedSince),
         'keep' it, or 'take' it back as well.
-    :param by_user: On the page: the builder is told with the next message (with_notes()).
+    :param by_user: On the page: the builder is told with the next message (told.py).
     :return: Whether it is taken back now.
     :raises NoVersion:
     :raises ChangedSince: Also for 'keep', if it is all or nothing, or nothing would go back.
@@ -386,11 +368,6 @@ def _put_back(scene: dict, there: dict[int, dict]) -> dict:
     return {**scene, "parts": parts, "voice": False}
 
 
-# =========================================================================
-# What the builder is told
-# =========================================================================
-
-
 def named(change: dict) -> str:
     """What was changed, in words: "scene 3 (The Lamp), the notes"."""
     said = [
@@ -400,80 +377,3 @@ def named(change: dict) -> str:
     ]
     said += [f"the {name}" for name in ("title", "notes") if change[name]]
     return "; ".join(said)
-
-
-def _note(told: list[dict], answered: Optional[str]) -> str:
-    """:param answered: What the user said to a proposal, see _answered()."""
-    lines = []
-    if told:
-        lines = [
-            "On the story's page, the user did this to what you had changed, before writing this "
-            "message:",
-            *(
-                f"- {'Took back' if version['taken_back'] else 'Brought back'}: {named(version['what'])}"
-                for version in told
-            ),
-        ]
-    if answered:
-        lines.append(answered)
-    return "\n".join([NOTE_START, *lines, NOTE_END])
-
-
-def _answered(conversation_id: str) -> Optional[str]:
-    """What the user said to the builder's proposal to make voices (budget.py), if it wasn't told."""
-    proposal = (db.get_story(conversation_id) or {}).get("proposal") or {}
-    if proposal.get("state") not in ("yes", "no"):
-        return None
-    scenes = db.get_story_scenes(conversation_id)
-    numbers = {scene["id"]: number for number, scene in enumerate(scenes, 1)}
-    about = [f"scene {numbers[i]}" for i in proposal["scenes"] if i in numbers]
-    about += [
-        f"line {line['line'] + 1} of scene {numbers[line['scene']]} again"
-        for line in proposal["lines"]
-        if line["scene"] in numbers
-    ]
-    said = (
-        "yes, and the app had them made or is at it"
-        if proposal["state"] == "yes"
-        else "no, so nothing was made"
-    )
-    return f"To the voices you proposed ({', '.join(about) or 'of scenes that are gone'}) the user said {said}."
-
-
-def with_notes(
-    entries: List[Tuple[int, dict]], conversation_id: str, store: bool = True
-) -> List[Tuple[int, dict]]:
-    """
-    The history of the builder's chat (message id, message) with the notes its user messages were
-    sent with, and a note for the newest one if the user took something back, or answered a
-    proposal, since the last answer.
-    As memory_snapshot.with_notes(): a note stays with its message, so the history stays as the
-    model saw it. Any other conversation's history is left as it is.
-    """
-    story_of = (db.get_conversation_by_id(conversation_id) or {}).get("story_of")
-    if not story_of:
-        return entries
-    asked = [
-        message_id for message_id, message in entries if message.get("role") == "user"
-    ]
-    notes = db.get_story_notes(asked)
-    if asked and asked[-1] not in notes:
-        untold = [v for v in db.get_story_versions(story_of) if v["untold"]]
-        answered = _answered(story_of)
-        if untold or answered:
-            notes[asked[-1]] = _note(untold, answered)
-            if store:
-                db.save_story_note(asked[-1], conversation_id, notes[asked[-1]])
-                if answered:
-                    db.update_story(story_of, proposal=None)
-                for version in untold:
-                    db.update_story_version(version["id"], untold=False)
-    return [
-        (
-            message_id,
-            {**message, "content": noted(message["content"], notes[message_id])},
-        )
-        if message_id in notes and message.get("role") == "user"
-        else (message_id, message)
-        for message_id, message in entries
-    ]

@@ -3,7 +3,7 @@
     @for (heard of scenes; track heard.scene.id) {
       <section class="listen-scene" [class.listen-scene--now]="heard.scene.id === sceneId">
         <h2>
-          <button type="button" class="listen-scene-row" [disabled]="!heard.ready" [class.is-now]="heard.scene.id === sceneId && line < 0"
+          <button type="button" class="listen-scene-row" [attr.data-place]="heard.scene.id + '/'" [disabled]="!heard.ready" [class.is-now]="heard.scene.id === sceneId && line < 0"
             [title]="heard.ready ? ('listen.fromHere' | translate) : ''" (click)="playFrom(heard.scene, 0)">
             <span class="listen-number">{{ heard.scene.number }}</span>
             <span class="listen-name">
@@ -24,9 +24,13 @@
         @if (heard.lines.length) {
           <div class="listen-lines">
             @for (entry of heard.lines; track $index) {
+              @let isPickedLine = isPicked(heard.scene, $index);
               <p [class]="'speaker-' + entry.color" [class.is-narrator]="!entry.color" [class.is-silent]="entry.silent"
-                [class.is-now]="heard.scene.id === sceneId && $index === line" [class.jumps]="heard.ready && entry.start !== null"
-                (click)="playFrom(heard.scene, entry.start)">
+                [class.is-now]="heard.scene.id === sceneId && $index === line" [class.is-together]="isTogether(heard.scene, $index)"
+                class="jumps" [attr.data-place]="heard.scene.id + '/' + $index" (click)="tap(heard.scene, $index, heard.ready ? entry.start : null)">
+                @if (page.marks.at(heard.scene.id, $index); as mark) {
+                  <app-story-mark [mark]="mark" [spoken]="entry.start !== null"></app-story-mark>
+                }
                 @if (entry.named) {
                   <strong>{{ entry.speaker }}</strong>
                 }
@@ -34,6 +38,9 @@
                   @if (part.tag) { <em>{{ part.text }}</em> } @else { <span>{{ part.text }}</span> }
                 }
               </p>
+              @if (saysBelow(heard.scene, $index, isPickedLine)) {
+                <app-story-line [story]="story" [scene]="heard.scene" [index]="$index" [picked]="isPickedLine"></app-story-line>
+              }
             }
           </div>
         }
@@ -44,6 +51,44 @@
 
 <div class="player-dock">
 <section class="player" [attr.aria-label]="'listen.title' | translate">
+  @let all = marked;
+  @if (stripped; as one) {
+    <div class="player-strip">
+      <div>
+        <button mat-icon-button type="button" [disabled]="!beside(one.scene, one.mark.line, -1)" (click)="shift(one, -1)"
+          [title]="'story.mark.before' | translate" [attr.aria-label]="'story.mark.before' | translate"><mat-icon>expand_less</mat-icon></button>
+        <p role="status">{{ 'story.mark.of' | translate: { words: one.words } }}</p>
+        <button mat-icon-button type="button" [disabled]="!beside(one.scene, one.mark.line, 1)" (click)="shift(one, 1)"
+          [title]="'story.mark.after' | translate" [attr.aria-label]="'story.mark.after' | translate"><mat-icon>expand_more</mat-icon></button>
+      </div>
+      <app-story-reasons [reason]="one.mark.reason" [label]="'story.mark.why' | translate" (picked)="because(one, $event)"></app-story-reasons>
+    </div>
+  } @else if (all.length) {
+    @if (listOpen) {
+      <ul class="player-marks" id="player-marks" [attr.aria-label]="'story.mark.list' | translate">
+        @for (one of all; track one.mark.id) {
+          <li>
+            <button mat-icon-button type="button" [disabled]="one.start === null" (click)="playFrom(one.scene, one.start)"
+              [title]="'listen.fromHere' | translate" [attr.aria-label]="'listen.fromHere' | translate"><mat-icon>play_arrow</mat-icon></button>
+            <button type="button" class="player-marked" (click)="show(one.scene, one.mark.line)">
+              {{ one.words }}
+              <small>{{ 'story.place.line' | translate: { number: one.scene.number, line: one.mark.line + 1 } }}@if (one.mark.reason) {, {{ 'story.mark.' + one.mark.reason | translate }}}</small>
+            </button>
+            <button mat-icon-button type="button" (click)="unmark(one)"
+              [title]="'story.mark.remove' | translate" [attr.aria-label]="'story.mark.remove' | translate"><mat-icon>close</mat-icon></button>
+          </li>
+        }
+      </ul>
+    }
+    <div class="player-bar">
+      <button type="button" class="player-count" [attr.aria-expanded]="listOpen" aria-controls="player-marks" (click)="listOpen = !listOpen">
+        <mat-icon aria-hidden="true">flag</mat-icon>{{ (all.length === 1 ? 'story.mark.one' : 'story.mark.some') | translate: { count: all.length } }}
+        <mat-icon aria-hidden="true">{{ listOpen ? 'expand_more' : 'expand_less' }}</mat-icon>
+      </button>
+      <button mat-stroked-button type="button" (click)="give()">{{ 'story.mark.give' | translate }}</button>
+    </div>
+  }
+  <div class="player-top">
   <button type="button" class="player-now" [disabled]="!sceneId" [title]="sceneId ? ('listen.open' | translate) : ''" (click)="showCurrent()">
     <strong>{{ current?.title || story.title || ('story.title' | translate) }}</strong>
     <span role="status">
@@ -60,6 +105,10 @@
       }
     </span>
   </button>
+  <button type="button" class="player-mark" [disabled]="!page.heard" (click)="mark()" [title]="'story.mark.hint' | translate">
+    <mat-icon aria-hidden="true">flag</mat-icon>{{ 'story.mark.set' | translate }}
+  </button>
+  </div>
   <div class="player-line">
     <span>{{ time(played) }}</span>
     <div class="player-seek" [style.--played]="part(played)">
@@ -69,6 +118,11 @@
       @for (heard of scenes; track heard.scene.id) {
         @if (heard.ready && heard.start) {
           <i aria-hidden="true" [style.--at]="part(heard.start)"></i>
+        }
+        @for (one of all; track one.mark.id) {
+          @if (heard.ready && one.scene.id === heard.scene.id && one.start !== null) {
+            <i class="is-mark" aria-hidden="true" [style.--at]="part(heard.start + one.start)"></i>
+          }
         }
       }
     </div>
@@ -103,14 +157,10 @@
         <mat-icon>skip_next</mat-icon>
       </button>
     </div>
-    @let downloadText = (readyCount < story.scenes.length ? 'listen.downloadReady' : 'listen.download') | translate: { ready: readyCount, count: story.scenes.length };
-    <button mat-icon-button type="button" class="player-download" [disabled]="saving || !readyCount" (click)="download()"
-      [title]="downloadText" [attr.aria-label]="downloadText">
-      @if (saving) {
-        <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
-      } @else {
-        <mat-icon>download</mat-icon>
-      }
+    <button mat-icon-button type="button" class="player-builder" [attr.aria-expanded]="page.builderOpen" (click)="page.showBuilder(!page.builderOpen)"
+      [title]="(story.proposal ? 'story.proposal.title' : 'story.builder.title') | translate"
+      [attr.aria-label]="(story.proposal ? 'story.proposal.title' : 'story.builder.title') | translate">
+      <mat-icon>{{ story.proposal ? 'mark_unread_chat_alt' : 'forum' }}</mat-icon>
     </button>
   </div>
 </section>

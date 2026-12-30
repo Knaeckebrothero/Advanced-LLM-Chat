@@ -37,7 +37,7 @@ import { IFileRef } from '../../data/models/file.model';
 import { IAgentStep } from '../../data/models/message.model';
 import { ISpeech } from '../../data/models/speech.model';
 import { AnswerFilesComponent, stepFiles, unplacedFiles } from './answer-files/answer-files.component';
-import { AnswerPart, FILE_LINK, answerParts, findFile } from './answer-parts';
+import { AnswerPart, FILE_LINK, STORY_LINK, answerParts, findFile } from './answer-parts';
 
 // The IDs the server gives stored files (backend FILE_ID_PATTERN); a file not uploaded yet has another
 const SERVER_FILE_ID = /^file_\d+_[0-9a-f]+$/;
@@ -383,6 +383,8 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     host.querySelectorAll<HTMLAnchorElement>('.message-body markdown a[href]').forEach(anchor => {
       if (noteSlugFromHref(anchor.getAttribute('href'))) {
         anchor.classList.add('note-link');
+      } else if (this.storyLink(anchor)) {
+        this.decorateStoryLink(anchor);
       } else if (/^https?:/i.test(anchor.getAttribute('href') ?? '')) {
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
@@ -398,7 +400,14 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
+    const play = (event.target as HTMLElement | null)?.closest<HTMLElement>('button.story-play');
     const anchor = (event.target as HTMLElement | null)?.closest('a');
+    const link = play?.dataset['link'] ?? this.storyLink(anchor);
+    if (link) {
+      event.preventDefault();
+      this.chatUI.followStoryLink?.(this.message, link, !!play);
+      return;
+    }
     const href = anchor?.getAttribute('href') ?? '';
     if (href.startsWith(FILE_LINK)) {
       event.preventDefault();
@@ -415,6 +424,28 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     }
     event.preventDefault();
     this.router.navigate([NOTE_ROUTE, slug]);
+  }
+
+  /** "3:14" of a link to scene 3, line 14 of a story, where the chat has one. */
+  private storyLink(anchor: Element | null | undefined): string {
+    const href = anchor?.getAttribute('href') ?? '';
+    return this.chatUI.followStoryLink && href.startsWith(STORY_LINK) ? href.slice(STORY_LINK.length) : '';
+  }
+
+  /** Beside a link to a place in a story: play from there. */
+  private decorateStoryLink(anchor: HTMLAnchorElement): void {
+    if (anchor.closest('.story-place')) return;
+    const place = document.createElement('span');
+    place.className = 'story-place';
+    anchor.replaceWith(place);
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'story-play material-icons';
+    play.textContent = 'play_arrow';
+    play.dataset['link'] = this.storyLink(anchor);
+    play.title = this.translate.instant('listen.fromHere');
+    play.setAttribute('aria-label', `${anchor.textContent}: ${play.title}`);
+    place.append(anchor, play);
   }
 
   /** A file of this answer's steps, by its ID. */

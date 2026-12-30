@@ -1,4 +1,6 @@
+import { STORY_LINK } from '../chat-ui/chat-ui-message/answer-parts';
 import { uploadPending } from '../chat-ui/composer-files';
+import { IStoryPlace } from '../data/models/story.model';
 import { FilePreview } from '../data/objects/file-preview';
 import { Message } from '../data/objects/message';
 import { MessageWithSyncStatus } from '../repositories/message.repository';
@@ -25,7 +27,14 @@ export class BuilderChat {
       {
         ...deps,
         messageRepository: {
-          save: async message => this.put([message])[0],
+          save: async message => {
+            this.put([message]);
+            // Where its links lead is kept with it: they stay right when lines are added before them
+            if (message.isAgent() && !message.story && message.content.content.includes(STORY_LINK)) {
+              this.load().catch(error => console.warn('Could not load where the links lead:', error));
+            }
+            return message;
+          },
           removeLocally: async (_, ids) => this.remove(...ids)
         },
         conversationRepository: {
@@ -45,17 +54,20 @@ export class BuilderChat {
     return true;
   }
 
-  /** Send a message and have it answered. One the server doesn't take stays, marked "Not sent". */
-  async send(text: string, files: FilePreview[] = []): Promise<void> {
+  /**
+   * Send a message and have it answered. One the server doesn't take stays, marked "Not sent".
+   * @param place What in the story it is about.
+   */
+  async send(text: string, files: FilePreview[] = [], place: IStoryPlace | null = null): Promise<void> {
     const api = this.deps.apiService;
     await this.answers.stopped;
     await uploadPending(files, api);
     const message: MessageWithSyncStatus = Message.createText(
-      { id: Message.localId(), conversationId: this.id, roleName: 'user', time: new Date() }, text, files);
+      { id: Message.localId(), conversationId: this.id, roleName: 'user', time: new Date(), story: place && { place } }, text, files);
     message.syncStatus = 'pending';
     this.put([message]);
     try {
-      const { id, time } = await api.sendMessage(message);
+      const { id, time } = await api.sendMessage(message, place);
       message.id = id;
       message.time = new Date(time * 1000);
       message.syncStatus = 'synced';

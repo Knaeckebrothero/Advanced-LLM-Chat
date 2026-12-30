@@ -50,7 +50,7 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 
 ## Speak again
 
-A tap on a line plays it and shows below it **Speak again** with its price. The line gets another take, which plays at once, and the one before stays: `‹ 1/2 ›` goes from take to take, for free. The scene can be heard as it was while the new take is made. The builder does the same with `story_voice` (`again`) and `story_edit` (`takes`).
+**Speak again** in a line's menu (below), with its price. The line gets another take, which plays at once, and the one before stays: `‹ 1/2 ›` goes from take to take, for free. The scene can be heard as it was while the new take is made. The builder does the same with `story_voice` (`again`) and `story_edit` (`takes`).
 
 - **Only the line is paid for.** ElevenLabs gets up to 1,900 characters at once, but it also says where each line begins, so the part is cut into what is before, the line and what is after (`voices.split()`, `audio.cut()`). The cuts are in the silence between two lines and on the borders of the MP3's frames, and the start that every MP3 encoder adds is taken off again, so the joints are silent and the pauses keep their length to within 26 ms. The new take gets the same silence at its ends as the old one (`audio.fit()`).
 - **A line that can't be cut out** has no silence beside it, or a service that doesn't say where lines begin. Then everything that was spoken with it is offered instead, with that price. The page often knows this before the tap (`cuttable`). When it doesn't, the server answers `whole` and the page changes its offer; nothing is spoken until the user agrees.
@@ -68,6 +68,26 @@ A tap on a line plays it and shows below it **Speak again** with its price. The 
 A job over that isn't started. It is kept as a proposal (`stories.proposal`): which scenes and lines, how long, how many credits. The page shows it as a card in the builder's chat with **Make the voices** and **No**; on a phone the builder's button says that something is asked. The proposal belongs to the story, so it survives a restart and is there on every device. A new one takes its place, and lines that say something else by now fall out of it. A yes makes the voices and starts the count at zero again. The builder learns the answer with the user's next message, in the `<story-update>` note.
 
 The page's own buttons ask nothing more: they show their price, and whoever taps them has decided.
+
+## The menu of a line
+
+A tap on a line plays from it. The line that is read, or was tapped, has a menu, among the scenes and at the last step alike (`StoryLineComponent`): **Mark**, **Speak again**, **Edit** and **Ask**, which opens the builder with this line as the place of the message.
+
+**Edit** opens the one line in a dialog, with **Save** and **Save and speak**, which names its price (`PATCH /scene/{id}` with `edit`, `with_line()` in `backend/services/speech/script.py`). It is refused like any edit if the scene has another text by now. A line that has a new take or text says so until it was heard through once.
+
+## Marks and places
+
+**Marks.** While listening, **Mark** in the player marks the line that is read, without stopping. After it a strip offers a reason ("too loud", "wrong voice", …) and to move the mark to the line before or after. A line that began less than 0.9 s ago is taken for a late tap at the line before, unless the user went to that line by hand. The marks stand at their lines, in a list in the player, as a count at the scenes, and in `story_read`. **Give to the builder** sends them with "Go through my marks.", and it takes care of these lines and of no other. A mark whose line has another take or text is ticked, and goes once the user has heard the line through. They belong to the story (`story_marks`, `backend/services/story/marks.py`), so they are there on every device; the page shows one at once and sends it behind (`StoryMarks`).
+
+**Places.** A message to the builder goes with the place the user is at: the line that is heard, that they paused at, or that they ask about. The composer shows it as a chip that can be taken off, and the message keeps it above its text. Typing pauses the audio, so the place stays the one that was meant. Among the scenes there is only a place if something was played during this visit.
+
+**Links.** The builder names a line as `[Scene 3, line 14](#story:3:14)`. The chat shows it as a pill with a play sign: a tap shows the line on the page, the sign plays from there. When the answer is stored, the server keeps which scene and words each link means (`keep_links()`), so it still fits after an edit. The page never moves and nothing plays by itself.
+
+## What the builder is told
+
+A message begins with a `<story-update>` note, if there is something to say (`backend/services/story/told.py`): what changed on the page since the builder's last answer (scenes that were edited, spoken again, taken back, the answer to a proposal), the place, and the marks if the user gives them. `stories.known` keeps how the story was at the end of the last answer, to compare with. The note is stored with its message (`message_story_notes`, the place and the links in `message_story_places`) and never changes, so the history stays word for word what the model saw, and the provider's cache holds.
+
+Tried with GPT-6.3 Astra and ElevenLabs on an invented, recorded scene of 12 lines: "This one is too loud", said at three different lines, changed that line and no other in 3 of 3. "Go through my marks" changed only marked lines in 3 of 3, but for one line that couldn't be cut out: the builder had all five lines spoken with it made again, and now says so. Faults it heard at lines that weren't marked it named, or didn't mention, and left alone.
 
 ## The builder
 
@@ -120,7 +140,7 @@ It lives in `backend/services/story/versions.py`, table `story_versions`, one ro
 - **Every scene has the number of the change that made it as it is** (`story_scenes.change`): the version's id, or for a change by hand another number of the same sequence. A scene that goes back gets the number it had. So a scene is still as the answer left it if the number is the same, whatever the writers and the voices did to it since. That also makes answers that changed the same scene go back one after the other without a question. Title and notes are compared by what they say.
 - **What was changed since is never taken back unasked.** The page asks first: keep it, or take it back too. If scenes came or went both with the change and since, only the whole story can go back. If all of the change was changed since, there is nothing to go back without it. The builder's tool gets the same as an error that says to ask the user.
 - **Regenerate takes back first** what the answer changed, with the same question. The new version of the answer begins with the story as it was. The line stands only under the newest version of an answer, since the earlier one's change is taken back or was kept on purpose.
-- **The builder learns of it** with the user's next message: a `<story-update>` note, kept with that message (`message_story_notes`), so the history stays as the model saw it, as with the memory notes.
+- **The builder learns of it** with the user's next message, from the `<story-update>` note (above).
 - **A stopped answer** has its line as well, and what a writer finishes after the Stop still belongs to it. Its tool calls are in the history now ([answer_versions.md](answer_versions.md), "Stopped answers"). A change that was open when the server went away is closed at the next look at the story.
 - **While the builder answers** or the chat is being cut nothing goes back (409).
 
@@ -138,7 +158,7 @@ This works because all audio is kept in one format (`audio.standard()`): MP3 wit
 
 The file begins with the scene that plays. When more scenes are ready, the next file is put together where a scene ends, but only while the app is in sight. **So a locked phone plays what was ready when the file was put together**, and goes on once the app is opened.
 
-Listening is the last step of the page (`StoryListenComponent`, `/story/<conversation>?view=listen`), in place of the scenes, once there is something to hear. It has the text of all scenes, where a tap on a line plays from there and scenes and parts without a voice are pale, and below it the player: the position in the whole story with a gap where a scene begins, the scene before and after, 10 seconds, speed, and the download of all that is ready as one MP3 (`download()`, the scenes' files put one after the other in the browser). The text follows the audio as long as the line that is read is in sight, so one who scrolls away is left alone; the title in the player brings it back.
+Listening is the last step of the page (`StoryListenComponent`, `/story/<conversation>?view=listen`), in place of the scenes, once there is something to hear. It has the text of all scenes, where a tap on a line plays from there and scenes and parts without a voice are pale, and below it the player: the position in the whole story with a gap where a scene begins, the scene before and after, 10 seconds, speed, **Mark**, and a button that opens the builder over it. The download of all that is ready as one MP3 is in the page's menu (`download()`, the scenes' files put one after the other in the browser). The text follows the audio as long as the line that is read is in sight, so one who scrolls away is left alone; the title in the player brings it back.
 
 On all other pages a bar below the top bar (`ListenBarComponent`) pauses, stops and leads to the player, as long as the chat is in the sidebar. Where the user was is kept in the browser, and a start of the app comes back to it, paused.
 
@@ -155,9 +175,11 @@ Only for the conversation's owner, 403 for guests. All under `/api/story/{conver
 | `POST /run` | `{what: "go_on" \| "voices" \| "new_messages", scenes}` |
 | `POST /stop` | Stop; what is there stays |
 | `POST /back` | `{change, since: "ask" \| "keep" \| "take"}`: take back what an answer changed, or bring it back (the story's `changes`). 409 while the builder answers, and for `ask` if something was changed since |
-| `PATCH /scene/{id}` | One of `script` (with `base`), `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key), `take` (`{part, take}`: the keys of the take that plays and of the one that is to) |
+| `PATCH /scene/{id}` | One of `script` (with `base`), `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key), `edit` (`{line, text, speak}`, with `base`: one line from 0, spoken at once with `speak`), `take` (`{part, take}`: the keys of the take that plays and of the one that is to) |
 | `POST /scene/{id}/again` | `{line, base, whole}`: speak a line again (from 0), or with `whole` all that was spoken with it. 409 with the reason: `whole`, `refused`, `no_voice`, `changed`, `unavailable` |
 | `POST /proposal` | `{id, yes}`: the answer to the builder's proposal. 409 if it isn't the open one any more |
+| `POST /mark` | `{scene, line, text, reason}`: mark a line (from 0), or give its mark another reason |
+| `DELETE /mark/{id}` | Take a mark away |
 | `GET /scene/{id}/source` | The messages it is from |
 | `GET /scene/{id}/audio` | The MP3 |
 | `GET /credits` | What is left at the voice service (admins) |
@@ -169,7 +191,7 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 
 ## Browser
 
-`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, `StoryChangeComponent` for what an answer changed and `StoryProposalComponent` for the voices it wants to have made), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, `StoryChangeComponent` for what an answer changed and `StoryProposalComponent` for the voices it wants to have made), and the start dialog. What a line, the player and the builder ask of the page goes through `StoryHost`. `StoryOpenerService` is what the conversation's menu calls.
 
 The scenes stand where a chat has its messages, in the same column and on the same frosted cards when there is a background image (`--story-card`), under a head bar with the title and the steps. The builder is a side chat like the main chat's ([side_chats.md](side_chats.md)): the same stylesheet, messages (`ChatUiMessageComponent`, with `StoryBuilderComponent` as their `MessageHost`), composer and picker, and the same edge to change its width (`PanelEdgeComponent`, one width for all panels of a device). It is beside the story from 769 pixels on, where it can be closed (kept on the device), else a sheet with a button.
 
@@ -186,11 +208,11 @@ The joints of that scene are at −61 dB or quieter, and the new lines as loud a
 
 ## Tests
 
-`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. With names behind it only those tests run, so two halves can run at the same time (`--database` for the second). The browser's side: `story.component.spec.ts`, `story-scene.component.spec.ts`, `story-builder.component.spec.ts`, `story-listen.component.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
+`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. With names behind it only those tests run, so two halves can run at the same time (`--database` for the second). The browser's side: `story.component.spec.ts`, `story-scene.component.spec.ts`, `story-builder.component.spec.ts`, `story-listen.component.spec.ts`, `story-line.component.spec.ts`, `story-marks.spec.ts`, `story-places.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
 
 ## Not built
 
-- What the agent beside the story should be able to do next (know what the user looks at and hears, change voices): designed and decided in [story_agent.md](story_agent.md).
+- What the agent beside the story should be able to do next (change voices, work from start to finish): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

@@ -1,0 +1,51 @@
+@let spoken = part;
+@if (spoken?.again) {
+  <span class="line-note" role="status">
+    <mat-spinner diameter="14" strokeWidth="2"></mat-spinner>{{ 'story.again.speaking' | translate }}
+  </span>
+} @else if (spoken) {
+  @if (spoken.error) {
+    <span class="line-note line-note--problem" role="alert">{{ (spoken.error === 'refused' ? 'story.again.refused' : 'story.again.failed') | translate }}</span>
+    @if (spoken.error === 'refused' && !picked) {
+      <span class="line-row">
+        <button type="button" (click)="page.editLine(scene, index)">{{ 'story.line.edit' | translate }}</button>
+        <button type="button" (click)="page.ask(scene, 'askNotAgain')">{{ 'story.askBuilder' | translate }}</button>
+      </span>
+    }
+  }
+  @if (spoken.takes.length > 1) {
+    <span class="line-takes" role="group" [attr.aria-label]="'story.again.takes' | translate">
+      <button type="button" [disabled]="page.busy || takeOf(spoken) <= 0" (click)="pickTake(spoken, -1)"
+        [title]="'story.again.before' | translate" [attr.aria-label]="'story.again.before' | translate"><mat-icon>chevron_left</mat-icon></button>
+      <span>{{ 'story.again.take' | translate: { number: takeOf(spoken) + 1, count: spoken.takes.length } }}</span>
+      <button type="button" [disabled]="page.busy || takeOf(spoken) === spoken.takes.length - 1" (click)="pickTake(spoken, 1)"
+        [title]="'story.again.after' | translate" [attr.aria-label]="'story.again.after' | translate"><mat-icon>chevron_right</mat-icon></button>
+    </span>
+  }
+}
+@if (picked) {
+  <div class="line-menu" role="group" [attr.aria-label]="'story.line.menu' | translate">
+    @let marked = mark;
+    <button type="button" [attr.aria-pressed]="!!marked" (click)="page.toggleMark(scene, index)">
+      <mat-icon aria-hidden="true">{{ marked ? 'flag' : 'outlined_flag' }}</mat-icon>{{ (marked ? 'story.mark.remove' : 'story.mark.set') | translate }}
+    </button>
+    <!-- What was refused may speak with another voice by now -->
+    @if (spoken && !spoken.again) {
+      <button type="button" [disabled]="page.busy" (click)="speakAgain(spoken)">
+        <mat-icon aria-hidden="true">replay</mat-icon>
+        {{ (isWhole(spoken) ? 'story.again.lines' : 'story.again.line') | translate: { count: spoken.last - spoken.first + 1 } }}
+        @if (price(spoken); as credits) {
+          <small>{{ 'story.again.price' | translate: { credits } }}</small>
+        }
+      </button>
+    }
+    <button type="button" (click)="page.editLine(scene, index)"><mat-icon aria-hidden="true">edit</mat-icon>{{ 'story.line.edit' | translate }}</button>
+    <button type="button" (click)="page.askAbout(scene, index)"><mat-icon aria-hidden="true">forum</mat-icon>{{ 'story.line.ask' | translate }}</button>
+  </div>
+  @if (mark; as marked) {
+    <app-story-reasons [reason]="marked.reason" [label]="'story.mark.why' | translate" (picked)="because(marked, $event)"></app-story-reasons>
+  }
+  @if (spoken && !spoken.again && !spoken.error && isWhole(spoken)) {
+    <span class="line-note">{{ 'story.again.together' | translate }}</span>
+  }
+}

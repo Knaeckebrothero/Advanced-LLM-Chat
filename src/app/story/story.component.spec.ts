@@ -14,6 +14,7 @@ describe('StoryComponent', () => {
   let router: jasmine.SpyObj<any>;
   let snackBar: jasmine.SpyObj<any>;
   let query: BehaviorSubject<any>;
+  let dialog: jasmine.SpyObj<any>;
 
   const scene = (id: number, status: IStoryScene['status'], more: Partial<IStoryScene> = {}): IStoryScene => ({
     id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status, script: status === 'waiting' ? null : 'Ann: Hi.',
@@ -21,7 +22,7 @@ describe('StoryComponent', () => {
     chatChanged: false, gone: false, ...more
   });
   const story = (scenes: IStoryScene[], more: Partial<IStory> = {}): IStory => ({
-    conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', notesVersion: '', changes: [], running: false, scenes, leftOut: '', newMessages: 0,
+    conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', notesVersion: '', changes: [], marks: [], running: false, scenes, leftOut: '', newMessages: 0,
     messages: 9, unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: 'v', ...more
   });
   const refused = { key: 'k', first: 0, last: 0, status: 'refused' as const, characters: 3, again: false, cuttable: true, takes: [] };
@@ -30,14 +31,18 @@ describe('StoryComponent', () => {
   beforeEach(() => {
     api = jasmine.createSpyObj('ApiService', ['getStory', 'getStoryCredits', 'runStory', 'changeStoryScene', 'speakStoryLineAgain']);
     api.getStory.and.resolveTo(null);
-    listen = { conversationId: null, playing: false, waiting: false, update: () => undefined, start: jasmine.createSpy('start') };
+    listen = {
+      conversationId: null, playing: false, waiting: false, offset: 0, current: null, from: null, update: () => undefined,
+      start: jasmine.createSpy('start'), pause: jasmine.createSpy('pause')
+    };
     router = jasmine.createSpyObj('Router', ['navigate']);
     snackBar = jasmine.createSpyObj('MatSnackBar', ['open']);
+    dialog = jasmine.createSpyObj('MatDialog', ['open']);
     query = new BehaviorSubject(convertToParamMap({}));
     const translate = { currentLang: 'en', instant: (key: string, params: object = {}) => [key, ...Object.values(params)].join(' ') };
     page = new StoryComponent(
       { paramMap: of(convertToParamMap({ conversationId: 'c1' })), queryParamMap: query } as any, { getModel: () => undefined } as any, listen, api,
-      { conversations$: of([]), visibleConversations$: of([]) } as any, {} as any, router, snackBar, translate as any
+      { conversations$: of([]), visibleConversations$: of([]) } as any, {} as any, router, snackBar, translate as any, { rate: 1 } as any, dialog
     );
   });
   afterEach(() => page.ngOnDestroy());
@@ -124,24 +129,72 @@ describe('StoryComponent', () => {
   });
 
   it('offers everything that was spoken with a line, if it can\'t be cut out', async () => {
-    const one = scene(1, 'voiced');
+    const one = scene(1, 'voiced', { parts: [{ ...refused, status: 'ready', last: 5 }] });
     const again = { line: 3, base: 'v', whole: false };
-    const card = jasmine.createSpyObj('StorySceneComponent', ['cannotCut']);
-    const refuse = (detail: string) => api.speakStoryLineAgain.and.rejectWith(new HttpErrorResponse({ status: 409, error: { detail } }));
+    const refuse = async (detail: string) => {
+      api.speakStoryLineAgain.and.rejectWith(new HttpErrorResponse({ status: 409, error: { detail } }));
+      page.speakAgain(one, again);
+      await new Promise(done => setTimeout(done));
+    };
     show(story([one]));
-    refuse('whole');
-    page.speakAgain(one, card, again);
-    await new Promise(done => setTimeout(done));
-    expect(card.cannotCut).toHaveBeenCalledOnceWith(3);
+    await refuse('whole');
+    expect([...page.uncut]).toEqual(['k']);
     expect(snackBar.open).not.toHaveBeenCalled();
-    refuse('refused');
-    page.speakAgain(one, card, again);
-    await new Promise(done => setTimeout(done));
+    await refuse('refused');
     expect(snackBar.open.calls.mostRecent().args[0]).toBe('story.again.refusedBefore');
-    refuse('changed');
-    page.speakAgain(one, card, again);
-    await new Promise(done => setTimeout(done));
+    await refuse('changed');
     expect(snackBar.open.calls.mostRecent().args[0]).toBe('story.changedMeanwhile');
+  });
+
+  it('knows the line that is heard, and the one that is meant when the user begins to write', () => {
+    const line = (start: number) => ({ speaker: 'Ann', text: `At ${start}`, start });
+    const one = scene(1, 'voiced', { lines: [line(0), line(4), line(8)] });
+    show(story([one]));
+    expect(page.heard).toBeNull();
+    Object.assign(listen, { conversationId: 'c1', current: one, offset: 4.4 });
+    expect(page.heard).toBeNull();  // From an earlier visit
+    listen.playing = true;
+    page.ngDoCheck();
+    expect(page.place).toEqual({ scene: 1, number: 1, title: 'Scene 1', how: 'playing', line: 1, text: 'Ann: At 4' });
+    const before = page.place;
+    page.ngDoCheck();
+    expect(page.place).toBe(before);
+    page.writes();
+    expect(listen.pause).toHaveBeenCalledTimes(1);
+    Object.assign(listen, { playing: false, offset: 4.5 });
+    page.ngDoCheck();
+    expect([page.place!.line, page.place!.how]).toEqual([0, 'paused']);
+    listen.from = { sceneId: 1, offset: 4.5 };  // Gone there by hand
+    page.ngDoCheck();
+    expect(page.place!.line).toBe(1);
+  });
+
+  it('saves the new words of a line, with what their voice costs', async () => {
+    const line = { speaker: 'Ann', text: 'Hi there.', start: 0 };
+    const one = scene(1, 'voiced', { lines: [line], scriptVersion: 'v1', parts: [{ ...refused, key: 'x', status: 'none', first: 1, last: 1, characters: 50 }] });
+    api.changeStoryScene.and.resolveTo(story([one]));
+    show(story([one], { creditsPerCharacter: 1 }));
+    dialog.open.and.returnValue({ afterClosed: () => of({ text: 'Hello.', speak: true }) });
+    await page.editLine(one, 0);
+    const { data } = dialog.open.calls.mostRecent().args[1];
+    expect([data.scene, data.line, data.canSpeak, data.price('Hello.')]).toEqual([1, 1, true, '56']);
+    expect(api.changeStoryScene).toHaveBeenCalledOnceWith('c1', 1, { edit: { line: 0, text: 'Hello.', speak: true }, base: 'v1' });
+    dialog.open.and.returnValue({ afterClosed: () => of(undefined) });
+    await page.editLine(one, 0);
+    expect(api.changeStoryScene).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves the scenes that are ready as one file', async () => {
+    let name = '';
+    let saved: Blob | undefined;
+    spyOn(URL, 'createObjectURL').and.callFake(blob => { saved = blob as Blob; return 'blob:x'; });
+    spyOn(HTMLAnchorElement.prototype, 'click').and.callFake(function (this: HTMLAnchorElement) { name = this.download; });
+    listen.audioOf = async (_: IStory, one: IStoryScene) => new Blob([`<${one.id}>`]);
+    show(story([scene(1, 'voiced'), scene(2, 'written'), scene(3, 'voiced')], { title: 'Play: one/two' }));
+    await page.download();
+    expect(name).toBe('Play one two.mp3');
+    expect(await saved!.text()).toBe('<1><3>');
+    expect(page.saving).toBeFalse();
   });
 
   it('plays a take that was picked', async () => {

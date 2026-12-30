@@ -91,6 +91,52 @@ export interface IStoryProposal {
   credits?: number | null;
 }
 
+/** What can be wrong with a marked line. */
+export type StoryMarkReason = 'loud' | 'quiet' | 'voice' | 'tone' | 'words';
+
+/** A line the user marked while listening. */
+export interface IStoryMark {
+  id: number;  // Below 0 until the server has it
+  scene: number;  // The scene's id
+  line: number;  // Where the line is now, from 0
+  reason?: StoryMarkReason | null;
+  changed?: 'text' | 'take' | null;  // The line isn't what was marked any more
+}
+
+/** A line to mark, or where an existing mark (id) goes. */
+export interface IStoryMarkLine {
+  scene: number;
+  line: number;
+  text: string;  // Its words, which find it in a script that was changed (saidIn())
+  reason: StoryMarkReason | null;
+  id?: number;
+}
+
+/** The place in the story a message to the builder is about. */
+export interface IStoryPlace {
+  scene?: number;  // The scene's id; missing if only the marks are given
+  number?: number;
+  title?: string;
+  line?: number;  // From 0; missing for the whole scene
+  text?: string;  // Its words
+  how?: 'playing' | 'paused' | 'asked';
+  marks?: number;  // How many marked lines go with the message
+}
+
+/** Where a link of the builder's answer led when it was written: "3:14" to a scene and a line of it. */
+export interface IStoryLink {
+  link: string;
+  scene: number;  // The scene's id
+  line?: number;
+  text?: string;
+}
+
+/** What a message in the chat with the builder points at. */
+export interface IMessageStory {
+  place?: IStoryPlace;  // Of the user's
+  links?: IStoryLink[];  // Of an answer
+}
+
 export interface IStory {
   conversationId: string;
   title: string;
@@ -114,6 +160,7 @@ export interface IStory {
   proposal?: IStoryProposal | null;  // Waits for a yes or no
   seconds: number;  // Of what is ready
   changes: IStoryChange[];  // Oldest first
+  marks: IStoryMark[];  // Oldest first, one per line
   version: string;
 }
 
@@ -129,7 +176,9 @@ export interface IStoryStart {
 /** One of these. */
 export interface IStorySceneChange {
   script?: string;
-  base?: string;  // With script: the scriptVersion that was changed, refused (409) if it is another one by now
+  edit?: { line: number; text: string; speak: boolean };  // Other words in one line; speak: with its voice
+  // With script and edit: the scriptVersion that was changed, refused (409) if it is another one by now
+  base?: string;
   rewrite?: string;  // What should be different
   undo?: boolean;
   leaveOut?: string;  // The key of a refused part

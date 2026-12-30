@@ -1,8 +1,9 @@
 import { AsyncPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren } from '@angular/core';
+import { Component, DoCheck, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -12,14 +13,20 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { combineLatest, Subscription } from 'rxjs';
 import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
 import { lineAt, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
-import { IStory, IStoryScene, IStorySceneChange, IStorySpeakAgain } from '../data/models/story.model';
+import { IStory, IStoryPlace, IStoryScene, IStorySceneChange, IStorySpeakAgain } from '../data/models/story.model';
 import { ApiService } from '../services/api.service';
 import { CatalogService } from '../services/catalog.service';
 import { ChatStateService } from '../services/chat-state.service';
 import { isReady, ListenService } from '../services/listen.service';
+import { SpeechService } from '../services/speech.service';
+import { fileNameOf, saveBlob } from '../utils/download.util';
 import { StoryBuilderComponent } from './story-builder.component';
+import { StoryHost } from './story-host';
+import { askForLine } from './story-line-dialog.component';
 import { StoryListenComponent } from './story-listen.component';
+import { StoryMarks } from './story-marks';
 import { StoryOpenerService } from './story-opener.service';
+import { heardLines, IHeardLine, ILinePlace, isWhole, lineHeard, lineMeant, partOf, placeAt } from './story-places';
 import { StorySceneComponent } from './story-scene.component';
 import { about, errorKey, sceneScript } from './story-text';
 
@@ -54,11 +61,14 @@ interface IStep {
     StoryBuilderComponent, StoryListenComponent, StorySceneComponent, TranslateModule
   ],
   templateUrl: './story.component.html',
-  styleUrls: ['./story.component.scss']
+  styleUrls: ['./story.component.scss'],
+  // Its lines, the player and the builder ask it for what they need
+  providers: [{ provide: StoryHost, useExisting: StoryComponent }]
 })
-export class StoryComponent implements OnInit, OnDestroy {
+export class StoryComponent implements StoryHost, OnInit, DoCheck, OnDestroy {
   @ViewChildren(StorySceneComponent) private sceneCards!: QueryList<StorySceneComponent>;
   @ViewChild(StoryBuilderComponent) private builder?: StoryBuilderComponent;
+  @ViewChild(StoryListenComponent) private player?: StoryListenComponent;
 
   conversationId = '';
   chatName = '';
@@ -75,12 +85,21 @@ export class StoryComponent implements OnInit, OnDestroy {
   titleDraft: string | null = null;
   private atLastStep = false;
   creditsLeft: number | null = null;
+  saving = false;  // The whole story is being downloaded
+  readonly marks: StoryMarks;
+  readonly uncut = new Set<string>();
+  /** The line that is heard, as the place a message to the builder is about. */
+  place: IStoryPlace | null = null;
   readonly errorKey = errorKey;
 
   private subscriptions = new Subscription();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private known = false;  // The conversation was in the sidebar
   private askedCredits = -1;
+  private placed: IStoryScene | null = null;  // The scene as it was when place was made
+  private listened = false;  // The story was played while the page was open
+  // The line the user meant when they stopped to write, as long as the audio stands there
+  private stoppedAt: { sceneId: number; line: number; offset: number; from: ListenService['from'] } | null = null;
   private changes = 0;  // An answer that was on its way during a change is an old one
   private media = window.matchMedia(WIDE);
   private onMedia = () => {
@@ -100,14 +119,21 @@ export class StoryComponent implements OnInit, OnDestroy {
     private opener: StoryOpenerService,
     private router: Router,
     private snackBar: MatSnackBar,
-    private translate: TranslateService
+    private translate: TranslateService,
+    private speech: SpeechService,
+    private dialog: MatDialog
   ) {
+    this.marks = new StoryMarks(api, story => {
+      if (story.conversationId === this.conversationId) this.turned(story);
+    }, error => this.failed(error));
     this.subscriptions.add(route.paramMap.subscribe(params => {
       this.conversationId = params.get('conversationId') ?? '';
       this.story = null;
       this.known = false;
       this.askedCredits = -1;
       this.notesDraft = this.titleDraft = null;
+      this.listened = false;
+      this.marks.take([]);
       void this.load();
     }));
     this.subscriptions.add(route.queryParamMap.subscribe(params => this.atLastStep = params.get('view') === 'listen'));
@@ -126,6 +152,17 @@ export class StoryComponent implements OnInit, OnDestroy {
         this.known ||= !!chat;
         if (gone) void this.router.navigate(['/']);
       }));
+  }
+
+  ngDoCheck(): void {
+    this.listened ||= this.isListening;
+    const heard = this.heard, before = this.place;
+    const how = this.listen.playing ? 'playing' : 'paused';
+    if (!heard) this.place = null;
+    else if (before?.scene !== heard.scene.id || before.line !== heard.line || before.how !== how || this.placed !== heard.scene) {
+      this.place = placeAt(heard, how);
+      this.placed = heard.scene;
+    }
   }
 
   ngOnDestroy(): void {
@@ -180,6 +217,7 @@ export class StoryComponent implements OnInit, OnDestroy {
     this.story = story;
     this.state = 'ready';
     this.listen.update(story);
+    this.marks.take(story.marks);
     // Shown before the voices are made, so asked for when that comes up, and again after they were
     if (!story.running && story.missing.credits && this.askedCredits !== story.missing.characters) {
       this.askedCredits = story.missing.characters;
@@ -215,17 +253,22 @@ export class StoryComponent implements OnInit, OnDestroy {
       return true;
     } catch (error) {
       const meanwhile = error instanceof HttpErrorResponse && error.status === 409;
-      if (meanwhile && refused?.(error.error?.detail)) return false;
-      console.error('Could not change the story:', error);
-      this.snackBar.open(meanwhile ? this.translate.instant('story.changedMeanwhile')
-        : this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
-      if (meanwhile) setTimeout(() => void this.refresh());  // To show what it is now
+      if (!meanwhile || !refused?.(error.error?.detail)) this.failed(error);
       return false;
     } finally {
       this.busy = false;
       this.changes++;
       this.schedule();
     }
+  }
+
+  /** A change didn't get there: say why. */
+  private failed(error: unknown): void {
+    const meanwhile = error instanceof HttpErrorResponse && error.status === 409;
+    console.error('Could not change the story:', error);
+    this.snackBar.open(meanwhile ? this.translate.instant('story.changedMeanwhile')
+      : this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
+    if (meanwhile) setTimeout(() => void this.refresh());  // To show what it is now
   }
 
   // What is shown
@@ -396,17 +439,121 @@ export class StoryComponent implements OnInit, OnDestroy {
     if (typeof start === 'number') this.startListening(scene!, start);
   }
 
-  /** Have a line spoken once more. If it can't be cut out, its card offers all that was spoken with it. */
-  speakAgain(scene: IStoryScene, card: StorySceneComponent, again: IStorySpeakAgain): void {
+  /** Have a line spoken once more. If it can't be cut out, its menu offers all that was spoken with it. */
+  speakAgain(scene: IStoryScene, again: IStorySpeakAgain): void {
     void this.run(() => this.api.speakStoryLineAgain(this.conversationId, scene.id, again), code => {
       if (code === 'whole') {
-        card.cannotCut(again.line);
+        const part = partOf(scene, again.line);
+        if (part) this.uncut.add(part.key);
         return true;
       }
       if (code !== 'refused') return false;
       this.snackBar.open(this.translate.instant('story.again.refusedBefore'), undefined, { duration: 8000 });
       return true;
     });
+  }
+
+  /** Give a line other words, and with them its voice. */
+  async editLine(scene: IStoryScene, line: number): Promise<void> {
+    this.listen.pause();
+    const { creditsPerCharacter: each, hasVoices } = this.story!;
+    const said = scene.lines[line], part = partOf(scene, line), base = scene.scriptVersion;
+    // What gets a voice with it: lines it can't be cut out of, and what the scene lacks anyway
+    const besides = (part && isWhole(part, this.uncut) ? part.characters - said.text.length : 0)
+      + scene.parts.filter(one => one.status === 'none').reduce((sum, one) => sum + one.characters, 0);
+    const answer = await askForLine(this.dialog, {
+      scene: scene.number, line: line + 1, speaker: said.speaker, text: said.text, canSpeak: hasVoices && !!scene.duration,
+      price: text => each ? about(Math.max(1, Math.round((text.trim().length + besides) * each)), this.translate.currentLang) : ''
+    });
+    if (answer) await this.changeScene(scene, { edit: { line, ...answer }, base });
+  }
+
+  // Listening
+
+  get heard(): IHeardLine | null {
+    const { story, listen } = this;
+    if (!story || listen.conversationId !== story.conversationId || !listen.current) return null;
+    // Where it stands from an earlier visit isn't what the user looks at among the scenes
+    if (!listen.playing && (!listen.offset || !(this.listening || this.listened))) return null;
+    const stopped = this.stoppedAt;
+    if (stopped && !listen.playing && stopped.from === listen.from && Math.abs(stopped.offset - listen.offset) < 0.5) {
+      const line = heardLines(story).find(one => one.scene.id === stopped.sceneId && one.line === stopped.line);
+      if (line) return line;
+    }
+    return lineHeard(story, listen.current.id, listen.offset);
+  }
+
+  /** The line somebody means who says "this one" now. While it stands, that is the one that is shown. */
+  private get meant(): IHeardLine | null {
+    const { story, listen, heard } = this;
+    return heard && listen.playing ? lineMeant(story!, heard.scene.id, listen.offset, this.speech.rate, listen.from) : heard;
+  }
+
+  writes(): void {
+    if (!this.isListening) return;
+    const line = this.meant, { offset, from } = this.listen;
+    this.listen.pause();
+    this.stoppedAt = line && { sceneId: line.scene.id, line: line.line, offset, from };
+  }
+
+  markHeard(): number | null {
+    const line = this.meant;
+    return line && this.marks.add(this.conversationId, line.scene, line.line);
+  }
+
+  toggleMark(scene: IStoryScene, line: number): void {
+    const mark = this.marks.at(scene.id, line);
+    if (mark && !mark.changed) this.marks.remove(this.conversationId, mark.id);
+    else this.marks.add(this.conversationId, scene, line);
+  }
+
+  async giveMarks(): Promise<void> {
+    this.openBuilder(true);
+    await this.marks.settled;  // It gets those the server has
+    await new Promise(done => setTimeout(done));  // Once it is there
+    const marks = this.marks.open.length;
+    if (marks) this.builder?.ask(this.translate.instant('story.mark.goThrough'), { marks });
+  }
+
+  askAbout(scene: IStoryScene, line: number): void {
+    this.listen.pause();
+    this.openBuilder(true);
+    setTimeout(() => this.builder?.about(placeAt({ scene, line }, 'asked')));  // Once it is there
+  }
+
+  /** Show a place the builder points at, or play from there: the page only moves when the user says so. */
+  goTo({ scene, line }: ILinePlace, play: boolean): void {
+    const start = line === null ? 0 : scene.lines[line].start ?? null;
+    if (play && start !== null && isReady(scene)) {
+      if (this.player) this.player.playFrom(scene, start);
+      else this.startListening(scene, start);
+      return;
+    }
+    if (!this.wide) this.showBuilder(false);
+    if (this.player) this.player.show(scene, line);
+    else this.sceneCards.find(card => card.scene.id === scene.id)?.show(line);
+  }
+
+  /** Save all that can be heard as one MP3. */
+  async download(): Promise<void> {
+    const story = this.story!;
+    this.saving = true;
+    try {
+      const files: Blob[] = [];
+      for (const scene of story.scenes.filter(isReady)) files.push(await this.listen.audioOf(story, scene));
+      const name = fileNameOf(story.title) || this.translate.instant('story.title');
+      saveBlob(new Blob(files, { type: 'audio/mpeg' }), `${name}.mp3`);
+    } catch (error) {
+      console.error('Could not download the story:', error);
+      this.snackBar.open(this.translate.instant('listen.downloadFailed'), undefined, { duration: 5000 });
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** How many scenes can be heard. */
+  get readyCount(): number {
+    return this.story!.scenes.filter(isReady).length;
   }
 
   showProblem(): void {
@@ -474,7 +621,7 @@ export class StoryComponent implements OnInit, OnDestroy {
     this.builderUsed ||= open;
   }
 
-  /** The builder took something back. */
+  /** Something was changed outside of run(): the story as it is now. */
   turned(story: IStory): void {
     this.changes++;
     this.take(story);
@@ -495,7 +642,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   ask(scene: IStoryScene, key: string): void {
     this.openBuilder(true);
     const text = this.translate.instant(`story.builder.${key}`, { number: scene.number, title: scene.title });
-    setTimeout(() => void this.builder?.ask(text));  // Once it is there
+    setTimeout(() => this.builder?.ask(text, placeAt({ scene, line: null }, 'asked')));  // Once it is there
   }
 
   async deleteStory(): Promise<void> {
