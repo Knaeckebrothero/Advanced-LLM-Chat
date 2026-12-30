@@ -47,7 +47,7 @@ A prompt has two parts. **The rules** are the user's (`user_settings.speech_prom
 
 The script is stored with the voices' names and the second each line starts at, which the app uses to follow the audio. ElevenLabs returns the starts of a dialogue's lines, for the other services they are where the pieces were joined. Lines that were read together have one start; a text read by one voice has none but its beginning.
 
-**A character without a voice** (not in the agent's cast) gets one of the agent's voices for everyone else, else one of the service's, by the name and by whether the script says female or male. So a name keeps its voice.
+**A character without a voice** (not in the agent's cast) gets one of the agent's voices for everyone else, else one of the service's, by the name and by whether the script says female or male. So a name keeps its voice, as long as the list it is picked from stays the same.
 
 ## API
 
@@ -105,12 +105,23 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 
 Most of the time goes to the rewrite, which here ran on a small server at home. A faster model can be picked in the settings: the same two scenes of about 1,100 characters took Kimi K3.1 Pro 10 to 14 s and the server at home 66 to 94 s.
 
+## Choosing voices (ElevenLabs, 2026-12-30)
+
+- **Speaking with a voice of the shared library adds it to the account**, without a question. The public samples (`preview_url` of `/v1/shared-voices`) cost nothing and add nothing, so compare those first. `/v2/voices` lists only the account's voices, and that list is what the app offers.
+- **A voice's price** is its `rate`: 1 is normal, 2 cost 1.7 times as much in our tests.
+- **Refused texts:** voices with `live_moderation_enabled` check every text. The mark is no guarantee, though: a mildly intimate line was refused with one voice that doesn't have it and read by three others. The use policy (of 2026-10-09) forbids some erotic content (incest, without consent) and doesn't name fiction between consenting adults. It also counts repeated attempts to get around it, so the app doesn't try a refused text again by itself.
+- **The voice has to fit the acting:** ElevenLabs says that a calm voice won't shout well and a loud one won't whisper well, whatever the tags say.
+- **What helped to choose:** the same text of 30 to 40 s for every candidate, from everyday to emotional. An audio model that rated the samples gave nearly the same points to all of them, so only listening decides.
+- **An agent that is a storyteller** and also speaks as itself needs its voice twice: as the narrator's and as a character with its own name, else its name gets one of the automatic voices.
+
 ## Tests
 
 `python backend/services/tests/speech_test.py` runs everything against fake ElevenLabs, Realtime and local servers and a real Postgres, in a `<POSTGRES_DB>_speech_test` database it creates itself. The browser's side: `src/app/services/speech.service.spec.ts` and `speech-script.spec.ts` next to the player.
 
 ## Not built
 
+- **Better automatic voices.** A character outside the cast can get any voice of the service that is female or male, also a robot's or one made for another language. Until then: pick the voices for everyone else in the agent's settings. An idea: leave out voices of other languages (`language` in the labels) and those that are described as robotic.
+- Going on without a refused line. Now one refused line fails the whole message.
 - Audio that starts before it is complete.
 - Playback that goes on in another chat, and lock screen controls.
 - Designing voices from a description in the app. Voices made on the ElevenLabs website show up in the list.
