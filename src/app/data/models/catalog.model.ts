@@ -5,6 +5,8 @@
  * The API contract is described in docs/model_catalog_api.md.
  */
 
+import { IPersonaSpeech } from './speech.model';
+
 export type ProviderKind = 'openai_compatible' | 'anthropic';
 export type PrivacyTier = 'local' | 'eu' | 'trusted' | 'untrusted';
 export type ReasoningMode = 'none' | 'optional' | 'always';
@@ -178,6 +180,7 @@ export interface IPersonaBase {
   // Its image, a data URL: sent, any image (at most 10 MB); returned, a WebP of at most 256 pixels.
   // null takes it away; left out (in an update) keeps it
   avatar?: string | null;
+  speech?: IPersonaSpeech | null;  // How its messages are read aloud (docs/read_aloud.md); null = one voice, the server's
 }
 
 export type IPersonaCreate = IPersonaBase;

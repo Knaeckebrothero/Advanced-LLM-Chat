@@ -119,6 +119,16 @@ def merged(events: list[dict]) -> list[dict]:
     return result
 
 
+# Other work that runs without a browser and that a shutdown waits for (the speech of messages)
+_others: set[asyncio.Task] = set()
+
+
+def wait_at_shutdown(task: asyncio.Task) -> None:
+    """Let a shutdown wait for a task as it does for the answers; it is cancelled after that."""
+    _others.add(task)
+    task.add_done_callback(_others.discard)
+
+
 # The newest run of each conversation, running or kept for KEEP_SECONDS after its end
 _runs: dict[str, AnswerRun] = {}
 
@@ -255,16 +265,19 @@ async def drain_on_shutdown(
 
 async def shutdown(wait: float) -> None:
     """
-    At the server's shutdown: wait up to `wait` seconds for the running answers to end, then
-    stop the others (they keep what was written).
+    At the server's shutdown: wait up to `wait` seconds for the running answers (and the speech
+    being made) to end, then stop the others (an answer keeps what was written).
     """
     tasks = [run.task for run in _runs.values() if run.running and run.task is not None]
+    tasks += [task for task in _others if not task.done()]
     if not tasks:
         return
-    log.info(f"Shutdown: waiting up to {wait:.0f} s for {len(tasks)} running answer(s)")
+    log.info(
+        f"Shutdown: waiting up to {wait:.0f} s for {len(tasks)} running answer(s) or speech"
+    )
     _, pending = await asyncio.wait(tasks, timeout=wait)
     if pending:
-        log.info(f"Shutdown: stopping {len(pending)} answer(s) that are still running")
+        log.info(f"Shutdown: stopping {len(pending)} that are still running")
         for task in pending:
             task.cancel()
         await asyncio.wait(pending, timeout=STOP_WAIT_SECONDS)

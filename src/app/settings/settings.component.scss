@@ -400,3 +400,24 @@ h2 {
     border-color: var(--theme-primary);
   }
 }
+
+// Read aloud: the prompt, and what the server adds to it
+.speech-prompt {
+  min-height: 160px;
+  margin-top: 8px;
+}
+
+.speech-format {
+  margin: 6px 2px 0;
+  font-size: 0.8rem;
+  color: var(--theme-text-secondary);
+
+  summary {
+    cursor: pointer;
+  }
+
+  p {
+    margin: 6px 0 0;
+    white-space: pre-line;
+  }
+}

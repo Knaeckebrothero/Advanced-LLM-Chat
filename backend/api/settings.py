@@ -28,6 +28,13 @@ OPTIONAL_FIELDS = {
     "editingMode": "editing_mode",
 }
 
+# How messages are read aloud (docs/read_aloud.md): null is a value here, "the default"
+SPEECH_FIELDS = {
+    "speechPromptSingle": "speech_prompt_single",
+    "speechPromptRoleplay": "speech_prompt_roleplay",
+    "speechModelId": "speech_model_id",
+}
+
 
 def _optional_settings(settings: dict) -> dict:
     """The optional fields of a user_settings row, with defaults for rows from before they existed."""
@@ -38,6 +45,8 @@ def _optional_settings(settings: dict) -> dict:
         else defaults[field].default
         for field, column in OPTIONAL_FIELDS.items()
     }
+    for field, column in SPEECH_FIELDS.items():
+        fields[field] = settings.get(column)
     # What agents hide on their own: the user's text, else the server's
     fields["autoHidePrompt"] = auto_hide_definition_of(settings)
     return fields
@@ -203,12 +212,25 @@ async def update_settings(
             )
             raise HTTPException(status_code=e.status_code, detail=str(e))
 
+    # Speech model: as the default model
+    if changed("speechModelId", "speech_model_id"):
+        try:
+            check_model_choice(current_user, new_settings.speechModelId)
+        except CatalogError as e:
+            logger.warning(
+                f"Rejected speech model {new_settings.speechModelId} for user_id {user_id}: {e}"
+            )
+            raise HTTPException(status_code=e.status_code, detail=str(e))
+
     # Optional settings: left out = keep the stored values
     optional = {
         column: getattr(new_settings, field)
-        for field, column in OPTIONAL_FIELDS.items()
+        for field, column in {**OPTIONAL_FIELDS, **SPEECH_FIELDS}.items()
         if field in new_settings.model_fields_set
     }
+    for column in ("speech_prompt_single", "speech_prompt_roleplay"):
+        if column in optional:  # An empty prompt is the default one
+            optional[column] = (optional[column] or "").strip() or None
     if "autoHidePrompt" in new_settings.model_fields_set:
         prompt = new_settings.autoHidePrompt
         optional["auto_hide_prompt"] = prompt.strip() if prompt is not None else None

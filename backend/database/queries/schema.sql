@@ -175,6 +175,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
     memory_model_id INTEGER,                 -- llm_models.id that reviews conversations for the memory, NULL = the chat's model
     auto_hide_prompt TEXT,                   -- what agents hide on their own, in the user's words, NULL = the server's
     default_persona_id INTEGER,              -- personas.id new conversations start with, NULL = none
+    speech_prompt_single TEXT,               -- rewrites a message read with one voice, NULL = the default (docs/read_aloud.md)
+    speech_prompt_roleplay TEXT,             -- the same for roleplay, NULL = the default
+    speech_model_id INTEGER,                 -- llm_models.id that rewrites, NULL = the auxiliary model
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -281,6 +284,7 @@ CREATE TABLE IF NOT EXISTS personas (
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,  -- who created it in the app, NULL = seeded or from before
     public BOOLEAN NOT NULL DEFAULT FALSE,     -- every user's, else only its creator's (one without a creator is everybody's)
     avatar TEXT,                             -- its image: a data URL of a WebP, at most 256 pixels on its longer edge
+    speech JSONB,                            -- how its answers are read aloud (docs/read_aloud.md), NULL = one voice, the server's
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -393,6 +397,28 @@ ALTER TABLE personas ADD COLUMN IF NOT EXISTS avatar TEXT;
 -- name: add_persona_auto_memory
 -- Databases from before an agent could save only when told (the CREATE TABLE above has it, docs/knowledge_base.md)
 ALTER TABLE personas ADD COLUMN IF NOT EXISTS auto_memory BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- name: add_speech_columns
+-- Databases from before agents had voices (the CREATE TABLEs above have them, docs/read_aloud.md)
+ALTER TABLE personas ADD COLUMN IF NOT EXISTS speech JSONB;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_prompt_single TEXT;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_prompt_roleplay TEXT;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_model_id INTEGER;
+
+-- name: create_message_speech_table
+-- The speech of messages (docs/read_aloud.md), made by a task of its own. The audio is a file in FILES_DIR
+CREATE TABLE IF NOT EXISTS message_speech (
+    message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,        -- 'rewriting' | 'speaking' | 'ready' | 'failed'
+    script JSONB,                -- the rewritten text as lines, kept so another try only makes the audio
+    provider TEXT,               -- 'elevenlabs' | 'openai' | 'local'
+    duration REAL,               -- seconds
+    error TEXT,                  -- why it failed, a code the app translates
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_message_speech_conversation ON message_speech(conversation_id);
 
 -- name: add_model_price_columns
 -- Databases from before the price of cache reads and the providers' own costs (the CREATE TABLEs above have them)

@@ -48,6 +48,7 @@ from backend.api import (
     settings,
     files,
     messages,
+    speech,
     catalog,
     knowledge_base,
     mcp,
@@ -161,6 +162,7 @@ app.middleware("http")(add_security_headers)
 app.include_router(auth.router)
 app.include_router(conversations.router)
 app.include_router(messages.router)
+app.include_router(speech.router)
 app.include_router(settings.router)
 app.include_router(files.router)
 app.include_router(catalog.router)

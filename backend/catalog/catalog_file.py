@@ -157,6 +157,7 @@ PERSONA_EXPORT_COLUMNS = [
     "hidden",
     "public",
     "avatar",
+    "speech",
 ]
 MCP_SERVER_EXPORT_COLUMNS = list(MCP_SERVER_KEYS)
 # Skills (docs/skills.md); natural key name

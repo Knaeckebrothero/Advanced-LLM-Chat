@@ -61,6 +61,12 @@ class AppSettings(BaseModel):
     # text, else the server's (AUTO_HIDE_DEFINITION); in an update, left out keeps it, null follows the
     # server's again, "" lets agents hide nothing on their own.
     autoHidePrompt: Optional[str] = Field(None, max_length=4000)
+    # Read aloud (docs/read_aloud.md): the rules a message is rewritten by, for one voice and for
+    # roleplay, null = the default ones (GET /api/speech/prompts); and the model that rewrites,
+    # null = the auxiliary model. In an update, left out keeps them
+    speechPromptSingle: Optional[str] = Field(None, max_length=8000)
+    speechPromptRoleplay: Optional[str] = Field(None, max_length=8000)
+    speechModelId: Optional[int] = None
 
 
 class AppSettingsResponse(AppSettings):

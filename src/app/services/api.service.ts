@@ -30,6 +30,7 @@ import {
 import { IApiConversationCreate, IApiConversationUpdate, IConversationFile } from '../data/models/api.model';
 import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/models/conversation.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
+import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechVoices } from '../data/models/speech.model';
 import {
   IKBFile,
   IKBMemory,
@@ -727,30 +728,60 @@ export class ApiService {
     }
   }
 
-  /**
-   * Generate text-to-speech audio for a message.
-   * Returns cached audio if available, otherwise generates new.
-   * @param conversationId The conversation ID
-   * @param messageId The message ID
-   * @param language Language code for voice selection ('en' or 'de')
-   * @returns Audio blob (MP3 format)
-   */
-  async generateTTS(conversationId: string, messageId: number, language: string): Promise<Blob> {
-    const endpoint = `${this.baseUrl}/api/message/tts/${conversationId}/${messageId}?language=${language}`;
+  // =========================================================================
+  // Reading aloud (docs/read_aloud.md)
+  // =========================================================================
 
-    try {
-      return await lastValueFrom(
-        this.http.post(endpoint, {}, {
-          ...this.getHttpOptions(),
-          responseType: 'blob'
-        })
-      );
-    } catch (error) {
-      console.error('Error generating TTS:', error);
-      throw error;
-    }
+  /** The speech of a conversation's messages: ready, being made or failed. */
+  async getSpeech(conversationId: string): Promise<IConversationSpeech> {
+    return await lastValueFrom(
+      this.http.get<IConversationSpeech>(`${this.baseUrl}/api/message/speech/${conversationId}`, this.getHttpOptions())
+    );
   }
 
+  /** Make a message's speech; the server answers at once and makes it on its own. */
+  async startSpeech(conversationId: string, messageId: number, again: boolean): Promise<ISpeech> {
+    return await lastValueFrom(
+      this.http.post<ISpeech>(`${this.baseUrl}/api/message/speech/${conversationId}/${messageId}`, { again }, this.getHttpOptions())
+    );
+  }
+
+  /** The finished speech (MP3); madeAt tells one audio of a message from the next. */
+  async getSpeechAudio(conversationId: string, messageId: number, madeAt: number): Promise<Blob> {
+    return await lastValueFrom(
+      this.http.get(`${this.baseUrl}/api/message/speech/${conversationId}/${messageId}/audio?v=${madeAt}`,
+        { ...this.getHttpOptions(), responseType: 'blob' })
+    );
+  }
+
+  /** Stop making a message's speech, or delete it. */
+  async deleteSpeech(conversationId: string, messageId: number): Promise<void> {
+    await lastValueFrom(
+      this.http.delete<void>(`${this.baseUrl}/api/message/speech/${conversationId}/${messageId}`, this.getHttpOptions())
+    );
+  }
+
+  /** The default prompts that rewrite a message before it is read aloud. */
+  async getSpeechPrompts(): Promise<ISpeechPrompts> {
+    return await lastValueFrom(
+      this.http.get<ISpeechPrompts>(`${this.baseUrl}/api/speech/prompts`, this.getHttpOptions())
+    );
+  }
+
+  /** What the server can read with, and the voices (admins). */
+  async getSpeechVoices(): Promise<ISpeechVoices> {
+    return await lastValueFrom(
+      this.http.get<ISpeechVoices>(`${this.baseUrl}/api/admin/speech/voices`, this.getHttpOptions())
+    );
+  }
+
+  /** How a voice sounds (MP3, admins). */
+  async getVoiceSample(provider: string, voice: string): Promise<Blob> {
+    return await lastValueFrom(
+      this.http.get(`${this.baseUrl}/api/admin/speech/voices/${provider}/${encodeURIComponent(voice)}/sample`,
+        { ...this.getHttpOptions(), responseType: 'blob' })
+    );
+  }
 
   // =========================================================================
   // Model catalog: public endpoints (guests get a filtered list)

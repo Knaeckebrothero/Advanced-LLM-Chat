@@ -175,8 +175,6 @@
   },
   "message": {
     "readOutLoud": "Vorlesen",
-    "generatingAudio": "Audio wird generiert...",
-    "ttsError": "Audio konnte nicht generiert werden",
     "edit": "Bearbeiten",
     "save": "Speichern",
     "saveAndResend": "Speichern und neu beantworten",
@@ -1028,5 +1026,72 @@
     "resizeHint": "Ziehen ändert die Breite, Doppelklick stellt sie zurück",
     "transcribing": "Die Sprachnachricht wird transkribiert…",
     "placeholder": "Nebenbei fragen…"
+  },
+  "speech": {
+    "rewriting": "Der Text wird vorbereitet…",
+    "speaking": "Das Audio wird erstellt…",
+    "speakingPart": "Das Audio wird erstellt, Teil {{part}} von {{parts}}…",
+    "canClose": "Du kannst die App schließen, es läuft weiter.",
+    "stop": "Stoppen",
+    "retry": "Noch einmal versuchen",
+    "again": "Neu erstellen",
+    "close": "Schließen",
+    "play": "Abspielen",
+    "pause": "Pause",
+    "position": "Position",
+    "errors": {
+      "failed": "Das Audio konnte nicht erstellt werden.",
+      "load": "Das Audio konnte nicht geladen werden.",
+      "offline": "Der Server ist nicht erreichbar.",
+      "limit": "Du hast dein Limit erreicht. Versuch es später noch einmal.",
+      "interrupted": "Der Server wurde neu gestartet, während er das Audio erstellt hat.",
+      "unavailable": "Vorlesen ist auf diesem Server nicht eingerichtet.",
+      "empty": "In dieser Nachricht gibt es nichts vorzulesen.",
+      "too_long": "Diese Nachricht ist zu lang zum Vorlesen.",
+      "quota": "Der Sprachdienst hat kein Guthaben mehr.",
+      "key": "Der Sprachdienst hat den Schlüssel des Servers abgelehnt.",
+      "voice": "Eine der Stimmen des Agenten gibt es nicht mehr.",
+      "refused": "Der Sprachdienst hat es abgelehnt, diese Nachricht vorzulesen."
+    },
+    "modes": {
+      "single": "Eine Stimme",
+      "roleplay": "Rollenspiel"
+    },
+    "agent": {
+      "section": "Vorlesen",
+      "singleHint": "Eine Stimme liest die ganze Nachricht.",
+      "roleplayHint": "Jede Figur spricht mit ihrer eigenen Stimme, und ein Erzähler liest die Handlungen.",
+      "loadFailed": "Die Stimmen konnten nicht geladen werden: {{error}}",
+      "noProviders": "Vorlesen ist auf diesem Server nicht eingerichtet. Es braucht einen Schlüssel für ElevenLabs oder OpenAI oder die Adresse eines Sprachservers.",
+      "provider": "Sprachdienst",
+      "serverDefault": "Standard des Servers",
+      "notSetUp": "nicht eingerichtet",
+      "voice": "Stimme",
+      "narrator": "Stimme des Erzählers",
+      "default": "Standard",
+      "automatic": "Automatisch",
+      "sample": "Hörprobe abspielen",
+      "sampleFailed": "Die Hörprobe konnte nicht abgespielt werden: {{error}}",
+      "noActing": "{{name}} liest jede Figur mit ihrer eigenen Stimme, spielt aber kein Lachen, Seufzen oder Flüstern. ElevenLabs kann das.",
+      "cast": "Figuren",
+      "castHint": "Schreib die Namen so, wie sie im Chat stehen.",
+      "character": "Name",
+      "addCharacter": "Figur hinzufügen",
+      "removeCharacter": "Figur entfernen",
+      "others": "Stimmen für alle anderen",
+      "othersHint": "Figuren, die nicht in der Liste stehen, bekommen eine dieser Stimmen und behalten sie. Ohne Auswahl irgendeine Stimme des Dienstes.",
+      "female": "Weibliche Stimmen",
+      "male": "Männliche Stimmen"
+    },
+    "settings": {
+      "title": "Vorlesen",
+      "hint": "Ein Modell schreibt eine Nachricht nach diesen Regeln um, bevor sie gesprochen wird. Du kannst sie ändern, zum Beispiel um Tabellen anders zu beschreiben oder nur eine kurze Zusammenfassung zu hören.",
+      "reset": "Zurück zum Standard",
+      "format": "Was der Server ergänzt",
+      "model": "Modell zum Vorlesen",
+      "auxiliary": "Hilfsmodell",
+      "auxiliaryHint": "Das Modell, das auch die Titel der Chats schreibt",
+      "modelHint": "Schreibt eine Nachricht um, bevor sie gesprochen wird."
+    }
   }
 }

@@ -11,7 +11,7 @@ import { FileType, FilePreviewUtil, FilePreview } from '../../data/objects/file-
 import {
   FilePreviewDialogComponent, FilePreviewDialogData, openFilePreview
 } from '../../components/file-preview-dialog/file-preview-dialog.component';
-import { ApiService } from '../../services/api.service';
+import { SpeechService } from '../../services/speech.service';
 import { SettingsStateService } from '../../services/settings-state.service';
 import { CatalogService } from '../../services/catalog.service';
 import { IMessageUsage, IPublicModel } from '../../data/models/catalog.model';
@@ -24,6 +24,7 @@ import { ConversationFilesService } from '../../services/conversation-files.serv
 import { MessageWithSyncStatus } from '../../repositories/message.repository';
 import { IFileRef } from '../../data/models/file.model';
 import { IAgentStep } from '../../data/models/message.model';
+import { ISpeech } from '../../data/models/speech.model';
 import { stepFiles, unplacedFiles } from './answer-files/answer-files.component';
 import { AnswerPart, FILE_LINK, answerParts, findFile } from './answer-parts';
 
@@ -107,7 +108,7 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     private sanitizer: DomSanitizer,
     private chatUI: MessageHost,
     private dialog: MatDialog,
-    private apiService: ApiService,
+    private speechService: SpeechService,
     private settingsState: SettingsStateService,
     private elementRef: ElementRef,
     private catalogService: CatalogService,
@@ -233,17 +234,6 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     return this.serverPreviews.get(attachment.id) ?? null;
   }
 
-  // TTS Audio Player reference
-  @ViewChild('ttsAudioPlayer') ttsAudioPlayerRef!: ElementRef<HTMLAudioElement>;
-
-  // TTS state
-  ttsAudioUrl: string | null = null;
-  isGeneratingTTS = false;
-  isTTSPlaying = false;
-  ttsCurrentTime = 0;
-  ttsDuration = 0;
-  ttsError = false;
-
   // Copy message content to clipboard
   copyMessage(): void {
     let textToCopy = '';
@@ -270,10 +260,10 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
 
   ngOnChanges(changes: SimpleChanges) {
     if (changes['message']) {
-      // Another text (an edit, another version of the answer): its speech is no longer this one's
+      // Another text (an edit, another version of the answer): the server deleted its speech
       const previous = changes['message'].previousValue as Message | undefined;
-      if (previous && this.ttsAudioUrl && (previous.id !== this.message.id || previous.version !== this.message.version)) {
-        this.closeTTSPlayer();
+      if (previous && previous.id === this.message.id && previous.version !== this.message.version) {
+        this.speechService.changed(this.message);
       }
       this.updateFormattedContent();
     }
@@ -884,153 +874,33 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     });
   }
 
-  // ===== TTS Methods =====
+  // Reading aloud (docs/read_aloud.md)
 
-  /**
-   * Toggle TTS playback - generates audio if not available, or toggles player visibility
-   */
-  async toggleReadOutLoud(): Promise<void> {
-    // If we have an error, retry
-    if (this.ttsError) {
-      this.ttsError = false;
-      this.ttsAudioUrl = null;
-    }
-
-    // If already have audio, toggle player visibility
-    if (this.ttsAudioUrl) {
-      this.closeTTSPlayer();
-      return;
-    }
-
-    this.isGeneratingTTS = true;
-    this.ttsError = false;
-
-    try {
-      // Get current language from settings
-      const settings = this.settingsState.getCurrentSettings();
-      const language = settings?.language || 'en';
-
-      // Generate TTS
-      const audioBlob = await this.apiService.generateTTS(
-        this.message.conversationId,
-        this.message.id!,
-        language
-      );
-
-      // Create object URL
-      this.ttsAudioUrl = URL.createObjectURL(audioBlob);
-
-      // Wait for next tick, then auto-play
-      setTimeout(() => {
-        if (this.ttsAudioPlayerRef?.nativeElement) {
-          this.ttsAudioPlayerRef.nativeElement.play().catch(err => {
-            console.error('Auto-play failed:', err);
-          });
-        }
-      }, 100);
-
-    } catch (error) {
-      console.error('TTS generation failed:', error);
-      this.ttsError = true;
-    } finally {
-      this.isGeneratingTTS = false;
-    }
+  get speech(): ISpeech | null {
+    return this.speechService.of(this.message);
   }
 
-  /**
-   * Toggle TTS playback (play/pause)
-   */
-  toggleTTSPlayback(): void {
-    if (this.ttsAudioPlayerRef?.nativeElement) {
-      if (this.isTTSPlaying) {
-        this.ttsAudioPlayerRef.nativeElement.pause();
-      } else {
-        this.ttsAudioPlayerRef.nativeElement.play();
-      }
-    }
+  get speechFailure(): string | null {
+    return this.speechService.failure(this.message);
   }
 
-  /**
-   * Close TTS player and clean up
-   */
-  closeTTSPlayer(): void {
-    if (this.ttsAudioPlayerRef?.nativeElement) {
-      this.ttsAudioPlayerRef.nativeElement.pause();
-    }
-    if (this.ttsAudioUrl) {
-      URL.revokeObjectURL(this.ttsAudioUrl);
-      this.ttsAudioUrl = null;
-    }
-    this.isTTSPlaying = false;
-    this.ttsCurrentTime = 0;
-    this.ttsDuration = 0;
+  get speechShown(): boolean {
+    return this.canReadOutLoud && this.speechService.isShown(this.message);
   }
 
-  // TTS Audio event handlers
-  onTTSPlay(): void {
-    this.isTTSPlaying = true;
+  get speechRunning(): boolean {
+    return this.speechService.isRunning(this.speech);
   }
 
-  onTTSPause(): void {
-    this.isTTSPlaying = false;
+  toggleReadOutLoud(): void {
+    void this.speechService.toggle(this.message);
   }
 
-  onTTSEnded(): void {
-    this.isTTSPlaying = false;
-    this.ttsCurrentTime = 0;
-  }
-
-  onTTSTimeUpdate(event: Event): void {
-    const audio = event.target as HTMLAudioElement;
-    this.ttsCurrentTime = audio.currentTime;
-  }
-
-  onTTSLoadedMetadata(event: Event): void {
-    const audio = event.target as HTMLAudioElement;
-    this.ttsDuration = audio.duration;
-  }
-
-  onTTSError(): void {
-    this.ttsError = true;
-    this.isGeneratingTTS = false;
-  }
-
-  /**
-   * Get TTS progress percentage
-   */
-  get ttsProgressPercent(): number {
-    if (!this.ttsDuration) return 0;
-    return (this.ttsCurrentTime / this.ttsDuration) * 100;
-  }
-
-  /**
-   * Format time in MM:SS
-   */
-  formatTime(seconds: number): string {
-    if (!seconds || !Number.isFinite(seconds)) return '0:00';
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  }
-
-  /**
-   * Seek to position in TTS audio
-   */
-  onTTSSeek(event: MouseEvent): void {
-    if (!this.ttsAudioPlayerRef?.nativeElement || !this.ttsDuration) return;
-
-    const progressBar = event.currentTarget as HTMLElement;
-    const rect = progressBar.getBoundingClientRect();
-    const percent = (event.clientX - rect.left) / rect.width;
-    this.ttsAudioPlayerRef.nativeElement.currentTime = percent * this.ttsDuration;
-  }
-
-  /**
-   * Check if TTS is available for this message
-   */
+  /** Answers with a text can be read aloud, if the server can read or has read them already. */
   get canReadOutLoud(): boolean {
     // Only for AI messages (not user or system)
     if (!this.isAnswer) return false;
+    if (!this.speechService.available && !this.speech) return false;
 
     // Must have text content
     if (this.message.isText()) {
@@ -1047,7 +917,6 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
    */
   ngOnDestroy(): void {
     this.foldObserver?.disconnect();
-    this.closeTTSPlayer();
     if (this.copiedTimer) {
       clearTimeout(this.copiedTimer);
     }

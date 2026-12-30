@@ -15,3 +15,4 @@ export * from './recording.model';
 export * from './device.model';
 export * from './catalog.model';
 export * from './mcp.model';
+export * from './speech.model';

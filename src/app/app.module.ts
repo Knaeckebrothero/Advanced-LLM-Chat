@@ -13,6 +13,7 @@ import { AudioMessageComponent } from './components/audio-message/audio-message.
 import { AgentStepsComponent } from './chat-ui/chat-ui-message/agent-steps/agent-steps.component';
 import { ElicitationCardComponent } from './chat-ui/chat-ui-message/agent-steps/elicitation-card/elicitation-card.component';
 import { AnswerFilesComponent } from './chat-ui/chat-ui-message/answer-files/answer-files.component';
+import { SpeechPlayerComponent } from './chat-ui/chat-ui-message/speech-player/speech-player.component';
 import { FileTileComponent } from './components/file-tile/file-tile.component';
 import { ChatUiSummaryComponent } from './chat-ui/chat-ui-summary/chat-ui-summary.component';
 import { SystemPromptComponent } from './chat-ui/system-prompt/system-prompt.component';
@@ -124,6 +125,7 @@ export function HttpLoaderFactory(http: HttpClient) {
     ChatUiInputfieldComponent,
     ElicitationCardComponent,
     AnswerFilesComponent,
+    SpeechPlayerComponent,
     FileTileComponent,
     SystemPromptComponent,
     RouterModule.forRoot(routes),

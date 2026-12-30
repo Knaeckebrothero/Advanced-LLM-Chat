@@ -109,19 +109,33 @@ LOCAL_WHISPER_MODEL = os.getenv(
 # USE_LOCAL_WHISPER=true uses the local model either way
 WHISPER_LOCAL_FALLBACK = os.getenv("WHISPER_LOCAL_FALLBACK", "true").lower() == "true"
 
-# Text-to-Speech Configuration
-# TTS_BASE_URL allows deploying TTS on a separate server/GPU from other models
-TTS_BASE_URL = os.getenv("TTS_BASE_URL", OPENAI_BASE_URL)
-TTS_MODEL = os.getenv("TTS_MODEL", "tts-1")  # tts-1 (fast) or tts-1-hd (quality)
-TTS_VOICE_EN = os.getenv("TTS_VOICE_EN", "nova")  # Voice for English
-TTS_VOICE_DE = os.getenv("TTS_VOICE_DE", "onyx")  # Voice for German
-TTS_TIMEOUT = float(os.getenv("TTS_TIMEOUT", "120"))  # Timeout for TTS requests
-
-# TTS Preprocessing Configuration
-# Preprocesses text through LLM before TTS to improve audio quality
-# Removes markdown, converts tables to prose, summarizes code blocks
+# Read aloud (docs/read_aloud.md): each provider is offered once its key or address is set
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY") or None
+ELEVENLABS_BASE_URL = os.getenv("ELEVENLABS_BASE_URL") or "https://api.elevenlabs.io"
+ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL") or "eleven_v4"
+# OpenAI speaks through its Realtime API (its /audio/speech models end on 2027-01-06). Only with
+# a key for OpenAI itself: OPENAI_API_KEY belongs to whatever server OPENAI_BASE_URL names
+OPENAI_SPEECH_BASE_URL = "https://api.openai.com/v1"
+OPENAI_SPEECH_MODEL = os.getenv("OPENAI_SPEECH_MODEL") or "gpt-realtime-2.1-mini"
+# A server of one's own with OpenAI's /audio/speech endpoint (Kokoro, Qwen3-TTS, ...). It gets
+# TTS_API_KEY and never the OpenAI key
+TTS_BASE_URL = os.getenv("TTS_BASE_URL") or None
+TTS_API_KEY = os.getenv("TTS_API_KEY") or None
+TTS_MODEL = os.getenv("TTS_MODEL") or "tts-1"
+TTS_VOICE = os.getenv("TTS_VOICE") or os.getenv("TTS_VOICE_EN") or "alloy"
+# The voices to offer when the server has no list of them, separated by commas
+TTS_VOICES = [v.strip() for v in os.getenv("TTS_VOICES", "").split(",") if v.strip()]
+TTS_TIMEOUT = float(
+    os.getenv("TTS_TIMEOUT") or "300"
+)  # One request, for every provider
+# What reads for chats without an agent and agents without a voice: 'elevenlabs', 'openai' or
+# 'local', and one of its voices. Unset: the first provider that is set up, with its own default
+SPEECH_PROVIDER = (os.getenv("SPEECH_PROVIDER") or "").strip().lower() or None
+SPEECH_VOICE = os.getenv("SPEECH_VOICE") or None
+# The longest message that is read aloud, in characters: speech is paid by its length
+SPEECH_MAX_CHARS = int(os.getenv("SPEECH_MAX_CHARS") or "40000")
+# Whether a model rewrites a message before it is read aloud
 TTS_PREPROCESS_ENABLED = os.getenv("TTS_PREPROCESS_ENABLED", "true").lower() == "true"
-TTS_PREPROCESS_VERSION = "v1"  # Increment to invalidate cached preprocessed text
 
 # LLM request timeout in seconds, for every provider (backend/llm/client.py)
 # Increase for slow models (CPU inference, model loading time)
@@ -240,6 +254,8 @@ GUEST_LIMITS = {
         os.getenv("GUEST_MAX_WRITES", "200")
     ),  # Conversations and messages stored or changed
 }
+# The longest message a guest can have read aloud, in characters
+GUEST_MAX_SPEECH_CHARS = int(os.getenv("GUEST_MAX_SPEECH_CHARS", "5000"))
 # The largest conversation or message a guest can store, in KB (the request's body)
 GUEST_MAX_REQUEST_KB = int(os.getenv("GUEST_MAX_REQUEST_KB", "256"))
 # What all guests' files may take together, with what is made from them (PDF pages, previews), in MB

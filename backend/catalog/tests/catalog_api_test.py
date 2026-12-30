@@ -89,6 +89,7 @@ PERSONA_OUT_FIELDS = {
     "hidden",
     "public",
     "avatar",
+    "speech",
 }
 PUBLIC_PERSONA_FIELDS = {
     "id",

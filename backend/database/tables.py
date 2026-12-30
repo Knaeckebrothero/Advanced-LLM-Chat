@@ -295,6 +295,10 @@ user_settings = Table(
     Column(
         "default_persona_id", Integer
     ),  # personas.id new conversations start with, NULL = none
+    # How messages are rewritten to be read aloud (docs/read_aloud.md); NULL = the default
+    Column("speech_prompt_single", Text),
+    Column("speech_prompt_roleplay", Text),
+    Column("speech_model_id", Integer),  # llm_models.id, NULL = the auxiliary model
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )
 
@@ -454,6 +458,32 @@ personas = Table(
     Column(
         "avatar", Text
     ),  # Its image: a data URL of a WebP (file_store.agent_image())
+    Column("speech", JSONB),  # How its answers are read aloud (docs/read_aloud.md)
+    Column("created_at", DateTime, server_default=func.now()),
+    Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
+)
+
+# The speech of messages (docs/read_aloud.md); the audio is a file in FILES_DIR
+message_speech = Table(
+    "message_speech",
+    metadata,
+    Column(
+        "message_id",
+        BigInteger,
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("status", Text, nullable=False),  # rewriting, speaking, ready, failed
+    Column("script", JSONB),  # The rewritten text as lines
+    Column("provider", Text),
+    Column("duration", Float),  # Seconds
+    Column("error", Text),  # Why it failed, a code the app translates
     Column("created_at", DateTime, server_default=func.now()),
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )

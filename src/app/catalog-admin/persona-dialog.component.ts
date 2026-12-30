@@ -26,6 +26,8 @@ import { CatalogAdminStore } from './catalog-admin.store';
 import { FamilyModeService } from '../services/family-mode.service';
 import { describeHttpError, DIALOG_ERROR, findPlaceholders, INVALID_FIELD, numberOrNull, revealInDialog, textOrNull, toolIcon } from './catalog-admin.utils';
 import { AgentAvatarComponent } from '../components/catalog/agent-avatar.component';
+import { IPersonaSpeech } from '../data/models/speech.model';
+import { PersonaSpeechComponent } from './persona-speech.component';
 
 /** The largest image that can be picked for an agent; the server keeps a small copy of it. */
 const MAX_AGENT_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -70,7 +72,8 @@ const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     MatSlideToggleModule,
     MatTooltipModule,
     TranslateModule,
-    AgentAvatarComponent
+    AgentAvatarComponent,
+    PersonaSpeechComponent
   ],
   templateUrl: './persona-dialog.component.html',
   styleUrls: ['./catalog-dialog.scss']
@@ -97,6 +100,9 @@ export class PersonaDialogComponent {
   /** The image was picked or taken away here, so it is sent (an update leaves it out otherwise). */
   private avatarChanged = false;
   imageError: string | null = null;
+  /** How its messages are read aloud: as the dialog opened, and as it will be saved (null: one voice, the server's). */
+  readonly initialSpeech: IPersonaSpeech | null;
+  private speech: IPersonaSpeech | null;
 
   /** The server offers family mode. */
   readonly familyModeAvailable: boolean;
@@ -116,6 +122,7 @@ export class PersonaDialogComponent {
     const p = data.persona ?? data.copyOf ?? null;
     const name = this.isCopy ? store.copyName(data.copyOf!.name) : p?.name ?? '';
     this.avatar = p?.avatar ?? null;  // A copy keeps the image
+    this.speech = this.initialSpeech = p?.speech ?? null;
     this.pickedTools = new Set(p?.tools ?? []);
     // The server's tool groups, plus picked ones it doesn't list (shown as unavailable)
     const listed = new Set(store.tools.map(t => t.id));
@@ -156,6 +163,11 @@ export class PersonaDialogComponent {
       public: [this.persona?.public ?? false]
     });
     this.publicChanged(this.form.controls['public'].value);
+  }
+
+  setSpeech(speech: IPersonaSpeech | null): void {
+    this.speech = speech;
+    this.form.markAsDirty();
   }
 
   /** Guests see only public agents: the switch for them is off and can't be used while the agent isn't public. */
@@ -393,6 +405,7 @@ export class PersonaDialogComponent {
       // [] for none: unambiguous for create and update
       mcpServers: this.mcpOptions.map(o => o.slug).filter(slug => this.pickedMcp.has(slug)),
       skills: this.skillOptions.map(o => o.name).filter(name => this.pickedSkills.has(name)),
+      speech: this.speech,
       // An update without a change leaves the image out, so the server keeps it as it is
       ...(this.isNew || this.avatarChanged ? { avatar: this.avatar } : {})
     };
