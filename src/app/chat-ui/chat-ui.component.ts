@@ -19,6 +19,9 @@ import { FamilyModeService } from '../services/family-mode.service';
 import { ConversationFilesDialogService } from '../components/conversation-files/conversation-files-dialog.service';
 import { MessageHost } from './message-host';
 import { SideChatService } from '../services/side-chat.service';
+import { IMessageToShow } from '../data/models/chat-search.model';
+import { unfoldMessage } from './chat-ui-message/chat-ui-message.component';
+import { FOUND_FLASH, FOUND_MARKS, FOUND_SETTLES, clearFoundMarks, showFound } from './found-message';
 
 
 @Component({
@@ -345,7 +348,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       this.chatState.activeConversation$.pipe(
         map(conversation => conversation?.id ?? null),
         distinctUntilChanged()
-      ).subscribe(() => {
+      ).subscribe(id => {
+        this.openConversationId = id;
+        this.forgetFound();
         if (this.turnRequested) return;
         this.turn = null;
         this.keptTurnTop = null;
@@ -358,11 +363,20 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       })
     );
 
+    // A search opened a message: it is shown once it is in the thread (ngAfterViewChecked)
+    this.destroy$.add(
+      this.chatState.messageToShow$.subscribe(message => {
+        this.toShow = message;
+        this.cdr.markForCheck();
+      })
+    );
+
     // An answer starts: its turn goes to the top of the view and stays there while it is written
     this.destroy$.add(
       this.isStreaming$.pipe(distinctUntilChanged()).subscribe(streaming => {
         if (streaming) {
-          this.placePending = true;
+          // An answer that was going on already doesn't take the view from a message that was searched
+          this.placePending = this.turnRequested || !this.found;
           this.stick = false;
         } else {
           this.placePending = false;
@@ -415,8 +429,15 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     }
     this.updateScrollButton(element);
 
+    this.loadOlderNearTop(element);
+  }
+
+  /** Load older messages when the view is near the thread's top. */
+  private loadOlderNearTop(scroller: HTMLElement): void {
+    // A thread that is only being laid out passes its top on the way to a message a search opened
+    if (this.foundSettles) return;
     // Use the component's 'hasReachedEnd' property here
-    if (element.scrollTop < 100 && !this.isLoadingMessages && this.currentMessages.length > 0 && !this.hasReachedEnd) {
+    if (scroller.scrollTop < 100 && !this.isLoadingMessages && this.currentMessages.length > 0 && !this.hasReachedEnd) {
       this.loadOlderMessages();
     }
   }
@@ -460,9 +481,13 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
         const scrollHeightAfter = scrollContainer.scrollHeight;
         const scrollDiff = scrollHeightAfter - scrollHeightBefore;
 
-        // Restore scroll position by adding the height difference
-        scrollContainer.scrollTop = scrollTopBefore + scrollDiff;
-        this.lastScrollTop = scrollContainer.scrollTop;
+        // Restore scroll position by adding the height difference, unless a search has opened a message since
+        if (this.foundSettles) {
+          this.scrollToFound(scrollContainer);
+        } else {
+          scrollContainer.scrollTop = scrollTopBefore + scrollDiff;
+          this.lastScrollTop = scrollContainer.scrollTop;
+        }
 
         // Allow new scroll events after a short delay
         setTimeout(() => {
@@ -500,6 +525,7 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     if (this.smoothTimer) {
       clearTimeout(this.smoothTimer);
     }
+    this.forgetFound();
   }
 
   // ============================================
@@ -515,6 +541,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   //
   // The view only follows the thread's end for a reader who is there: a conversation that opens,
   // or a reader who went to the end themself (the button, or scrolling down to it).
+  //
+  // A message that a search opened (docs/chat_search.md) goes into view instead, with the words
+  // that were searched, and nothing follows the end until the reader goes there.
 
   // How much of the message before a turn stays in view above it
   private readonly TURN_PEEK = 48;
@@ -558,6 +587,16 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   private lastInputAt = 0;
   private lastScrollTop = 0;
   private reserveHeight = 0;
+  // The conversation the view was last set up for
+  private openConversationId: string | null = null;
+  // The message a search opened, until it is in the thread and shown
+  private toShow: IMessageToShow | null = null;
+  // The message that was shown, while its words are marked. Until settledAt it is put in its place
+  // again when the thread changes its height
+  private found: { message: IMessageToShow; settledAt: number } | null = null;
+  private foundTimers: ReturnType<typeof setTimeout>[] = [];
+  // It stands out for a moment (the template)
+  flashedMessageId: number | null = null;
   private resizeObserver?: ResizeObserver;
   private removeInputListeners?: () => void;
 
@@ -586,6 +625,7 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       const takeOver = () => {
         this.smoothTarget = null;
         this.settlingUntil = 0;
+        if (this.found) this.found.settledAt = 0;
         this.lastInputAt = performance.now();
         if (this.standing) {
           this.standing = false;
@@ -613,7 +653,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       scroller.scrollTop = stood;
       this.lastScrollTop = scroller.scrollTop;
     }
-    if (this.turn && this.standing) {
+    if (this.foundSettles) {
+      this.scrollToFound(scroller);
+    } else if (this.turn && this.standing) {
       if (performance.now() < this.settlingUntil || this.smoothTarget !== null) {
         this.scrollToTurn(scroller);  // On its way there
       } else {
@@ -868,6 +910,7 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
    */
   private async withTurn<T>(request: () => Promise<T>): Promise<T> {
     this.turnRequested = true;
+    this.forgetFound();
     // The turn before no longer holds the view; the new one will, once it is placed
     this.standing = false;
     // Before the thread changes: the browser must not move the view on its own from here on
@@ -881,6 +924,65 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
         this.updateAnchoring();
       }
     }
+  }
+
+  /** The message in the thread, by its id. */
+  private messageElement(id: number): HTMLElement | undefined {
+    return this.messageElementsInThread().find(element => element.dataset['messageId'] === String(id));
+  }
+
+  /** Show the message a search opened, once it is in the thread. */
+  private showMessage(message: IMessageToShow): void {
+    const scroller = this.messageContainer?.nativeElement;
+    if (!scroller || !this.messageElement(message.messageId)) return;
+    this.forgetFound();
+    this.toShow = null;
+    this.found = { message, settledAt: performance.now() + FOUND_SETTLES };
+    this.stick = false;
+    this.standing = false;
+    this.smoothTarget = null;
+    this.updateAnchoring();
+    this.scrollToFound(scroller);
+    // Not in this rendering, which has checked the thread already
+    queueMicrotask(() => {
+      if (this.chatState.messageToShow$.getValue() === message) this.chatState.messageToShow$.next(null);
+      this.flashedMessageId = message.messageId;
+      this.cdr.markForCheck();
+      this.updateScrollButton(scroller);
+    });
+    this.foundTimers = [
+      setTimeout(() => this.loadOlderNearTop(scroller), FOUND_SETTLES + 50),
+      setTimeout(() => {
+        this.flashedMessageId = null;
+        this.cdr.markForCheck();
+      }, FOUND_FLASH),
+      setTimeout(() => this.forgetFound(), FOUND_MARKS)
+    ];
+  }
+
+  /** The message a search opened was just shown, and the reader hasn't moved the view since. */
+  private get foundSettles(): boolean {
+    return !!this.found && performance.now() < this.found.settledAt;
+  }
+
+  private scrollToFound(scroller: HTMLElement): void {
+    const { messageId, terms } = this.found!.message;
+    const element = this.messageElement(messageId);
+    if (!element) return;
+    showFound(scroller, element, terms, () => this.ngZone.run(() => {
+      unfoldMessage(messageId);
+      this.cdr.markForCheck();
+    }));
+    this.lastScrollTop = scroller.scrollTop;
+  }
+
+  /** The message a search opened is no longer marked. */
+  private forgetFound(): void {
+    this.foundTimers.forEach(timer => clearTimeout(timer));
+    this.foundTimers = [];
+    if (this.found) clearFoundMarks();
+    this.found = null;
+    this.flashedMessageId = null;
   }
 
   /**
@@ -897,6 +999,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   ngAfterViewChecked() {
     if (this.placePending && this.placeTurn()) {
       this.placePending = false;
+    }
+    if (this.toShow && this.toShow.conversationId === this.openConversationId) {
+      this.showMessage(this.toShow);
     }
   }
 

@@ -25,6 +25,7 @@ import {
 } from '../data/models/catalog.model';
 import { IConversationFile } from '../data/models/api.model';
 import { IConversationSummary } from '../data/models/conversation.model';
+import { IMessageToShow } from '../data/models/chat-search.model';
 import { IKBReviewResult } from '../data/models/knowledge-base.model';
 import { environment } from '../environments/environment';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
@@ -464,14 +465,38 @@ export class ChatStateService implements OnDestroy {
   }
 
   /**
+   * A message to show in its conversation (docs/chat_search.md): the chat or the side chat panel
+   * that has the conversation open brings it into view and takes it from here.
+   */
+  public readonly messageToShow$ = new BehaviorSubject<IMessageToShow | null>(null);
+
+  /**
+   * Open a conversation at one of its messages instead of its end.
+   * @returns false if the message isn't there (any more): the conversation is open at its end
+   */
+  async openMessage(message: IMessageToShow): Promise<boolean> {
+    // Before the conversation opens, so the view doesn't go to its end first
+    this.messageToShow$.next(message);
+    await this.openConversation(message.conversationId);
+    if (await this.conversationRepository.loadThrough(message.conversationId, message.messageId)) return true;
+    if (this.messageToShow$.getValue() === message) this.messageToShow$.next(null);
+    return false;
+  }
+
+  /**
    * Load a specific conversation
    */
-  async loadConversation(conversationId: string): Promise<void> {
+  loadConversation(conversationId: string): Promise<void> {
+    this.messageToShow$.next(null);
+    return this.openConversation(conversationId);
+  }
+
+  private async openConversation(conversationId: string): Promise<void> {
     // A side chat opens in its conversation's panel (docs/side_chats.md)
     const conversations = await firstValueFrom(this.conversations$);
     const side = conversations.find(conversation => conversation.id === conversationId);
     if (side && ChatStateService.isSideChat(side, new Set(conversations.map(conversation => conversation.id)))) {
-      await this.loadConversation(side.parentId!);
+      await this.openConversation(side.parentId!);
       this.sideChatRequests$.next({ parentId: side.parentId!, sideId: side.id });
       return;
     }
@@ -513,6 +538,7 @@ export class ChatStateService implements OnDestroy {
    * Create a new conversation (not saved until first message)
    */
   async createNewConversation(): Promise<void> {
+    this.messageToShow$.next(null);
     // An answer that is being written goes on on the server; opening its conversation follows it again
     this.leaveAnswer();
     // A new conversation starts with the default model and no persona

@@ -756,6 +756,46 @@ export class ConversationRepository extends BaseRepository<Conversation> {
   }
 
   /**
+   * Have this browser get a message it may not have, and all after it, so that the chat can show
+   * it without a gap (a search found it, docs/chat_search.md).
+   * @returns whether the browser has it now; false if the message is gone, or without the server
+   */
+  async loadThrough(conversationId: string, messageId: number): Promise<boolean> {
+    const storedIds = async () => (await this.dbService.getMessagesByConversationId(conversationId))
+      .map(message => message.id);
+    let ids = await storedIds();
+    if (ids.includes(messageId)) return true;
+
+    let loaded = false;
+    const load = async (beforeId?: number): Promise<number[]> => {
+      const page = await this.apiService.getConversationMessages(conversationId, 50, beforeId);
+      if (page.length) {
+        await this.dbService.applyServerMessages(conversationId, page, [], mergeServerMessage);
+        loaded = true;
+      }
+      return page.map(message => message.id);
+    };
+    try {
+      let oldest = ids.filter(id => id > 0).reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
+      while (oldest > messageId) {
+        const page = await load(Number.isFinite(oldest) ? oldest : undefined);
+        if (!page.length) break;
+        oldest = Math.min(...page);
+      }
+      ids = await storedIds();
+      if (!ids.includes(messageId)) {
+        // Older messages are here, but not this one: it is in a gap, after many messages on another device
+        await load(messageId + 1);
+        ids = await storedIds();
+      }
+    } catch (error) {
+      console.error(`Failed to load the messages of ${conversationId} up to ${messageId}:`, error);
+    }
+    if (loaded) await this.messageRepository.refreshConversationCache(conversationId);
+    return ids.includes(messageId);
+  }
+
+  /**
    * Mark that we just sent a message to prevent immediate re-sync
    */
   async markMessageSent(conversationId: string): Promise<void> {

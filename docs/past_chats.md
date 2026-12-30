@@ -102,8 +102,7 @@ The three don't overlap: `chat_search` needs a pattern and shows lines, `chat_li
 - **Embeddings** for notes and messages together (pgvector is in place), if the tests show misses on different wording or across languages. Keep grep as the fallback; the router is flaky.
 - **Ranking** if newest first proves weak, e.g. by how many of the alternatives a conversation matches.
 - **Links to every chat** a search or list step names, not only `chat_read`'s.
-- **Jump to a message** from a step: open the chat scrolled to the message and highlight it.
-- **Search for the user:** the same search as an endpoint for the sidebar, over all of the user's chats.
+- **Jump to a message** from a step: open the chat scrolled to the message and highlight it, as the user's own search does (`ChatSearchService.openMessage()`, `docs/chat_search.md`).
 - **Pointers from the memory to chats:** the review and the nightly consolidation know the conversation they read; the journal could name it, so `chat_read` can open the source of a line.
 - **Recent chats at the start:** for an agent such as a therapist, the end of the last conversation could go into the first answer of a new one without a tool call (the journal and the review cover part of this).
 - **The conversation's title** shows in results even when its first messages belong to another memory (a conversation whose agent changed); the summary is hidden in that case, the title isn't.

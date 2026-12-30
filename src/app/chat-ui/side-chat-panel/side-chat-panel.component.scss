@@ -276,3 +276,14 @@
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
+
+// The message a search opened, for a moment (docs/chat_search.md), as in the chat (chat-ui.component.scss)
+app-chat-ui-message ::ng-deep .message-content-wrapper {
+  transition: background-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+app-chat-ui-message.found-message ::ng-deep .message-content-wrapper {
+  border-radius: 14px;
+  background-color: color-mix(in srgb, var(--theme-primary) 16%, transparent);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--theme-primary) 16%, transparent);
+}
