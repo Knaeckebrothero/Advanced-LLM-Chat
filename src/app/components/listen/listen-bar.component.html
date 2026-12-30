@@ -1,0 +1,91 @@
+@if (listen.chat; as chat) {
+  <section class="listen" [class.listen--open]="open" [attr.aria-label]="'listen.title' | translate">
+    <div class="listen-row">
+      <button mat-icon-button type="button" class="listen-play" (click)="listen.toggle()"
+        [disabled]="!listen.current && !listen.waiting"
+        [attr.aria-label]="(listen.playing || listen.waiting ? 'speech.pause' : 'speech.play') | translate">
+        @if (listen.waiting) {
+          <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
+        } @else {
+          <mat-icon>{{ listen.playing ? 'pause' : 'play_arrow' }}</mat-icon>
+        }
+      </button>
+      <button type="button" class="listen-info" (click)="open = !open" [attr.aria-expanded]="open"
+        [title]="(open ? 'listen.less' : 'listen.more') | translate">
+        <span class="listen-name">{{ chat.name || ('New Chat' | translate) }}</span>
+        <span class="listen-status" role="status">
+          @if (problem && !listen.playing) {
+            {{ 'speech.errors.' + problem | translate }}
+          } @else if (listen.waiting) {
+            {{ (listen.state?.making && listen.current?.status !== 'ready' ? 'listen.making' : 'speech.scriptLoading') | translate }}
+          } @else {
+            {{ time(listen.played) }} / {{ time(listen.total) }}
+          }
+          @if (listen.state?.making) {
+            · {{ 'listen.progress' | translate: { ready: listen.ready, count: listen.sections.length } }}
+          }
+        </span>
+      </button>
+      <button mat-icon-button type="button" class="listen-button" (click)="open = !open" [attr.aria-expanded]="open"
+        [title]="(open ? 'listen.less' : 'listen.more') | translate" [attr.aria-label]="(open ? 'listen.less' : 'listen.more') | translate">
+        <mat-icon>{{ open ? 'expand_less' : 'expand_more' }}</mat-icon>
+      </button>
+      <button mat-icon-button type="button" class="listen-button" (click)="close()"
+        [title]="'listen.close' | translate" [attr.aria-label]="'listen.close' | translate">
+        <mat-icon>close</mat-icon>
+      </button>
+    </div>
+    @if (!open) {
+      <span class="listen-line" aria-hidden="true"><span [style.width.%]="percent"></span></span>
+    } @else {
+      <div class="listen-panel">
+        <input type="range" class="listen-seek" min="0" [max]="listen.total || 1" step="1" [value]="listen.played"
+          [style.--played.%]="percent" [disabled]="!listen.total" (change)="seek($event)"
+          [attr.aria-label]="'speech.position' | translate" [attr.aria-valuetext]="time(listen.played)">
+        <div class="listen-controls">
+          <button mat-icon-button type="button" class="listen-button" (click)="listen.step(-1)"
+            [title]="'listen.previous' | translate" [attr.aria-label]="'listen.previous' | translate">
+            <mat-icon>skip_previous</mat-icon>
+          </button>
+          <button mat-icon-button type="button" class="listen-button" (click)="listen.skip(-10)"
+            [title]="'speech.back' | translate" [attr.aria-label]="'speech.back' | translate">
+            <mat-icon>replay_10</mat-icon>
+          </button>
+          <span class="listen-count">{{ 'listen.message' | translate: { number: listen.index + 1, count: listen.sections.length } }}</span>
+          <button mat-icon-button type="button" class="listen-button" (click)="listen.skip(10)"
+            [title]="'speech.forward' | translate" [attr.aria-label]="'speech.forward' | translate">
+            <mat-icon>forward_10</mat-icon>
+          </button>
+          <button mat-icon-button type="button" class="listen-button" (click)="listen.step(1)"
+            [disabled]="!nextIsReady"
+            [title]="'listen.next' | translate" [attr.aria-label]="'listen.next' | translate">
+            <mat-icon>skip_next</mat-icon>
+          </button>
+          <button type="button" class="listen-chip" (click)="nextRate()" [title]="'speech.rate' | translate"
+            [attr.aria-label]="('speech.rate' | translate) + ': ' + rate + '×'">{{ rate }}×</button>
+        </div>
+        @if (listen.state?.making) {
+          <p class="listen-note">
+            <span>{{ 'listen.canClose' | translate }}</span>
+            <button type="button" class="listen-chip" (click)="listen.stopMaking()">{{ 'listen.stopMaking' | translate }}</button>
+          </p>
+        } @else if (canMakeRest) {
+          <p class="listen-note">
+            <span>
+              @if (listen.state?.error) { {{ 'speech.errors.' + listen.state!.error | translate }} }
+              {{ 'listen.missing' | translate: { count: listen.state!.missing.messages } }}
+            </span>
+            <button type="button" class="listen-chip" (click)="listen.makeRest()">{{ 'listen.makeRest' | translate }}</button>
+          </p>
+        }
+        @if (listen.leftOut) {
+          <p class="listen-note">{{ 'listen.leftOut' | translate: { count: listen.leftOut } }}</p>
+        }
+        @if (listen.script) {
+          <app-speech-script class="listen-script" [script]="listen.script" [time]="listen.offset" [playing]="listen.playing"
+            [jumps]="true" (jump)="playAt($event)"></app-speech-script>
+        }
+      </div>
+    }
+  </section>
+}

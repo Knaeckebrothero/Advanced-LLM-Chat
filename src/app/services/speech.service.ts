@@ -69,7 +69,8 @@ export class SpeechService {
   /** The player is shown: speech is being made, or it was asked for and not closed since. */
   isShown(message: Message): boolean {
     const speech = this.of(message);
-    return this.isRunning(speech) || this.refused.has(message.id!) || (!!speech && this.open.has(message.id!));
+    // While a whole chat is made, its messages don't open their players one after the other
+    return (this.isRunning(speech) && !speech!.forChat) || this.refused.has(message.id!) || (!!speech && this.open.has(message.id!));
   }
 
   /** A tap on "read aloud": shows the player, and makes the speech if there is none; closes it again. */

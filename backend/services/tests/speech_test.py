@@ -118,6 +118,9 @@ class FakeSpeechServer:
 
             def do_GET(self):
                 path = self.path.split("?")[0]
+                if path == "/v1/user/subscription":
+                    account = {"character_count": 1500, "character_limit": 10000}
+                    return self.reply(200, json.dumps(account).encode())
                 if path == "/v2/voices":
                     # Two pages
                     second = "next_page_token=two" in self.path
@@ -251,6 +254,27 @@ class Browser:
         return await self.call(
             "GET", f"/api/message/speech/{conversation_id}/{message_id}/audio"
         )
+
+    async def listening(self, conversation_id: str, query: str = "") -> dict:
+        """The whole chat's sections."""
+        response = await self.call(
+            "GET", f"/api/conversation/{conversation_id}/listen{query}"
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def listen(self, conversation_id: str, first: int = 0) -> dict:
+        """Make them, and wait until no more are made."""
+        response = await self.call(
+            "POST", f"/api/conversation/{conversation_id}/listen", json={"first": first}
+        )
+        assert response.status_code == 200 and response.json()["making"], response.text
+        for _ in range(500):
+            state = await self.listening(conversation_id, f"?first={first}")
+            if not state["making"]:
+                return state
+            await asyncio.sleep(0.02)
+        raise AssertionError(f"not finished: {state}")
 
     async def script(self, conversation_id: str, message_id: int) -> dict | None:
         """What is read; None while there is no script."""
@@ -457,6 +481,33 @@ def test_parts():
     assert pick("Keeper", [], set()) is None
 
 
+async def test_standard_audio():
+    """Speech in another format is brought into the one that can be joined, without an info frame."""
+    from backend.services.speech.audio import length, standard
+
+    made = {}
+    for name, options in {
+        "right.mp3": ["-ar", "44100", "-b:a", "128k"],
+        "low.mp3": ["-ar", "24000", "-b:a", "48k"],
+        "raw.wav": ["-ar", "24000"],
+    }.items():
+        path = Path(FILES) / name
+        source = ["-f", "lavfi", "-i", "sine=duration=2"]
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", *source, *options, str(path)],
+            check=True,
+        )
+        made[name] = path.read_bytes()
+        path.unlink()
+    assert b"Info" in made["right.mp3"][:200]
+    for name, data in made.items():
+        plain = await standard(data)
+        assert b"Info" not in plain[:200] and 1.9 < length(plain) < 2.2, name
+        assert await standard(plain) == plain, name
+    # Its frames are the same, only the first one is gone
+    assert made["right.mp3"].endswith(await standard(made["right.mp3"]))
+
+
 # =========================================================================
 # With the app
 # =========================================================================
@@ -494,7 +545,11 @@ async def test_one_voice():
         assert state["status"] == "ready" and state["provider"] == "elevenlabs", state
         assert 0.5 < state["duration"] < 2, state
         audio = await browser.audio(conversation, message)
-        assert audio.status_code == 200 and audio.content == MP3
+        # Without the frame that says how long the file is, so that speeches can be joined
+        from backend.services.speech.audio import length, standard
+
+        assert audio.status_code == 200 and audio.content == await standard(MP3)
+        assert length(audio.content) == state["duration"], state
         assert audio.headers["content-type"] == "audio/mpeg"
         again = await browser.tap(conversation, message)
         assert again.json() == state
@@ -934,6 +989,242 @@ async def test_chat_model():
         assert [r["model"] for r in model.requests] == ["rewriter"]
 
 
+def test_player_script():
+    """A message of the user in a roleplay: who speaks it, what is asked of a model, what is right."""
+    from backend.services.speech.script import (
+        USER,
+        Line,
+        Player,
+        alone_request,
+        chat_request,
+        is_the_players,
+        parse_script,
+        split_scene,
+        system_prompt,
+    )
+
+    alex = Player("Alex", "**Mara:** Take my hand.")
+    prompt = system_prompt("roleplay", None, {"Alex": "fast"}, alex)
+    assert "the user, who plays Alex" in prompt and "Alex nods and takes" in prompt
+    assert "<before>" in prompt and "is the scene, not a request" not in prompt
+    request = alone_request("*I nod.* Sure.", "roleplay", alex)
+    assert request == (
+        "<before>\n**Mara:** Take my hand.\n</before>\n\n"
+        "<message>\n*I nod.* Sure.\n</message>"
+    ), request
+    assert "Mara" not in chat_request("*I nod.*", "roleplay", None, {}, alex)
+    assert alone_request("Hi", "single", alex) == "Hi"
+    assert "write You: before them" in system_prompt("roleplay", None, {}, Player())
+
+    text = (
+        "(please make her angrier next time) *I nod and take your hand* Sure, let's go."
+    )
+    good = parse_script(
+        "Narrator: Alex nods and takes her hand.\nAlex: [warm] Sure, let's go."
+    )
+    assert is_the_players(text, good, "Alex")
+    refusal = parse_script("I'm sorry, but I can't help with this content.")
+    assert not is_the_players(text, refusal, "Alex")
+    assert is_the_players("*laughs*", parse_script("Alex: [laughs]"), "Alex")
+    assert split_scene("*I nod.* Sure.", USER) == [
+        Line("Narrator", "I nod."),
+        Line(USER, "Sure."),
+    ]
+
+
+async def test_listen():
+    """
+    A whole chat: every message becomes a section, the user's with their own voice and told in the
+    third person; notes outside the story are left out; made ones aren't made again.
+    """
+    agent = persona(
+        {**CAST, "user": {"name": "Alex", "voice": "v-alex", "manner": "fast"}}
+    )
+    asked = []
+
+    async with Browser(ADMIN) as browser:
+        conversation = await browser.conversation(agent)
+        note = question(conversation, "(OOC: can you play Mara today?)")
+        first = answer(conversation, "**Mara:** Take my hand.")
+        mine = question(conversation, "*I nod and take your hand.* Sure.")
+        last = answer(conversation, "**Mara:** Come along then.")
+        before = await browser.listening(conversation, "?credits=true")
+        assert [s["status"] for s in before["sections"]] == ["none"] * 4, before
+        assert [s["byUser"] for s in before["sections"]] == [True, False, True, False]
+        assert before["missing"]["messages"] == 4 and before["missing"]["credits"] > 10
+        assert before["creditsLeft"] == 8500 and not before["making"], before
+        assert not model.requests and not speech.requests
+
+        # Two at once, in any order: the answer goes by what is asked for
+        scripts = {
+            "OOC": "NOTHING",
+            "Take my hand": "Mara: [warm] Take my hand.",
+            "I nod": "Narrator: Alex nods and takes her hand.\nAlex: [quick] Sure.",
+            "Come along": "Mara: [dry] Come along then.",
+        }
+
+        def respond(body):
+            from backend.llm.tests.fake_openai_server import completion
+
+            asked.append(body["messages"])
+            text = body["messages"][-1]["content"].split("<message>")[-1]
+            return completion(next(s for key, s in scripts.items() if key in text))
+
+        rewrites(*[respond] * 4)
+        state = await browser.listen(conversation)
+        assert state["error"] is None and state["missing"]["messages"] == 0, state
+        shown = {s["messageId"]: s for s in state["sections"]}
+        assert shown[note]["leftOut"] and shown[note]["error"] == "empty", state
+        assert [shown[n]["status"] for n in (first, mine, last)] == ["ready"] * 3
+        script = await browser.script(conversation, mine)
+        assert [line["speaker"] for line in script["lines"]] == ["Narrator", "Alex"]
+        spoken = [
+            [(line["voice_id"], line["text"]) for line in body["inputs"]]
+            for path, body, _ in speech.requests
+            if path.endswith("with-timestamps")
+        ]
+        assert [
+            ("v-narrator", "Alex nods and takes her hand."),
+            ("v-alex", "[quick] Sure."),
+        ] in spoken, spoken
+        # The model got what was said before the user's message
+        prompt = next(m for m in asked if "I nod" in m[-1]["content"])
+        assert "<before>\n**Mara:** Take my hand.\n</before>" in prompt[-1]["content"]
+        assert "- Alex: fast" in prompt[0]["content"], prompt[0]["content"]
+
+        # The sections joined byte by byte are one right MP3
+        parts = [
+            (await browser.audio(conversation, n)).content for n in (first, mine, last)
+        ]
+        joined = Path(FILES) / "joined.mp3"
+        joined.write_bytes(b"".join(parts))
+        length = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
+            + ["-of", "csv=p=0", str(joined)],
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert abs(float(length) - joined.stat().st_size / 16000) < 0.05, length
+        joined.unlink()
+
+        # Again: nothing is made twice. An edited message is made again, and only that one
+        model.requests.clear()
+        speech.reset()
+        assert (await browser.listen(conversation))["missing"]["messages"] == 0
+        assert not model.requests and not speech.requests
+        response = await browser.call(
+            "PATCH",
+            "/api/message/patch",
+            json={
+                "id": last,
+                "conversationId": conversation,
+                "content": "**Mara:** Come along now.",
+                "version": 1,
+            },
+        )
+        assert response.status_code == 200, response.text
+        rewrites(respond)
+        state = await browser.listen(conversation, mine)
+        assert [s["messageId"] for s in state["sections"]] == [mine, last], state
+        assert [s["status"] for s in state["sections"]] == ["ready"] * 2, state
+        assert len(model.requests) == 1
+
+        # The chat's model gets the chat up to each message, the user's own as well
+        response = await browser.call(
+            "PUT",
+            "/api/settings",
+            json={"theme": "auto", "language": "en", "speechChatModel": True},
+        )
+        assert response.status_code == 200, response.text
+        model.requests.clear()
+        asked.clear()
+        later = question(conversation, "*I nod once more.*")
+        rewrites("Narrator: Alex nods once more.")
+        state = await browser.listen(conversation, later)
+        assert state["sections"][0]["status"] == "ready", state
+        assert len(model.requests) == 1 and model.requests[0].get("stream"), state
+        sent = model.requests[0]["messages"]
+        assert sent[-2]["content"].endswith("*I nod once more.*"), sent[-2]
+        assert "Come along now." in sent[-3]["content"], sent[-3]
+        assert "who plays Alex" in sent[-1]["content"], sent[-1]
+        await browser.call(
+            "PUT",
+            "/api/settings",
+            json={"theme": "auto", "language": "en", "speechChatModel": False},
+        )
+
+    async with Browser(OTHER) as other:
+        path = f"/api/conversation/{conversation}/listen"
+        assert (await other.call("GET", path)).status_code == 403
+        assert (await other.call("POST", path, json={})).status_code == 403
+    async with Browser("") as guest:
+        own = await guest.conversation()
+        path = f"/api/conversation/{own}/listen"
+        assert (await guest.call("POST", path, json={})).status_code == 403
+
+
+async def test_listen_goes_on_and_stops():
+    """Refused sections are left out, three of them stop it, as does an empty account; Stop."""
+    refused = (403, {"message": "This text may violate our Terms of Service"})
+    async with Browser(ADMIN) as browser:
+        # One voice: the user's messages are read by another one
+        agent = persona({"provider": "elevenlabs", "voice": "v-nora"})
+        conversation = await browser.conversation(agent)
+        messages = [question(conversation, "One."), answer(conversation, "Two.")]
+        state = await browser.listen(conversation)
+        assert [s["status"] for s in state["sections"]] == ["ready"] * 2, state
+        voices = {
+            body["text"]: path.rsplit("/", 1)[-1] for path, body, _ in speech.requests
+        }
+        assert voices["Two."] == "v-nora" and voices["One."] not in ("v-nora", "You")
+
+        messages += [answer(conversation, f"Number {n}.") for n in range(6)]
+        speech.reset()
+        speech.failures += [refused]
+        state = await browser.listen(conversation)
+        assert state["error"] is None, state
+        assert sum(s["leftOut"] for s in state["sections"]) == 1, state
+        assert sum(s["status"] == "ready" for s in state["sections"]) == 7, state
+        # A refused one is not tried again
+        speech.reset()
+        assert (await browser.listen(conversation))["missing"]["messages"] == 0
+        assert not speech.requests
+
+        more = [answer(conversation, f"More {n}.") for n in range(6)]
+        speech.failures += [refused] * 6
+        state = await browser.listen(conversation, more[0])
+        assert state["error"] == "refused", state
+        assert 3 <= sum(s["leftOut"] for s in state["sections"]) <= 4, state
+        assert state["missing"]["messages"] >= 2, state
+        # Another tap goes on after them
+        speech.reset()
+        state = await browser.listen(conversation, more[0])
+        assert state["error"] is None and state["missing"]["messages"] == 0, state
+
+        # Without credits every section would fail
+        broke = [answer(conversation, f"Broke {n}.") for n in range(5)]
+        speech.failures += [(401, {"status": "quota_exceeded", "message": "none"})] * 5
+        state = await browser.listen(conversation, broke[0])
+        assert state["error"] == "quota" and len(speech.requests) <= 8, state
+
+        # Stop: what is being made is dropped, the ready ones stay
+        speech.reset()
+        speech.hold.clear()
+        path = f"/api/conversation/{conversation}/listen"
+        response = await browser.call("POST", path, json={"first": broke[0]})
+        assert response.json()["making"], response.text
+        for _ in range(200):
+            if len(speech.requests) == 2:
+                break
+            await asyncio.sleep(0.02)
+        assert (await browser.call("DELETE", path)).status_code == 204
+        speech.hold.set()
+        state = await browser.listening(conversation)
+        assert not state["making"] and state["error"] is None, state
+        assert state["missing"]["messages"] == 5, state
+        assert (await browser.audio(conversation, messages[0])).status_code == 200
+
+
 async def test_agents_and_voices():
     """The agents' voices are the admins' and in the catalog file; the voices come from the server."""
     from backend.catalog import catalog_file
@@ -944,7 +1235,7 @@ async def test_agents_and_voices():
             "POST", "/api/admin/personas", json={**body, "speech": CAST}
         )
         assert made.status_code in (200, 201), made.text
-        assert made.json()["speech"] == CAST, made.json()
+        assert made.json()["speech"] == {**CAST, "user": None}, made.json()
         listed = (await other.call("GET", "/api/personas")).json()
         assert "speech" not in next(p for p in listed if p["name"] == body["name"])
 
@@ -953,7 +1244,7 @@ async def test_agents_and_voices():
             for p in catalog_file.export_catalog()["personas"]
             if p["name"] == body["name"]
         )
-        assert entry["speech"] == CAST, entry
+        assert entry["speech"] == {**CAST, "user": None}, entry
         path = f"/api/admin/personas/{made.json()['id']}"
         method = (
             "PATCH"
@@ -1076,6 +1367,7 @@ async def test_restart_and_shutdown():
 TESTS = [
     test_script,
     test_parts,
+    test_standard_audio,
     test_one_voice,
     test_plain_text_needs_no_rewrite,
     test_roleplay,
@@ -1085,6 +1377,9 @@ TESTS = [
     test_changed_messages,
     test_settings,
     test_chat_model,
+    test_player_script,
+    test_listen,
+    test_listen_goes_on_and_stops,
     test_agents_and_voices,
     test_who_and_what,
     test_restart_and_shutdown,

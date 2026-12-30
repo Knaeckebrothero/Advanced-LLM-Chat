@@ -45,8 +45,25 @@ mat-form-field {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
+  // The user's: always there, so without a button to remove it. With one voice it has no name
+  &.cast-row--user:not(.cast-row--named) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+
+    &.cast-row--voice {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+  }
+
   // Phones: the name above its voice, and a line between the characters
   @media (max-width: 600px) {
+    &.cast-row--user:not(.cast-row--named) {
+      grid-template-columns: minmax(0, 1fr) auto;
+
+      .cast-name {
+        grid-column: 1 / -1;
+      }
+    }
+
     &:not(.cast-row--named) {
       grid-template-columns: minmax(0, 1fr) auto;
 

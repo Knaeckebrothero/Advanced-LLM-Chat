@@ -1097,7 +1097,11 @@
       "stopSample": "Hörprobe anhalten",
       "sampleLoading": "Hörprobe wird geladen",
       "manner": "So spricht die Figur",
-      "mannerExample": "z. B. langsam und warm, neckisch"
+      "mannerExample": "z. B. langsam und warm, neckisch",
+      "userCharacter": "Deine Figur",
+      "userCharacterHint": "Wen du spielst. Wenn du einen ganzen Chat anhörst, spricht diese Stimme deine Sätze, und der Erzähler erzählt, was du tust.",
+      "userMessages": "Deine Nachrichten",
+      "userMessagesHint": "Diese Stimme liest deine eigenen Nachrichten, wenn du einen ganzen Chat anhörst."
     },
     "settings": {
       "title": "Vorlesen",
@@ -1112,5 +1116,33 @@
       "chatModel": "Modell des Chats",
       "chatModelHint": "Es kennt den ganzen Chat und weiß deshalb, wie ein Satz gemeint ist. Kann es das nicht, übernimmt das Modell darunter."
     }
+  },
+  "listen": {
+    "title": "Diesen Chat anhören",
+    "titleFrom": "Ab hier weiterhören",
+    "intro": "Die Nachrichten werden nacheinander vorgelesen, auch deine. Du kannst das Handy dabei sperren.",
+    "messages": "Nachrichten: {{count}}",
+    "messagesReady": "Nachrichten: {{count}}, fertig: {{ready}}",
+    "length": "Etwa {{minutes}} Min. Ton müssen noch erstellt werden",
+    "credits": "Etwa {{credits}} Credits des Sprachdienstes.",
+    "creditsLeft": "{{left}} sind übrig.",
+    "hint": "Es beginnt, sobald die erste Nachricht fertig ist. Der Rest entsteht nebenbei, auch wenn die App geschlossen ist.",
+    "nothing": "In diesem Chat gibt es noch nichts vorzulesen.",
+    "loadFailed": "Der Chat konnte nicht geladen werden: {{error}}",
+    "onlyReady": "Nur was fertig ist",
+    "start": "Anhören",
+    "making": "Ton wird erstellt…",
+    "progress": "{{ready}} von {{count}} fertig",
+    "message": "Nachricht {{number}} von {{count}}",
+    "canClose": "Weitere werden erstellt. Du kannst die App schließen, es läuft weiter.",
+    "stopMaking": "Nicht weiter erstellen",
+    "missing": "Nachrichten ohne Ton: {{count}}.",
+    "makeRest": "Erstellen",
+    "leftOut": "Nachrichten, die der Sprachdienst nicht gelesen hat: {{count}}",
+    "previous": "Vorherige Nachricht",
+    "next": "Nächste Nachricht",
+    "more": "Player zeigen",
+    "less": "Player ausblenden",
+    "close": "Anhören beenden"
   }
 }

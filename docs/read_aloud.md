@@ -20,7 +20,8 @@ app closed, opened again -> GET the conversation's speech -> "being made" or the
 - **`runs.py`:** one asyncio task per message, independent of the request (like `answer_runs.py`). A second tap joins the running one. A stopping server waits for them together with the answers (`ANSWER_SHUTDOWN_WAIT`). `forget()` stops and deletes the speech of a message that is edited, deleted, regenerated or switched to another version, and of a deleted conversation.
 - **`script.py`:** the prompts, the rewrite, and the parser that turns its result into lines (`speaker`, `text`).
 - **`providers.py`:** the voice services behind one interface: `speak()`, `voices()`, `sample()`.
-- **`audio.py`:** joins the parts with ffmpeg, and says where each begins. They are decoded and encoded once, since `-c copy` leaves wrong timestamps.
+- **`audio.py`:** joins the parts with ffmpeg, and says where each begins. They are decoded and encoded once, since `-c copy` leaves wrong timestamps. Every speech is kept in one format (see "One file").
+- **`listen.py`:** a whole chat, see below.
 
 ### Voice services
 
@@ -67,6 +68,31 @@ The script is stored with the voices' names and the second each line starts at, 
 
 **A character without a voice** (not in the agent's cast) gets one of the agent's voices for everyone else, else one of the service's, by the name and by whether the script says female or male. So a name keeps its voice, as long as the list it is picked from stays the same.
 
+## A whole chat
+
+**Listen to this chat** in a conversation's menu reads all of it, the user's messages too; **Listen on from here** in a message's player (`playlist_play`) begins with that message. Built on 2026-12-30, not for guests.
+
+- **A section is a message**, with the same speech a tap on "read aloud" makes. So what was made before is used again, an edit only makes its message again, and a refused message doesn't stop the others. There is no table for it.
+- **`listen.py`** makes the missing sections, two at once, in order. The app can be closed. Which chat is being made is only known to the running server: after a restart what is ready stays, and **Make them** in the player makes the rest.
+- **Left out:** messages with nothing to read (`empty`), too long ones, and refused ones. After three refused (or otherwise failed) messages in one run it stops, since a service can count refusals against the account; another tap goes on after them. It stops at once for what would fail everywhere: `key`, `quota`, `voice`, `unavailable`.
+- **Before it starts** a dialog says how much audio is missing and about how many credits of the voice service it takes (0.26 per character of the messages, measured with the tags), and admins see how many are left. With **The chat's model** every message is a request with the chat up to it, mostly read from the provider's cache, but not free in a long chat.
+
+### The user's messages
+
+The narrator reads what the user does in the third person ("Alex nods" for "*I nod*"), and what they say gets a voice of its own. Their name, voice and how they speak are in the agent's settings, "Your character" (`personas.speech.user`); without a name the narrator says "you". Notes to the model outside the story are left out, and a message that is only such a note has nothing to read. With one voice for the whole message, the user's messages get another voice than the agent's.
+
+The model gets the message before theirs as well, to know who "you" is. A script of a user's message counts if 40% of its words are from the message, since the third person changes many of them.
+
+### One file
+
+An installed web app on a locked iPhone often can't start the next audio file (WebKit bugs [261554](https://bugs.webkit.org/show_bug.cgi?id=261554), [261858](https://bugs.webkit.org/show_bug.cgi?id=261858), [295518](https://bugs.webkit.org/show_bug.cgi?id=295518)). So the browser puts the ready sections into one file and plays that.
+
+This works because every speech is kept in one format (`audio.standard()`): MP3 with 128 kbit/s, 44.1 kHz, mono, without the frame that says how long the file is. Such files can be put one after the other byte by byte, and a second is always 16,000 bytes. A speech from before is brought into the format when it is read.
+
+`ListenService` begins the file with the section that plays. When more sections are ready, the next file is put together where a section ends, but only while the app is in sight. **So a locked phone plays what was ready when it was locked** (or when the current file was put together), and goes on once the app is opened.
+
+The bar below the top bar is there on every page as long as the chat is in the sidebar. It opens to the player: position in the whole chat, the message before and after, 10 seconds, speed, and the script. Where the user was is kept in the browser, and a start of the app comes back to it, paused.
+
 ## API
 
 Only for the conversation's owner:
@@ -78,6 +104,9 @@ Only for the conversation's owner:
 | `GET /api/message/speech/{conversation}/{message}/audio` | The MP3 |
 | `GET /api/message/speech/{conversation}/{message}/script` | What is read: the lines, their starts, the voices' names. There as soon as the message is rewritten |
 | `DELETE /api/message/speech/{conversation}/{message}` | Stop, or delete the audio |
+| `GET /api/conversation/{conversation}/listen?first=&credits=` | A whole chat: the sections from a message on with their state, whether they are being made, and what the missing ones take. `credits=true` also asks the service how many credits are left (admins) |
+| `POST /api/conversation/{conversation}/listen` | Make the missing ones, `{"first": id}` from a message on. 403 for guests |
+| `DELETE /api/conversation/{conversation}/listen` | Make no more |
 | `GET /api/speech/prompts` | The default rules and the formats |
 | `GET /api/admin/speech/voices` | The services that are set up, with their voices (admins) |
 | `GET /api/admin/speech/voices/{provider}/{voice}/sample` | A voice's sample, through the server since the CSP allows no other hosts |
@@ -89,7 +118,7 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 ## Database
 
 - **`message_speech`:** one row per message with speech (deleted with it): status, script, provider, duration, error. The audio is `FILES_DIR/speech_{conversation}_{message}.mp3`.
-- **`personas.speech`** (JSONB, NULL = one voice, the server's default): `mode`, `provider`, `voice` (in roleplay the narrator's), `cast` (`[{name, voice, manner}]`, `manner` = how the character speaks), `otherVoices` (`{female, male}`). Also in the catalog file.
+- **`personas.speech`** (JSONB, NULL = one voice, the server's default): `mode`, `provider`, `voice` (in roleplay the narrator's), `cast` (`[{name, voice, manner}]`, `manner` = how the character speaks), `otherVoices` (`{female, male}`), `user` (`{name, voice, manner}`, the user's own messages). Also in the catalog file.
 - **`user_settings`:** `speech_prompt_single`, `speech_prompt_roleplay`, `speech_model_id`, `speech_chat_model`.
 
 ## Settings of the server
@@ -120,6 +149,7 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 |---|---|---|
 | Roleplay, 460 characters, 6 lines, 26 s of audio | about 90 s, of which 9 s for the voices | 83 |
 | Roleplay, 4,090 characters, 48 lines, 233 s of audio | 202 s, with two other rewrites running beside it | 780 |
+| A whole chat, 7 messages, 2,000 characters, 119 s of audio, the chat's model | 34 s, the first message after 4 s | 467 |
 | One voice (OpenAI), a table as one sentence, 8 s of audio | 33 s | |
 
 Most of the time goes to the rewrite, which here ran on a small server at home. With the chat's model, in an invented chat of 22,000 tokens a few seconds after its answer, the script was there after 3 to 4 s and the audio (44 to 50 s) after 16 to 20 s. Kimi K3 read 96% of the request from the cache, GLM-5.3 nothing the first time and 99% in four requests after that. A faster model can be picked in the settings: the same two scenes of about 1,100 characters took Kimi K3.1 Pro 10 to 14 s and the server at home 66 to 94 s.
@@ -135,13 +165,12 @@ Most of the time goes to the rewrite, which here ran on a small server at home. 
 
 ## Tests
 
-`python backend/services/tests/speech_test.py` runs everything against fake ElevenLabs, Realtime and local servers and a real Postgres, in a `<POSTGRES_DB>_speech_test` database it creates itself. The browser's side: `src/app/services/speech.service.spec.ts` and `speech-script.spec.ts` next to the player.
+`python backend/services/tests/speech_test.py` runs everything against fake ElevenLabs, Realtime and local servers and a real Postgres, in a `<POSTGRES_DB>_speech_test` database it creates itself. The browser's side: `speech.service.spec.ts` and `listen.service.spec.ts` in `src/app/services/`, and `speech-script.spec.ts` next to the player.
 
 ## Not built
 
 - **Better automatic voices.** A character outside the cast can get any voice of the service that is female or male, also a robot's or one made for another language. Until then: pick the voices for everyone else in the agent's settings. An idea: leave out voices of other languages (`language` in the labels) and those that are described as robotic.
-- **A whole chat as an audio play** (the owner's idea of 2026-12-30, for later): "Listen to this chat" in the conversation's menu, or from a message on. The plan: each exchange (the user's message and its answer) is a section with its own script and audio, played one after the other, so listening starts early, an edit only makes its section again, and a refused section doesn't stop the rest. Decided: the narrator reads the user's actions in the third person ("Alex nods" for "*I nod*"), the user's words get a voice of their own in the agent's settings, and notes to the model outside the story are left out. Open: what to do with refused sections; it has to give up after a few, since repeated refusals can count against the account. An hour of audio is about 65,000 characters and 12,000 ElevenLabs credits.
-- Going on without a refused line. Now one refused line fails the whole message.
+- Going on without a refused line. Now one refused line fails the whole message, and a whole chat is read without that message.
 - Audio that starts before it is complete.
-- Playback that goes on in another chat, and lock screen controls.
+- Playback that goes on in another chat, and lock screen controls, for a single message (a whole chat has both).
 - Designing voices from a description in the app. Voices made on the ElevenLabs website show up in the list.

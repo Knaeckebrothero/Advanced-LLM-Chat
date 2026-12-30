@@ -1,0 +1,30 @@
+@if (script.mode === 'roleplay' && voices.length) {
+  <ul class="speech-voices" [attr.aria-label]="'speech.voices' | translate">
+    @for (entry of voices; track entry.speaker) {
+      <li [class]="'speaker-' + entry.color">
+        <strong>{{ isNarrator(entry.speaker) ? ('speech.narrator' | translate) : entry.speaker }}</strong>
+        {{ entry.voice }}
+      </li>
+    }
+  </ul>
+}
+<div class="speech-lines" #linesBox tabindex="0" role="group" [attr.aria-label]="'speech.script' | translate">
+  @for (line of lines; track $index) {
+    <div class="speech-line" [class]="'speech-line speaker-' + line.color"
+      [class.speech-line--narrator]="script.mode === 'roleplay' && !line.color"
+      [class.speech-line--now]="$index === current"
+      [class.speech-line--jumps]="jumps && lines.length > 1 && line.start !== null"
+      (click)="tap(line)">
+      @if (line.named) {
+        <strong class="speech-speaker">{{ line.speaker }}</strong>
+      }
+      @for (part of line.parts; track $index) {
+        @if (part.tag) {
+          <em class="speech-tag">{{ part.text }}</em>
+        } @else {
+          <span>{{ part.text }}</span>
+        }
+      }
+    </div>
+  }
+</div>

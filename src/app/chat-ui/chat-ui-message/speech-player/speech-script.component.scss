@@ -1,0 +1,81 @@
+// What is read, line by line. --lines-height: how high its box may get
+:host {
+  display: block;
+  font-size: 14px;
+  color: var(--theme-text-secondary);
+}
+
+.speech-voices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+
+  strong {
+    color: var(--speaker);
+  }
+}
+
+.speech-lines {
+  position: relative;
+  max-height: var(--lines-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.speech-line {
+  padding: 5px 8px;
+  border-inline-start: 3px solid transparent;
+  border-radius: 4px;
+  color: var(--theme-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+
+  > * + * {
+    margin-inline-start: 0.35em;
+  }
+
+  &--narrator {
+    color: var(--theme-text-secondary);
+  }
+
+  &--jumps {
+    cursor: pointer;
+
+    @media (hover: hover) {
+      &:hover {
+        background: var(--theme-row-hover);
+      }
+    }
+  }
+
+  &--now {
+    border-inline-start-color: var(--speaker, var(--theme-primary));
+    background: var(--theme-row-selected);
+    color: var(--theme-text);
+  }
+}
+
+.speech-speaker {
+  color: var(--speaker);
+}
+
+.speech-tag {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--theme-border);
+  color: var(--theme-text-secondary);
+  font-size: 12px;
+}
+
+// A color per speaker, mixed with the text's so it can be read on light and dark
+@each $number, $color in (1: #0d9488, 2: #d97706, 3: #7c3aed, 4: #db2777, 5: #2563eb, 6: #65a30d) {
+  .speaker-#{$number} {
+    --speaker: color-mix(in srgb, #{$color} 72%, var(--theme-text));
+  }
+}

@@ -128,6 +128,8 @@ class Provider:
     id = ""
     name = ""
     acts = False  # Audio tags are acted out
+    # About what a character of a message costs, if the service counts in credits
+    credits_per_char: Optional[float] = None
     default_voice = ""
 
     def __init__(self):
@@ -139,6 +141,10 @@ class Provider:
     async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
         """The lines as one MP3. Raises SpeechError."""
         raise NotImplementedError
+
+    async def credits_left(self) -> Optional[int]:
+        """What is left on the account, None if that isn't known."""
+        return None
 
     async def _load_voices(self) -> list[Voice]:
         raise NotImplementedError
@@ -202,6 +208,9 @@ class ElevenLabs(Provider):
     id = "elevenlabs"
     name = "ElevenLabs"
     acts = True
+    # A credit is about four characters of speech with this model; the script is longer than the
+    # message by its tags. A voice with a higher rate costs more
+    credits_per_char = 0.26
     default_voice = "JBFqnCBsd6RMkjVDRZzb"  # George, a storyteller every account has
 
     # "Keep the total at or below 2,000 characters per request for reliable generation"
@@ -281,6 +290,18 @@ class ElevenLabs(Provider):
             headers={"xi-api-key": config.ELEVENLABS_API_KEY or ""},
             timeout=httpx.Timeout(config.TTS_TIMEOUT, connect=15),
         )
+
+    async def credits_left(self) -> Optional[int]:
+        """None also for a key that may not read the account."""
+        try:
+            async with self._client() as client:
+                response = await client.get("/v1/user/subscription", timeout=10)
+                response.raise_for_status()
+                account = response.json()
+            return max(0, account["character_limit"] - account["character_count"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+            log.info(f"The credits of the ElevenLabs account aren't known: {e}")
+            return None
 
     async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
         # A line with only tags is refused ("empty text after removing speaker tags")

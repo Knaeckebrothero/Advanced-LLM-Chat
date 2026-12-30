@@ -52,6 +52,7 @@ import { provideHttpClient, withInterceptorsFromDi, HTTP_INTERCEPTORS, HttpClien
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { RouterModule, Routes } from '@angular/router';
 import { SidebarComponent } from "./sidebar/sidebar.component";
+import { ListenBarComponent } from './components/listen/listen-bar.component';
 import { CommonModule } from '@angular/common';
 import { AuthInterceptor } from './auth/auth.interceptor';
 import { FamilyModeInterceptor } from './services/family-mode.interceptor';
@@ -126,6 +127,7 @@ export function HttpLoaderFactory(http: HttpClient) {
     ElicitationCardComponent,
     AnswerFilesComponent,
     SpeechPlayerComponent,
+    ListenBarComponent,
     FileTileComponent,
     SystemPromptComponent,
     RouterModule.forRoot(routes),

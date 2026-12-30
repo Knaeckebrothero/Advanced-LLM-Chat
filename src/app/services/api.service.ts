@@ -30,7 +30,7 @@ import {
 import { IApiConversationCreate, IApiConversationUpdate, IConversationFile } from '../data/models/api.model';
 import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/models/conversation.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
-import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
+import { IConversationSpeech, IListenState, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
 import {
   IKBFile,
   IKBMemory,
@@ -766,6 +766,28 @@ export class ApiService {
   async deleteSpeech(conversationId: string, messageId: number): Promise<void> {
     await lastValueFrom(
       this.http.delete<void>(`${this.baseUrl}/api/message/speech/${conversationId}/${messageId}`, this.getHttpOptions())
+    );
+  }
+
+  /** A whole chat read aloud, from a message on (0: the first one); credits also asks for what is left. */
+  async getListenState(conversationId: string, first: number, credits = false): Promise<IListenState> {
+    return lastValueFrom(
+      this.http.get<IListenState>(`${this.baseUrl}/api/conversation/${conversationId}/listen?first=${first}&credits=${credits}`,
+        this.getHttpOptions())
+    );
+  }
+
+  /** Make the messages' speech that is missing; the server answers at once and goes on on its own. */
+  async startListening(conversationId: string, first: number): Promise<IListenState> {
+    return lastValueFrom(
+      this.http.post<IListenState>(`${this.baseUrl}/api/conversation/${conversationId}/listen`, { first }, this.getHttpOptions())
+    );
+  }
+
+  /** Make no more of it. */
+  async stopListening(conversationId: string): Promise<void> {
+    await lastValueFrom(
+      this.http.delete<void>(`${this.baseUrl}/api/conversation/${conversationId}/listen`, this.getHttpOptions())
     );
   }
 

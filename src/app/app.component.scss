@@ -6,6 +6,7 @@
   --animation-duration: 0.3s;
   --animation-easing: cubic-bezier(0.4, 0, 0.2, 1);
   --topbar-height: 48px;
+  --listen-height: 56px;
 }
 
 .app-container {
@@ -155,14 +156,21 @@
   position: relative;
   isolation: isolate;
   // Room for the top bar; none on the login page and, on wide screens, none while the sidebar is open
-  padding-top: var(--topbar-height);
+  padding-top: calc(var(--listen-top) + var(--listen-room));
+  // Where the bar of the chat that is listened to begins, and the room it takes
+  --listen-top: var(--topbar-height);
+  --listen-room: 0px;
   background-color: var(--theme-background);
   transition: margin-left var(--animation-duration) var(--animation-easing),
     padding-top var(--animation-duration) var(--animation-easing),
     background-color 0.3s ease;
 
   &.no-sidebar {
-    padding-top: 0;
+    --listen-top: 0px;
+  }
+
+  &.listening {
+    --listen-room: var(--listen-height);
   }
 
   // Background image: the user's choice from the settings (BackgroundService), else the theme's
@@ -214,7 +222,7 @@
   .content-wrapper {
     &.sidebar-open {
       margin-left: var(--sidebar-width);
-      padding-top: 0;
+      --listen-top: 0px;
 
       .app-topbar {
         transform: translateY(-100%);
