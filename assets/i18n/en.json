@@ -1097,7 +1097,11 @@
       "stopSample": "Stop the sample",
       "sampleLoading": "Loading the sample",
       "manner": "How they speak",
-      "mannerExample": "e.g. slow and warm, teasing"
+      "mannerExample": "e.g. slow and warm, teasing",
+      "userCharacter": "Your character",
+      "userCharacterHint": "Who you play. When you listen to a whole chat, this voice says your lines, and the narrator tells what you do.",
+      "userMessages": "Your messages",
+      "userMessagesHint": "This voice reads your own messages when you listen to a whole chat."
     },
     "settings": {
       "title": "Read aloud",
@@ -1112,5 +1116,33 @@
       "chatModel": "The chat's model",
       "chatModelHint": "It knows the whole chat, so it can tell how a line is meant. If it can't do it, the model below does."
     }
+  },
+  "listen": {
+    "title": "Listen to this chat",
+    "titleFrom": "Listen on from here",
+    "intro": "The messages are read one after the other, yours too. You can lock the phone while you listen.",
+    "messages": "Messages: {{count}}",
+    "messagesReady": "Messages: {{count}}, ready: {{ready}}",
+    "length": "About {{minutes}} min of audio still to be made",
+    "credits": "About {{credits}} credits of the voice service.",
+    "creditsLeft": "{{left}} are left.",
+    "hint": "It starts as soon as the first message is ready. The rest is made meanwhile, also while the app is closed.",
+    "nothing": "There is nothing to read aloud in this chat yet.",
+    "loadFailed": "The chat couldn't be loaded: {{error}}",
+    "onlyReady": "Only what is ready",
+    "start": "Listen",
+    "making": "Making the audio…",
+    "progress": "{{ready}} of {{count}} ready",
+    "message": "Message {{number}} of {{count}}",
+    "canClose": "More is being made. You can close the app, it goes on.",
+    "stopMaking": "Stop making",
+    "missing": "Messages without audio: {{count}}.",
+    "makeRest": "Make them",
+    "leftOut": "Messages the voice service didn't read: {{count}}",
+    "previous": "Previous message",
+    "next": "Next message",
+    "more": "Show the player",
+    "less": "Hide the player",
+    "close": "Stop listening"
   }
 }
