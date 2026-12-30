@@ -19,6 +19,7 @@ Exit code 0 if every check passed.
 """
 
 import argparse
+import array
 import asyncio
 import base64
 import json
@@ -101,6 +102,16 @@ class FakeSpeechServer:
         self.failures: list[tuple[int, dict]] = []  # Answered before anything else
         self.hold = threading.Event()  # Requests wait for it
         self.hold.set()
+        # Dialogues with a tone of its own for every line, voice and time it is spoken, after a
+        # pause (act()), in place of the same second for everything
+        self.acts = False
+        self.said: list[
+            tuple[str, str, int]
+        ] = []  # text, voice, take: the tones by their number
+        self.pauses: dict[
+            str, float
+        ] = {}  # By text, other than PAUSE: none is an overlap
+        self.long: dict[str, float] = {}  # By text, the seconds of its tone
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -156,6 +167,10 @@ class FakeSpeechServer:
                     status, detail = fake.failures.pop(0)
                     return self.reply(status, json.dumps({"detail": detail}).encode())
                 more = dict(request_id=f"r{len(fake.requests)}", character_cost="10")
+                if self.path.split("?")[0].endswith("/with-timestamps") and fake.acts:
+                    return self.reply(
+                        200, json.dumps(fake.act(body["inputs"])).encode(), **more
+                    )
                 if self.path.split("?")[0].endswith("/with-timestamps"):
                     # The lines share the second of audio
                     share = 1 / len(body["inputs"])
@@ -182,6 +197,87 @@ class FakeSpeechServer:
         self.requests.clear()
         self.failures.clear()
         self.hold.set()
+        self.acts = False
+        for of_a_text in (self.said, self.pauses, self.long):
+            of_a_text.clear()
+
+    PAUSE, TONE, HERTZ = 0.3, 0.4, 30  # Seconds, seconds, between two tones
+
+    def act(self, inputs: list[dict]) -> dict:
+        """The answer of the dialogue endpoint: heard() says what is in it."""
+        sources, segments, at = [], [], 0.0
+        for number, line in enumerate(inputs):
+            text, voice = line["text"], line["voice_id"]
+            take = sum((t, v) == (text, voice) for t, v, _ in self.said) + 1
+            self.said.append((text, voice, take))
+            tone = 300 + self.HERTZ * len(self.said)
+            pause = self.pauses.get(text, self.PAUSE)
+            seconds = self.long.get(text, self.TONE)
+            if pause:
+                sources.append(f"anullsrc=r=44100:cl=mono:d={pause}")
+            sources.append(
+                f"sine=frequency={tone}:sample_rate=44100:duration={seconds}"
+            )
+            segments.append(
+                {
+                    "dialogue_input_index": number,
+                    # Somewhere in the pause, as the service says it
+                    "start_time_seconds": at + pause / 2 if number else 0.0,
+                    "end_time_seconds": at + pause + seconds,
+                }
+            )
+            at += pause + seconds
+        command = ["ffmpeg", "-loglevel", "error"]
+        for source in sources:
+            command += ["-f", "lavfi", "-i", source]
+        command += ["-filter_complex", f"concat=n={len(sources)}:v=0:a=1"]
+        command += ["-b:a", "128k", "-f", "mp3", "-"]
+        sound = subprocess.run(command, check=True, capture_output=True).stdout
+        return {
+            "audio_base64": base64.b64encode(sound).decode(),
+            "voice_segments": segments,
+        }
+
+    def heard(self, sound: bytes) -> list[tuple[str, str, int, float, float]]:
+        """What is said in a speech made of act(): text, voice, take, and from when to when."""
+        raw = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-i", "-", "-f", "s16le", "-ac", "1"]
+            + ["-ar", "44100", "-"],
+            input=sound,
+            check=True,
+            capture_output=True,
+        ).stdout
+        samples, window = array.array("h", raw), 441  # 10 ms
+        loud = [
+            max(samples[at : at + window]) > 500
+            for at in range(0, len(samples) - window, window)
+        ]
+        result, begun = [], None
+        for number, is_loud in enumerate([*loud, False]):
+            if is_loud and begun is None:
+                begun = number
+            elif not is_loud and begun is not None:
+                if number - begun > 5:
+                    # A line may follow without a pause: every 100 ms on its own
+                    for at in range(begun + 1, number - 10, 10):
+                        piece = samples[at * window : (at + 10) * window]
+                        ups = [
+                            n
+                            for n in range(1, len(piece))
+                            if piece[n - 1] < 0 <= piece[n]
+                        ]
+                        tone = (len(ups) - 1) * 44100 / (ups[-1] - ups[0])
+                        says = self.said[round((tone - 300) / self.HERTZ) - 1]
+                        if (
+                            result
+                            and result[-1][:3] == says
+                            and result[-1][4] > at / 100 - 0.05
+                        ):
+                            result[-1] = (*says, result[-1][3], (at + 10) / 100)
+                        else:
+                            result.append((*says, at / 100, (at + 10) / 100))
+                begun = None
+        return result
 
 
 class Browser:

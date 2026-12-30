@@ -32,7 +32,7 @@ import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/model
 import { IChatSearchResult } from '../data/models/chat-search.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
 import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
-import { IStory, IStoryBuilder, IStorySceneChange, IStorySource, IStoryStart } from '../data/models/story.model';
+import { IStory, IStoryBuilder, IStorySceneChange, IStorySource, IStorySpeakAgain, IStoryStart } from '../data/models/story.model';
 import {
   IKBFile,
   IKBMemory,
@@ -834,6 +834,23 @@ export class ApiService {
   async getStorySource(conversationId: string, sceneId: number): Promise<IStorySource[]> {
     return lastValueFrom(
       this.http.get<IStorySource[]>(this.storyUrl(conversationId, `/scene/${sceneId}/source`), this.getHttpOptions())
+    );
+  }
+
+  /**
+   * Have a line spoken once more. 409 with a code as its detail if it isn't: 'whole' if it can only
+   * be spoken again with everything around it, 'refused' if the voice service refused it before.
+   */
+  async speakStoryLineAgain(conversationId: string, sceneId: number, again: IStorySpeakAgain): Promise<IStory> {
+    return lastValueFrom(
+      this.http.post<IStory>(this.storyUrl(conversationId, `/scene/${sceneId}/again`), again, this.getHttpOptions())
+    );
+  }
+
+  /** Say yes or no to the voices the builder wants made (IStoryProposal); 409 if that isn't asked any more. */
+  async answerStoryProposal(conversationId: string, id: number, yes: boolean): Promise<IStory> {
+    return lastValueFrom(
+      this.http.post<IStory>(this.storyUrl(conversationId, '/proposal'), { id, yes }, this.getHttpOptions())
     );
   }
 

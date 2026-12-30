@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 import traceback
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -37,6 +38,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 for folder in (PROJECT_ROOT, Path(__file__).parent):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
+
+from sqlalchemy import text  # noqa: E402
 
 import speech_test as base  # noqa: E402
 from speech_test import ADMIN, OTHER, answer, persona, question, rewrites  # noqa: E402
@@ -915,6 +918,19 @@ async def test_new_messages():
         assert story["leftOut"] == "7" and story["error"] is None, story
 
 
+@asynccontextmanager
+async def may_spend(credits: int):
+    """What a builder may spend without asking."""
+    from backend import config
+
+    before = config.STORY_CREDITS_WITHOUT_ASKING
+    config.STORY_CREDITS_WITHOUT_ASKING = credits
+    try:
+        yield
+    finally:
+        config.STORY_CREDITS_WITHOUT_ASKING = before
+
+
 def calls(name: str, arguments: dict):
     """The model calls a tool."""
     from backend.llm.tests.fake_openai_server import chunk, tool_call_delta, usage_chunk
@@ -1145,7 +1161,7 @@ async def test_builder():
 
 async def test_stop_in_the_chat():
     """Stop in the builder's chat: the voices the answer asked for end, those of the page go on."""
-    async with Browser(ADMIN) as browser:
+    async with Browser(ADMIN) as browser, may_spend(100_000):
         conversation, _, story = await browser.written()
         for scene in story["scenes"]:
             story = await browser.change(
@@ -1580,8 +1596,8 @@ async def test_conflicts():
         scene = base.db.get_story_scenes(conversation)[1]
 
         async def meanwhile(change):
-            async def plan(*args):
-                result = await planned(*args)
+            async def plan(*args, **more):
+                result = await planned(*args, **more)
                 if voices.plan_scene is plan:
                     voices.plan_scene = planned
                     change()
@@ -1667,6 +1683,376 @@ async def test_refused_for_good():
         assert starts == [False] + [True] * 8, starts
         starts = [line["start"] for line in scene["lines"][1:]]
         assert starts == sorted(starts) and len(set(starts)) == 8, starts
+
+
+TALK = "\n".join(
+    [
+        "Narrator: The lighthouse, at night.",
+        "Mara: [dry] Ninety steps.",
+        "Alex: Only ninety?",
+        "Mara: Count them yourself.",
+        "Narrator: They climb.",
+    ]
+)
+SAID = [line.split(": ", 1)[1] for line in TALK.splitlines()]
+
+
+async def hear(browser: Browser, conversation: str, scene: dict) -> list[tuple]:
+    """What is said in a scene's audio as the page plays it, and with which takes."""
+    response = await browser.call(
+        "GET", f"/api/story/{conversation}/scene/{scene['id']}/audio"
+    )
+    assert response.status_code == 200, response.text
+    heard = base.speech.heard(response.content)
+    # Every line begins where the page says it does: after the one before and before its first sound
+    starts = [line["start"] for line in scene["lines"]]
+    if len(heard) == len(starts) and None not in starts:
+        for number, (start, (*_, begins, _)) in enumerate(zip(starts, heard)):
+            before = heard[number - 1][4] if number else 0
+            assert before - 0.06 <= start <= begins + 0.06, (number, starts, heard)
+    return heard
+
+
+async def test_takes():
+    """One line is spoken again and takes its place in the audio, and every take can be picked."""
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        scene = story["scenes"][0]["id"]
+
+        async def now() -> dict:
+            story = await browser.settled(conversation)
+            return next(s for s in story["scenes"] if s["id"] == scene)
+
+        async def again(line: int, **more):
+            base.speech.requests.clear()
+            return await browser.call(
+                "POST",
+                f"/api/story/{conversation}/scene/{scene}/again",
+                json={
+                    "line": line,
+                    "base": (await now())["scriptVersion"],
+                    **more,
+                },
+            )
+
+        def takes(heard: list[tuple]) -> list[tuple[str, int]]:
+            return [(text, take) for text, _, take, _, _ in heard]
+
+        first = [(text, 1) for text in SAID]
+        base.speech.acts = True
+        await browser.change(conversation, {"id": scene}, script=TALK)
+        assert (await again(1)).json()["detail"] == "no_voice"
+        await browser.voiced(conversation, scenes=[scene])
+        before = await now()
+        assert len(base.speech.requests) == 1 and parts(before) == ["ready"], before
+        assert before["parts"][0]["cuttable"], before
+        heard = await hear(browser, conversation, before)
+        assert takes(heard) == first, heard
+
+        # Only the line is sent, and it says what is around it
+        response = await again(1)
+        assert response.status_code == 200, response.text
+        asked = next(s for s in response.json()["scenes"] if s["id"] == scene)
+        assert asked["status"] == "voiced" and asked["audio"], asked
+        assert [p["again"] for p in asked["parts"]] == [False, True, False], asked
+        after = await now()
+        assert len(base.speech.requests) == 1 and spoken(0) == [SAID[1]]
+        body = base.speech.requests[0][1]
+        assert body["previous_request_ids"] and body["next_request_ids"], body
+        assert parts(after) == ["ready"] * 3 and after["audio"] != before["audio"]
+        changed = await hear(browser, conversation, after)
+        assert takes(changed) == [first[0], (SAID[1], 2), *first[2:]], changed
+        # The pauses around it are as long as they were
+        for one, other in zip(heard, changed):
+            assert abs(one[3] - other[3]) < 0.04, (heard, changed)
+        assert abs(before["duration"] - after["duration"]) < 0.11, (before, after)
+        line = after["parts"][1]
+        assert [t["key"] for t in line["takes"]].index(line["key"]) == 1, line
+
+        # The one before again, at no cost, and one that isn't there
+        base.speech.requests.clear()
+        pick = {"part": line["key"], "take": line["takes"][0]["key"]}
+        await browser.change(conversation, {"id": scene}, take=pick)
+        assert takes(await hear(browser, conversation, await now())) == first
+        response = await browser.call(
+            "PATCH", f"/api/story/{conversation}/scene/{scene}", json={"take": pick}
+        )
+        assert response.status_code == 409, response.text
+        assert not base.speech.requests
+        assert (await again(1)).status_code == 200
+        assert len((await now())["parts"][1]["takes"]) == 3
+
+        # An edit costs only the line it changes, and Undo nothing
+        base.speech.requests.clear()
+        other = TALK.replace(SAID[3], "Count them.")
+        await browser.change(conversation, {"id": scene}, script=other)
+        edited = await now()
+        assert parts(edited).count("none") == 1, edited
+        await browser.voiced(conversation, scenes=[scene])
+        assert [spoken(n) for n in range(len(base.speech.requests))] == [
+            ["Count them."]
+        ]
+        third = [first[0], (SAID[1], 3), first[2]]
+        said = takes(await hear(browser, conversation, await now()))
+        assert said == [*third, ("Count them.", 1), first[4]], said
+        await browser.change(conversation, {"id": scene}, undo=True)
+        assert set(parts(await now())) == {"ready"}
+        assert takes(await hear(browser, conversation, await now())) == [
+            *third,
+            *first[3:],
+        ]
+        assert len(base.speech.requests) == 1
+
+        # Stop: what plays stays, nothing is made later. A second request for the same line is one
+        base.speech.hold.clear()
+        await again(2)
+        await browser.story(conversation, "POST", "/stop")
+        base.speech.hold.set()
+        stopped = await now()
+        assert not any(p["again"] for p in stopped["parts"]), stopped
+        assert takes(await hear(browser, conversation, stopped)) == [*third, *first[3:]]
+        base.speech.requests.clear()
+        await browser.voiced(conversation, scenes=[scene])
+        assert not base.speech.requests
+
+        # Every file is one that can be picked
+        known = {t["key"] for p in stopped["parts"] for t in p["takes"]}
+        known |= {
+            p["key"]
+            for row in base.db.get_story_scenes(conversation)
+            for p in (row["earlier"] or {}).get("parts") or []
+        }
+        names = {name.split("_")[-1].split(".")[0] for name in files(conversation)}
+        assert {t["key"] for p in (await now())["parts"] for t in p["takes"]} <= names
+        rows = base.db.get_story_takes(conversation)
+        assert names == {row["key"] for row in rows}, (names, rows)
+
+
+async def test_takes_that_fail():
+    """What can't be cut, is refused, fails, or speaks with another voice by now."""
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        scene = story["scenes"][0]["id"]
+        base.speech.acts = True
+        base.speech.pauses[SAID[3]] = 0  # Right after the line before
+        await browser.change(conversation, {"id": scene}, script=TALK)
+        await browser.voiced(conversation, scenes=[scene])
+
+        async def now() -> dict:
+            story = await browser.settled(conversation)
+            return next(s for s in story["scenes"] if s["id"] == scene)
+
+        async def again(line: int, **more):
+            base.speech.requests.clear()
+            body = {"line": line, "base": (await now())["scriptVersion"], **more}
+            return await browser.call(
+                "POST", f"/api/story/{conversation}/scene/{scene}/again", json=body
+            )
+
+        # Two lines run into each other: neither is cut out, and nothing is sent unasked
+        before = await now()
+        for line in (2, 3):
+            response = await again(line)
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"] == "whole", response.text
+        assert (await now())["parts"] == before["parts"] and not base.speech.requests
+        assert len(files(conversation)) == 1
+        response = await again(3, whole=True)
+        assert response.status_code == 200, response.text
+        after = await now()
+        assert spoken(0) == SAID and len(after["parts"][0]["takes"]) == 2, after
+        heard = await hear(browser, conversation, after)
+        assert [take for *_, take, _, _ in heard] == [2] * 5, heard
+        stale = await again(1, base="another")
+        assert stale.json()["detail"] == "changed", stale.text
+
+        # Refused: the take before plays on, and the text is never sent again, in no way
+        base.speech.failures.append(
+            (400, {"status": "content_refused", "message": "no"})
+        )
+        refused = base.speech.failures[0]
+        assert (await again(1)).status_code == 200
+        after = await now()
+        assert parts(after) == ["ready"] * 3 and after["status"] == "voiced", after
+        assert after["parts"][1]["error"] == "refused", after["parts"]
+        assert len(base.speech.requests) == 1 and refused not in base.speech.failures
+        assert (await again(1)).json()["detail"] == "refused"
+        other = TALK.replace(SAID[1], "Many steps.")
+        await browser.change(conversation, {"id": scene}, script=other)
+        await browser.change(conversation, {"id": scene}, script=TALK)
+        await browser.voiced(conversation, scenes=[scene])
+        assert not base.speech.requests and set(parts(await now())) == {"ready"}
+
+        # With another voice it is another text. The other lines keep the voice they had
+        row = base.db.get_conversation_by_id(conversation)
+        speech = {**CAST, "cast": [{**CAST["cast"][0], "voice": "v-iris"}]}
+        revoice(row["persona_id"], speech)
+        try:
+            response = await again(1)
+            assert response.status_code == 200, response.text
+            after = await now()
+            assert [i["voice_id"] for i in base.speech.requests[0][1]["inputs"]] == [
+                "v-iris"
+            ]
+            voices = [
+                voice for _, voice, *_ in await hear(browser, conversation, after)
+            ]
+            assert voices == ["v-narrator", "v-iris", "v-alex", "v-mara", "v-narrator"]
+            assert after["parts"][1]["error"] is None, after["parts"]
+        finally:
+            revoice(row["persona_id"], CAST)
+
+        # Another failure keeps the take as well, and may be tried again
+        base.speech.failures.append((422, {"message": "odd"}))
+        assert (await again(4)).status_code in (200, 409)
+
+
+async def test_what_is_odd():
+    """Silences and lines far too long for their words are found without a model."""
+    from backend.services.story.voices import odd_brackets
+
+    assert odd_brackets("(whispering) Come in.") and odd_brackets("[laughs Come in.")
+    assert odd_brackets(f"[{'very ' * 20}slowly] Come in.")
+    assert not odd_brackets("[whispering] Come in.")
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        scene = story["scenes"][0]["id"]
+        base.speech.acts = True
+        base.speech.pauses[SAID[2]] = 3.5
+        base.speech.long[SAID[4]] = 9
+        await browser.change(conversation, {"id": scene}, script=TALK)
+        await browser.voiced(conversation, scenes=[scene])
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        results, _ = await asker(browser, builder)(
+            "How is it?", calls("story_read", {"scenes": [1]})
+        )
+        assert "Line 3: a silence of 3.5 seconds." in results[0], results
+        assert re.search(r"Line 5: takes 9\.\d seconds", results[0]), results
+        assert results[0].count("Line ") == 2, results
+
+
+async def test_what_it_may_spend():
+    """The builder makes small jobs at once; for a larger one the user is asked, once."""
+    from backend.services.story import budget
+
+    async with Browser(ADMIN) as browser, may_spend(25):
+        conversation, _, story = await browser.written()
+        base.speech.acts = True
+        scenes = story["scenes"]
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        ask = asker(browser, builder)
+
+        async def reply(yes: bool, number: int):
+            return await browser.call(
+                "POST",
+                f"/api/story/{conversation}/proposal",
+                json={"id": number, "yes": yes},
+            )
+
+        # All voices are too many: nothing is sent, and the user sees what it takes
+        results, _ = await ask("Speak it", calls("story_voice", {}))
+        assert results[0].startswith("Nothing was made yet."), results
+        assert not base.speech.requests
+        story = await browser.settled(conversation)
+        proposal = story["proposal"]
+        assert proposal["scenes"] == [1, 2] and proposal["lines"] == [], proposal
+        assert proposal["credits"] == story["missing"]["credits"] > 25, story
+        assert statuses(story) == ["written"] * 2, story
+
+        # No, which the builder hears with the next message, once
+        assert (await reply(False, proposal["id"] + 1)).status_code == 409
+        response = await reply(False, proposal["id"])
+        assert response.status_code == 200, response.text
+        assert response.json()["proposal"] is None, response.text
+        assert (await reply(True, proposal["id"])).status_code == 409
+        results, _ = await ask("Only the first", calls("story_voice", {"scenes": [1]}))
+        note = base.model.requests[0]["messages"][-1]["content"]
+        assert "scene 1, scene 2) the user said no" in note, note
+        assert not base.speech.requests, base.speech.requests
+        proposal = (await browser.story(conversation))["proposal"]
+        assert proposal["scenes"] == [1], proposal
+
+        # Yes: made without the builder, which may spend its amount anew
+        base.db.update_story(conversation, agent_spent=24)
+        response = await reply(True, proposal["id"])
+        assert response.status_code == 200, response.text
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["voiced", "written"], story
+        assert len(base.speech.requests) == 1 and story["proposal"] is None, story
+        assert budget.left(conversation) == 25
+
+        # A line is within it. What it took is counted, and the take before is there
+        line = {"scene": 1, "line": 2}
+        results, _ = await ask("Line 2 again", calls("story_voice", {"again": [line]}))
+        note = base.model.requests[0]["messages"][-3]["content"]
+        assert "(scene 1) the user said yes" in str(base.model.requests[0]), note
+        assert "Line 2 of scene 1: spoken again. Take 2 plays now" in results[-1], (
+            results
+        )
+        assert spoken(0) == ["[dry] Ninety steps."]
+        left = budget.left(conversation)
+        assert left == 25 - round(len("[dry] Ninety steps.") * 0.4), left
+        results, _ = await ask(
+            "The one before",
+            calls("story_edit", {"scene": 1, "takes": [{"line": 2, "take": 1}]}),
+        )
+        assert "Line 2: 2 takes, take 1 plays." in results[-1], results
+        assert not base.speech.requests and budget.left(conversation) == left
+        results, _ = await ask(
+            "Take 5",
+            calls("story_edit", {"scene": 1, "takes": [{"line": 2, "take": 5}]}),
+        )
+        assert "takes 1 to 2" in results[-1], results
+
+        # What the service doesn't make costs nothing, a refusal is told and not tried again
+        base.speech.failures.append((422, {"message": "odd"}))
+        results, _ = await ask("Again", calls("story_voice", {"again": [line]}))
+        assert "not spoken again" in results[-1], results
+        assert budget.left(conversation) == left, budget.left(conversation)
+
+        # Small jobs add up until the user is asked, and lines that were changed aren't made
+        count = 0
+        while (await browser.story(conversation))["proposal"] is None:
+            results, _ = await ask("Again", calls("story_voice", {"again": [line]}))
+            count += 1
+            assert count < 6
+        assert count > 1 and results[-1].startswith("Nothing was made yet."), results
+        story = await browser.settled(conversation)
+        proposal = story["proposal"]
+        assert proposal["lines"] == [
+            {"scene": 1, "line": 1, "text": "[dry] Ninety steps."}
+        ], proposal
+        changed = scenes[0]["script"].replace("Ninety steps.", "Many steps.")
+        await browser.change(conversation, scenes[0], script=changed)
+        base.speech.requests.clear()
+        story = await browser.settled(conversation)
+        assert story["proposal"] is None, story["proposal"]
+        assert (await reply(True, proposal["id"])).status_code == 409
+        assert not base.speech.requests
+
+        # Only the scenes that need voices are named: not the one that is all there
+        await ask("Then that one", calls("story_voice", {"scenes": [1]}))
+        await browser.voiced(conversation, scenes=[scenes[0]["id"]])
+        async with may_spend(0):
+            await ask("And the rest", calls("story_voice", {}))
+        assert (await browser.story(conversation))["proposal"]["scenes"] == [2]
+
+        # The page's own button asks nothing
+        story = await browser.voiced(conversation)
+        assert statuses(story) == ["voiced"] * 2 and story["proposal"] is None, story
+
+
+def revoice(persona_id: int, speech: dict) -> None:
+    from backend.database.tables import personas
+
+    with base.db.connection() as conn:
+        conn.execute(
+            personas.update().where(personas.c.id == persona_id).values(speech=speech)
+        )
 
 
 async def test_stop_restart_delete():
@@ -1790,6 +2176,10 @@ TESTS = [
     test_versions_and_the_task,
     test_conflicts,
     test_refused_for_good,
+    test_takes,
+    test_takes_that_fail,
+    test_what_is_odd,
+    test_what_it_may_spend,
     test_stop_restart_delete,
     test_who,
 ]
@@ -1838,6 +2228,8 @@ def main() -> int:
     base.app, base.db = app, db
     migrate_schema(db.engine, log)
     db.init_tables()
+    with db.connection() as conn:  # The guest's logins of earlier runs count for hours
+        conn.execute(text("DELETE FROM guest_usage"))
 
     base.MP3 = subprocess.run(
         "ffmpeg -loglevel error -f lavfi -i sine=440:duration=1 -b:a 128k -f mp3 -".split(),

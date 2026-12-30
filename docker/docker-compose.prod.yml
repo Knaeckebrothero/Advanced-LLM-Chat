@@ -146,6 +146,7 @@ services:
       - TAVILY_API_KEY=${TAVILY_API_KEY:-}  # Web search tool
       # Reading aloud (docs/read_aloud.md); OpenAI speaks with OPENAI_API_KEY
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - STORY_CREDITS_WITHOUT_ASKING=${STORY_CREDITS_WITHOUT_ASKING:-}
       - TTS_BASE_URL=${TTS_BASE_URL:-}
       - TTS_API_KEY=${TTS_API_KEY:-}
       - TTS_MODEL=${TTS_MODEL:-}

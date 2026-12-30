@@ -382,7 +382,7 @@ def _put_back(scene: dict, there: dict[int, dict]) -> dict:
     if same and same["script"] == scene["script"] and same["parts"]:
         parts = same["parts"]
     else:
-        parts = voices.found_again(scene["parts"], there.values())
+        parts = voices.calm(voices.found_again(scene["parts"], there.values()))
     return {**scene, "parts": parts, "voice": False}
 
 
@@ -402,20 +402,42 @@ def named(change: dict) -> str:
     return "; ".join(said)
 
 
-def _note(told: list[dict]) -> str:
-    lines = [
-        f"- {'Took back' if version['taken_back'] else 'Brought back'}: {named(version['what'])}"
-        for version in told
-    ]
-    return "\n".join(
-        [
-            NOTE_START,
+def _note(told: list[dict], answered: Optional[str]) -> str:
+    """:param answered: What the user said to a proposal, see _answered()."""
+    lines = []
+    if told:
+        lines = [
             "On the story's page, the user did this to what you had changed, before writing this "
             "message:",
-            *lines,
-            NOTE_END,
+            *(
+                f"- {'Took back' if version['taken_back'] else 'Brought back'}: {named(version['what'])}"
+                for version in told
+            ),
         ]
+    if answered:
+        lines.append(answered)
+    return "\n".join([NOTE_START, *lines, NOTE_END])
+
+
+def _answered(conversation_id: str) -> Optional[str]:
+    """What the user said to the builder's proposal to make voices (budget.py), if it wasn't told."""
+    proposal = (db.get_story(conversation_id) or {}).get("proposal") or {}
+    if proposal.get("state") not in ("yes", "no"):
+        return None
+    scenes = db.get_story_scenes(conversation_id)
+    numbers = {scene["id"]: number for number, scene in enumerate(scenes, 1)}
+    about = [f"scene {numbers[i]}" for i in proposal["scenes"] if i in numbers]
+    about += [
+        f"line {line['line'] + 1} of scene {numbers[line['scene']]} again"
+        for line in proposal["lines"]
+        if line["scene"] in numbers
+    ]
+    said = (
+        "yes, and the app had them made or is at it"
+        if proposal["state"] == "yes"
+        else "no, so nothing was made"
     )
+    return f"To the voices you proposed ({', '.join(about) or 'of scenes that are gone'}) the user said {said}."
 
 
 def with_notes(
@@ -423,7 +445,8 @@ def with_notes(
 ) -> List[Tuple[int, dict]]:
     """
     The history of the builder's chat (message id, message) with the notes its user messages were
-    sent with, and a note for the newest one if the user took something back since the last answer.
+    sent with, and a note for the newest one if the user took something back, or answered a
+    proposal, since the last answer.
     As memory_snapshot.with_notes(): a note stays with its message, so the history stays as the
     model saw it. Any other conversation's history is left as it is.
     """
@@ -436,10 +459,13 @@ def with_notes(
     notes = db.get_story_notes(asked)
     if asked and asked[-1] not in notes:
         untold = [v for v in db.get_story_versions(story_of) if v["untold"]]
-        if untold:
-            notes[asked[-1]] = _note(untold)
+        answered = _answered(story_of)
+        if untold or answered:
+            notes[asked[-1]] = _note(untold, answered)
             if store:
                 db.save_story_note(asked[-1], conversation_id, notes[asked[-1]])
+                if answered:
+                    db.update_story(story_of, proposal=None)
                 for version in untold:
                     db.update_story_version(version["id"], untold=False)
     return [

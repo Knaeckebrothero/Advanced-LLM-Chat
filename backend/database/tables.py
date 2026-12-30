@@ -514,6 +514,8 @@ stories = Table(
     Column("running", Boolean, nullable=False, server_default="false"),
     Column("error", Text),
     Column("error_detail", Text),
+    Column("agent_spent", Integer),  # Credits, since the user last said yes
+    Column("proposal", JSONB),  # See backend/services/story/budget.py
     Column("created_at", DateTime, server_default=func.now()),
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )
@@ -593,7 +595,12 @@ story_takes = Table(
     Column("text_key", Text, nullable=False),
     Column("lines", JSONB, nullable=False),
     Column("characters", Integer, nullable=False),
-    Column("status", Text, nullable=False),  # refused
+    Column("status", Text, nullable=False),  # ready, refused
+    Column("key", Text),  # Of its file, as a part's
+    Column("duration", Float),
+    Column("starts", JSONB),  # {"0": seconds}, by the line's place in the text
+    Column("request_id", Text),
+    Column("found", JSONB),  # What is odd about the audio, see voices._odd()
     Column("made_at", DateTime, server_default=func.now()),
 )
 

@@ -1227,7 +1227,9 @@
       "tooFew": "Das reicht nicht für alle.",
       "refused": "Fertig, bis auf einen Teil von {{titles}}. Ohne ihn überspringt die Geschichte diese Stelle.",
       "ready": "Deine Geschichte ist fertig: etwa {{minutes}} Min.",
-      "alsoRefused": "Ein Teil von {{titles}} wurde abgelehnt."
+      "alsoRefused": "Ein Teil von {{titles}} wurde abgelehnt.",
+      "again": "Eine Zeile wird noch einmal gesprochen. Du kannst die Geschichte so lange anhören, wie sie ist.",
+      "againSome": "{{count}} Zeilen werden noch einmal gesprochen. Du kannst die Geschichte so lange anhören, wie sie ist."
     },
     "status": {
       "waiting": "Wartet",
@@ -1295,6 +1297,29 @@
       "take": "Auch zurück",
       "takeAll": "Ganze Geschichte zurück"
     },
+    "again": {
+      "line": "Noch einmal sprechen",
+      "lines": "Diese {{count}} Zeilen noch einmal sprechen",
+      "price": "etwa {{credits}} Credits",
+      "together": "Die Zeile lässt sich nicht herausschneiden.",
+      "speaking": "Wird noch einmal gesprochen…",
+      "takes": "Aufnahmen",
+      "take": "Aufnahme {{number}} von {{count}}",
+      "before": "Die Aufnahme davor",
+      "after": "Die Aufnahme danach",
+      "refused": "Der Sprachdienst wollte sie nicht noch einmal sprechen. Die Aufnahme von vorher bleibt.",
+      "failed": "Das hat nicht geklappt. Die Aufnahme von vorher bleibt.",
+      "refusedBefore": "Der Sprachdienst hat diese Zeile schon einmal abgelehnt. Mit anderen Worten oder einer anderen Stimme nimmt er sie."
+    },
+    "proposal": {
+      "title": "Diese Stimmen erstellen?",
+      "scene": "Szene {{scenes}}",
+      "scenes": "Szenen {{scenes}}",
+      "line": "Szene {{scene}}, noch einmal:",
+      "seconds": "Etwa {{seconds}} s Ton",
+      "minutes": "Etwa {{minutes}} Min. Ton",
+      "no": "Nein"
+    },
     "newer": {
       "scene": "Diese Szene wurde geändert, während du sie bearbeitet hast. Jetzt steht hier:",
       "notes": "Die Notizen wurden geändert, während du sie bearbeitet hast. Jetzt steht hier:",
@@ -1307,6 +1332,7 @@
       "placeholder": "Was soll sich ändern?",
       "askRefused": "Was hat der Sprachdienst in Szene {{number}}, „{{title}}“, abgelehnt?",
       "askNotWritten": "Szene {{number}}, „{{title}}“, wurde nicht geschrieben. Was können wir tun?",
+      "askNotAgain": "Der Sprachdienst wollte eine Zeile in Szene {{number}}, „{{title}}“, nicht noch einmal sprechen. Was können wir tun?",
       "changed": "Geändert:",
       "takenBack": "Zurückgenommen:",
       "bringBack": "Wiederherstellen",

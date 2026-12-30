@@ -88,6 +88,16 @@ No tool opens a place for the user: the agent writes a link, as it does for file
 
 ### Speak again (takes)
 
+**Built on 2026-12-30** ([stories.md](stories.md), "Speak again" and "What the builder may spend"), in some points differently:
+
+- The tool says `again` with the scene and the line, and `whole` for everything around it. It never takes the whole part by itself: a line that can't be cut out comes back as an answer that says what all of it would cost.
+- Where a line may be cut is found in the audio and not only taken from the service's times: there has to be a silence.
+- With neighbours to go by, one voice is asked for at the endpoint with times too. It costs and sounds the same, so later lines can be cut out of it.
+- What the agent may spend is counted up (`stories.agent_spent`) and starts again with every yes.
+- A changed line uses the same cuts, so it doesn't pay for its part either.
+
+The design was:
+
 - On the page and as `story_voice(lines, again)`: the lines, how long they are, what they cost. The old take stays, one tap away. The newest one plays.
 - **One line at a time.** Where the start of each line is known, the part is split into up to three parts: before, the line, after. The outer two are cut from the audio that is there (decoded and encoded once), so only the line is paid for: about 30 credits for 80 characters instead of about 760 for a full part. [M for the price, I for the sums]
 - **Where it isn't known** (a part in one voice, such as a long narration), the whole part is spoken again. New parts of this kind use the endpoint with times, so that later ones can be split.
@@ -179,11 +189,11 @@ No model, no other service, shown in `story_read` and used before anything is pa
 
 | What | Holds |
 |---|---|
-| `story_takes` | `conversation_id`, `text_key` (hash of voice and words), `key` (its file), `status` (`ready`, `refused`), `duration`, `starts` and `ends` from the part's first line, `request_id`, `made_at`, `heard` |
+| `story_takes` | `conversation_id`, `text_key` (hash of voice and words), `key` (its file), `status` (`ready`, `refused`), `duration`, `starts` from the part's first line, `request_id`, `found` (what the free checks found) |
 | `story_versions` | `conversation_id`, `message_id`, `made_at`, `story` and `scenes` as JSON, `after` (a hash of each scene when the answer ended) |
 | `story_marks` | `scene_id`, the line's number and words, a note, `made_at` |
 | `message_story_notes` | `message_id`, the place for the browser, the text as the model got it |
-| `stories.speech`, `stories.proposal`, `stories.allowance` | The cast, the open proposal, what the agent may still spend |
+| `stories.speech`, `stories.proposal`, `stories.agent_spent` | The cast, the open proposal, what the agent has spent since the last yes |
 
 **Why a table of takes** and not a list inside the part: undo and versions hold old copies of the parts, so a later take would vanish from the list with them. A table also finds a finished part again after going back, and knows a refused text for good.
 
@@ -199,7 +209,7 @@ Each is of use on its own and can be released alone.
 |---|---|---|
 | **1. Repairs** (built 2026-12-30; the record of a stopped answer with package 2) | Astra's system prompt into the cache; the price; `remove`; Stop ends the voices too; a message written during an answer is kept (builder and side chats); the record of a stopped answer | `run_all`, `story_test`, `side_chats_test`, `background_answers_test`; the second turn of a real chat with GPT-6.3 Astra reads its system prompt from the cache; the credits billed for one real part are within 10 % of those shown |
 | **2. A way back** (built 2026-12-30) | Versions, going back, `expected=` with a 409 on the page, refusals by text (`story_takes` with only those) | `test_versions`: a turn merges scenes, changes notes and voices; going back gives the same state with all files and **no request to the voice service**; a scene the user edited afterwards stays. `test_conflict`. The version before starts on this database, plays the story, edits and deletes it |
-| **3. Speak again** | Takes, one line, neighbours, free checks, price and proposal | `test_takes` with a fake voice service whose audio differs by text, voice and take; a refused text is never sent twice in any way. Real: the owner listens to three spliced lines and hears no joint |
+| **3. Speak again** (built 2026-12-30; the owner's ear is still to come) | Takes, one line, neighbours, free checks, price and proposal | `test_takes` with a fake voice service whose audio differs by text, voice and take; a refused text is never sent twice in any way. Real: the owner listens to three spliced lines and hears no joint |
 | **4. It listens** | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
 | **5. The page and the agent** | Marks, the note with the message, the line's menu also on the phone, links | A clickable mockup of the phone first, seen by the owner. "This one is too loud" while listening changes the right line in 3 of 3, and "go through my marks" only the marked ones |
 | **6. Voices per story** | `stories.speech`, `story_cast`, the page's cast | `test_cast`: only parts with that voice become missing; the price is shown before |

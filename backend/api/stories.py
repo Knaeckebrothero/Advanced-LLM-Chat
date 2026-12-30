@@ -22,7 +22,7 @@ from backend.security.logging import crud_logger
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import parse_script
 from backend.services import answer_runs
-from backend.services.story import runs, versions, voices
+from backend.services.story import budget, runs, versions, voices
 from backend.services.story import state as states
 from backend.services.llm import generate_conversation_id
 
@@ -38,6 +38,13 @@ class StoryLine(BaseModel):
     start: Optional[float] = None  # The second of the scene's audio it begins at
 
 
+class StoryTake(BaseModel):
+    """What the voice service once made of a part's text."""
+
+    key: str
+    duration: Optional[float] = None
+
+
 class StoryPart(BaseModel):
     """What was sent to the voice service at once."""
 
@@ -45,7 +52,12 @@ class StoryPart(BaseModel):
     first: int  # The numbers of its lines, from 0
     last: int
     status: str  # none, ready, failed, refused, left_out
+    # Also of one that is ready: why there is no other take of it
     error: Optional[str] = None
+    characters: int
+    again: bool  # It is spoken again, and this take plays until then
+    cuttable: bool  # Its lines can probably be spoken again one by one
+    takes: list[StoryTake]  # Oldest first. The one with the part's key plays
 
 
 class StoryScene(BaseModel):
@@ -79,6 +91,22 @@ class StoryMissing(BaseModel):
     """What the voices that aren't there yet take, about."""
 
     characters: int
+    seconds: int
+    credits: Optional[int] = None
+
+
+class ProposedLine(BaseModel):
+    scene: int  # Its number
+    line: int  # From 0
+    text: str
+
+
+class StoryProposal(BaseModel):
+    """Voices the builder wants to have made, for more than it may spend without asking."""
+
+    id: int
+    scenes: list[int]  # The numbers of the scenes whose missing voices it is about
+    lines: list[ProposedLine]  # To be spoken again
     seconds: int
     credits: Optional[int] = None
 
@@ -132,6 +160,9 @@ class Story(BaseModel):
     unjoined: int  # Places where two scenes are still to be joined
     hasVoices: bool  # There is a voice service
     missing: StoryMissing
+    # About, None if the voice service doesn't count in credits
+    creditsPerCharacter: Optional[float] = None
+    proposal: Optional[StoryProposal] = None  # Waits for a yes or no
     seconds: int  # Of what is ready
     changes: list[StoryChanged]  # Oldest first
     version: str  # Changes with everything above
@@ -157,6 +188,11 @@ class StoryRunRequest(BaseModel):
     scenes: Optional[list[int]] = None  # voices: only these (ids)
 
 
+class PickedTake(BaseModel):
+    part: str  # The key of the part as it plays now
+    take: str  # The key of the take that is to play
+
+
 class SceneChange(BaseModel):
     """One of these."""
 
@@ -167,6 +203,18 @@ class SceneChange(BaseModel):
     undo: bool = False
     leaveOut: Optional[str] = None  # The key of a refused part
     takeBack: Optional[str] = None  # The key of a part that was left out
+    take: Optional[PickedTake] = None
+
+
+class SpeakAgain(BaseModel):
+    line: int = Field(ge=0)  # Its number, from 0
+    base: str  # The scriptVersion the line was seen in. 409 if it is another one by now
+    whole: bool = False  # Everything that was spoken with it
+
+
+class ProposalAnswer(BaseModel):
+    id: int
+    yes: bool
 
 
 class TurnBack(BaseModel):
@@ -358,8 +406,51 @@ async def change_scene(
             body.leaveOut or body.takeBack,
             bool(body.leaveOut),
         )
+    elif body.take:
+        done = runs.pick_take(conversation_id, scene_id, body.take.part, body.take.take)
     if not done:
         raise _changed_meanwhile("The scene was")
+    return _story(conversation_id)
+
+
+@router.post("/scene/{scene_id}/again", response_model=Story)
+async def speak_again(
+    conversation_id: str,
+    scene_id: int,
+    body: SpeakAgain,
+    user: dict = Depends(_owned),
+):
+    """
+    Have a line spoken once more. 409 with a code if it isn't: 'whole' if it can only be spoken again
+    with everything around it (asked for with `whole`), 'refused' if the voice service refused it
+    before, 'no_voice', or 'changed'.
+    """
+    story = _story(conversation_id)
+    scene = next((s for s in story["scenes"] if s["id"] == scene_id), None)
+    if scene is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Scene not found"
+        )
+    try:
+        if body.base != scene["scriptVersion"]:
+            raise runs.Stopped("changed")
+        await runs.speak_again(conversation_id, scene_id, body.line, body.whole)
+    except runs.Stopped as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.code)
+    runs.start(conversation_id, user)
+    return _story(conversation_id)
+
+
+@router.post("/proposal", response_model=Story)
+async def answer_proposal(
+    conversation_id: str, body: ProposalAnswer, user: dict = Depends(_owned)
+):
+    """Say yes or no to the voices the builder wants made; 409 if that isn't asked any more."""
+    _story(conversation_id)
+    try:
+        await budget.answer(conversation_id, body.id, body.yes, user)
+    except budget.ProposalGone:
+        raise _changed_meanwhile("The proposal was")
     return _story(conversation_id)
 
 

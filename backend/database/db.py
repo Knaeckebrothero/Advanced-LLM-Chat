@@ -2876,6 +2876,47 @@ class Database:
                 .on_conflict_do_nothing()
             )
 
+    def add_story_take(self, conversation_id: str, **values) -> None:
+        """What the voice service made of a text: a file that can be picked for it."""
+        with self.connection() as conn:
+            # Its file was lost and is made again
+            conn.execute(
+                delete(story_takes).where(
+                    story_takes.c.conversation_id == conversation_id,
+                    story_takes.c.key == values["key"],
+                )
+            )
+            conn.execute(
+                insert(story_takes).values(
+                    conversation_id=conversation_id, status="ready", **values
+                )
+            )
+
+    def get_story_takes(self, conversation_id: str) -> List[dict]:
+        """The takes with a file, oldest first, each with its age in seconds."""
+        age = func.extract("epoch", func.localtimestamp() - story_takes.c.made_at)
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(story_takes, age.label("age"))
+                .where(
+                    story_takes.c.conversation_id == conversation_id,
+                    story_takes.c.status == "ready",
+                )
+                .order_by(story_takes.c.id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def keep_story_takes(self, conversation_id: str, keys: Iterable[str]) -> None:
+        """Forget the takes whose files aren't among these."""
+        with self.connection() as conn:
+            conn.execute(
+                delete(story_takes).where(
+                    story_takes.c.conversation_id == conversation_id,
+                    story_takes.c.status == "ready",
+                    story_takes.c.key.not_in(list(keys)),
+                )
+            )
+
     def get_story_notes(self, message_ids: List[int]) -> Dict[int, str]:
         """What the builder was told with these messages of the user (versions.py), by message id."""
         if not message_ids:

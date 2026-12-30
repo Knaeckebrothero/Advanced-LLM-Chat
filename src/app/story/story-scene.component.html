@@ -134,7 +134,8 @@
       <div [class.scene-refused]="group.part?.status === 'refused'" [class.scene-left-out]="group.part?.status === 'left_out'">
         @for (entry of group.lines; track entry.index) {
           <p [class]="'speaker-' + entry.line.color" [class.is-narrator]="!entry.line.color"
-            [class.is-now]="entry.index === line" [class.jumps]="entry.line.start !== null" (click)="play(entry.line)">
+            [class.is-now]="entry.index === line" [class.is-together]="isTogether(entry.index)"
+            [class.jumps]="entry.line.start !== null" (click)="play(entry.line, entry.index)">
             @if (entry.line.named) {
               <strong>{{ entry.line.speaker }}</strong>
             }
@@ -142,11 +143,57 @@
               @if (part.tag) { <em>{{ part.text }}</em> } @else { <span>{{ part.text }}</span> }
             }
           </p>
+          @if (partOf(entry.index); as part) {
+            @if (isBelow(part, entry.index)) {
+              <ng-container [ngTemplateOutlet]="voice" [ngTemplateOutletContext]="{ part, index: entry.index }"></ng-container>
+            }
+          }
         }
         @if (group.part?.status === 'left_out') {
           <button type="button" class="scene-link" [disabled]="busy" (click)="changed.emit({ takeBack: group.part!.key })">{{ 'story.takeBack' | translate }}</button>
         }
       </div>
+    }
+  </div>
+</ng-template>
+
+<!-- Below a line: its voice once more, and the takes there are of it -->
+<ng-template #voice let-part="part" let-index="index">
+  <div class="line-voice">
+    @if (part.again) {
+      <span class="line-note" role="status">
+        <mat-spinner diameter="14" strokeWidth="2"></mat-spinner>{{ 'story.again.speaking' | translate }}
+      </span>
+    } @else {
+      @if (part.error) {
+        <span class="line-note line-note--problem" role="alert">{{ (part.error === 'refused' ? 'story.again.refused' : 'story.again.failed') | translate }}</span>
+      }
+      @if (part.error === 'refused') {
+        <button type="button" (click)="edit()">{{ 'story.editLines' | translate }}</button>
+        <button type="button" (click)="ask.emit('askNotAgain')">{{ 'story.askBuilder' | translate }}</button>
+      }
+      <!-- What was refused may speak with another voice by now -->
+      @if (part.error !== 'refused' || index === picked) {
+        <button type="button" [disabled]="busy" (click)="speakAgain(part, index)">
+          <mat-icon aria-hidden="true">replay</mat-icon>
+          {{ (isWhole(part) ? 'story.again.lines' : 'story.again.line') | translate: { count: part.last - part.first + 1 } }}
+          @if (price(part, index); as credits) {
+            <small>{{ 'story.again.price' | translate: { credits } }}</small>
+          }
+        </button>
+      }
+      @if (part.takes.length > 1) {
+        <span class="line-takes" role="group" [attr.aria-label]="'story.again.takes' | translate">
+          <button type="button" [disabled]="busy || takeOf(part) <= 0" (click)="pickTake(part, -1)"
+            [title]="'story.again.before' | translate" [attr.aria-label]="'story.again.before' | translate"><mat-icon>chevron_left</mat-icon></button>
+          <span [attr.aria-label]="'story.again.take' | translate: { number: takeOf(part) + 1, count: part.takes.length }">{{ takeOf(part) + 1 }}/{{ part.takes.length }}</span>
+          <button type="button" [disabled]="busy || takeOf(part) === part.takes.length - 1" (click)="pickTake(part, 1)"
+            [title]="'story.again.after' | translate" [attr.aria-label]="'story.again.after' | translate"><mat-icon>chevron_right</mat-icon></button>
+        </span>
+      }
+      @if (!part.error && isWhole(part)) {
+        <span class="line-note">{{ 'story.again.together' | translate }}</span>
+      }
     }
   </div>
 </ng-template>

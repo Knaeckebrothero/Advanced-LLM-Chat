@@ -48,17 +48,38 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 - **After three refused parts in one run it stops** (`refused_often`). **Make the voices** goes on with the others. It stops at once for what would fail everywhere: `key`, `quota`, `voice`, `unavailable`.
 - **What it takes** is shown before: minutes, credits (0.40 per character of the script with its tags, the list price of `eleven_v4`, measured again on 2026-12-30; it said 0.22 before), and for admins how many are left.
 
+## Speak again
+
+A tap on a line plays it and shows below it **Speak again** with its price. The line gets another take, which plays at once, and the one before stays: `‹ 1/2 ›` goes from take to take, for free. The scene can be heard as it was while the new take is made. The builder does the same with `story_voice` (`again`) and `story_edit` (`takes`).
+
+- **Only the line is paid for.** ElevenLabs gets up to 1,900 characters at once, but it also says where each line begins, so the part is cut into what is before, the line and what is after (`voices.split()`, `audio.cut()`). The cuts are in the silence between two lines and on the borders of the MP3's frames, and the start that every MP3 encoder adds is taken off again, so the joints are silent and the pauses keep their length to within 26 ms. The new take gets the same silence at its ends as the old one (`audio.fit()`).
+- **A line that can't be cut out** has no silence beside it, or a service that doesn't say where lines begin. Then everything that was spoken with it is offered instead, with that price. The page often knows this before the tap (`cuttable`). When it doesn't, the server answers `whole` and the page changes its offer; nothing is spoken until the user agrees.
+- **The new take hears its neighbours** (`providers.Around`): the ids of the requests around it, if they are younger than 30 minutes, else 100 characters of the text before and after.
+- **A take belongs to its words and its voice** (`voices.text_key()`, table `story_takes`). A line that is changed and changed back has its takes again, and so has a scene that was taken back. Their files are kept as long as the scene, or a version of the story, says these words.
+- **If it fails, the take before stays** and plays on, with the error under the line. A text the service refused isn't sent again: the page offers to edit it or to ask the builder. With another voice it is another text.
+- **One changed line** of a part also only makes that line again, if at least half of the part's lines stay. Otherwise the part is made anew, which sounds better than many joints.
+
+**Free checks.** After a part is made the server looks at what came back (`voices._odd()`): nearly silent, a silence of three seconds or more, a line three times as long as its words need. Before, it looks for brackets that aren't tags and may be read aloud (`odd_brackets()`). Only the builder sees both, in `story_read`, as a hint where to listen. Nothing is made again because of them.
+
+## What the builder may spend
+
+`STORY_CREDITS_WITHOUT_ASKING` in the `.env`, 1,000 credits without it, for each story (`backend/services/story/budget.py`, `stories.agent_spent`). What wasn't made, since it failed, was refused or was stopped, is given back.
+
+A job over that isn't started. It is kept as a proposal (`stories.proposal`): which scenes and lines, how long, how many credits. The page shows it as a card in the builder's chat with **Make the voices** and **No**; on a phone the builder's button says that something is asked. The proposal belongs to the story, so it survives a restart and is there on every device. A new one takes its place, and lines that say something else by now fall out of it. A yes makes the voices and starts the count at zero again. The builder learns the answer with the user's next message, in the `<story-update>` note.
+
+The page's own buttons ask nothing more: they show their price, and whoever taps them has decided.
+
 ## The builder
 
 An agent in a chat beside the story. The chat is a conversation of its own (`conversations.story_of`), which only this page shows: the sidebar, past chats, the memory review and the nightly consolidation don't have it. It has a prompt of its own (`builder_prompt()`) and these tools (`backend/services/tools/story_tools.py`):
 
 | Tool | What |
 |---|---|
-| `story_read` | The scenes with their state and problems, or scripts line by line with the refused lines marked |
+| `story_read` | The scenes with their state and problems, or scripts line by line with the refused lines, the takes and what the free checks found; also what may still be spent |
 | `story_write` | Have scenes written anew by another model call, with an instruction |
-| `story_edit` | Change single lines by replacing text |
+| `story_edit` | Change single lines by replacing text, or choose which take of a line plays |
 | `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete. Every scene that loses its text that way has to be named in `remove`, or nothing is changed: a scene that was forgotten in the list was lost with its voices. With `back` it takes an earlier change back (below) |
-| `story_voice` | Make the voices, only when the user asks for it |
+| `story_voice` | Make the voices that are missing, or speak lines again. The only one that costs credits (above) |
 
 They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
 
@@ -114,7 +135,9 @@ Only for the conversation's owner, 403 for guests. All under `/api/story/{conver
 | `POST /run` | `{what: "go_on" \| "voices" \| "new_messages", scenes}` |
 | `POST /stop` | Stop; what is there stays |
 | `POST /back` | `{change, since: "ask" \| "keep" \| "take"}`: take back what an answer changed, or bring it back (the story's `changes`). 409 while the builder answers, and for `ask` if something was changed since |
-| `PATCH /scene/{id}` | One of `script` (with `base`), `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key) |
+| `PATCH /scene/{id}` | One of `script` (with `base`), `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key), `take` (`{part, take}`: the keys of the take that plays and of the one that is to) |
+| `POST /scene/{id}/again` | `{line, base, whole}`: speak a line again (from 0), or with `whole` all that was spoken with it. 409 with the reason: `whole`, `refused`, `no_voice`, `changed`, `unavailable` |
+| `POST /proposal` | `{id, yes}`: the answer to the builder's proposal. 409 if it isn't the open one any more |
 | `GET /scene/{id}/source` | The messages it is from |
 | `GET /scene/{id}/audio` | The MP3 |
 | `GET /credits` | What is left at the voice service (admins) |
@@ -126,7 +149,7 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 
 ## Browser
 
-`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, and `StoryChangeComponent` for what an answer changed), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, `StoryChangeComponent` for what an answer changed and `StoryProposalComponent` for the voices it wants to have made), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
 
 The scenes stand where a chat has its messages, in the same column and on the same frosted cards when there is a background image (`--story-card`), under a head bar with the title and the steps. The builder is a side chat like the main chat's ([side_chats.md](side_chats.md)): the same stylesheet, messages (`ChatUiMessageComponent`, with `StoryBuilderComponent` as their `MessageHost`), composer and picker, and the same edge to change its width (`PanelEdgeComponent`, one width for all panels of a device). It is beside the story from 769 pixels on, where it can be closed (kept on the device), else a sheet with a button.
 
@@ -137,6 +160,9 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 | Invented chat, 16 messages, 2 scenes, Kimi K3.1 Pro | about 3 min for the text, 24 s for the voices (2:20 min of audio) | about 460 |
 | The text of a long chat, 9 scenes, Kimi K3.1 Pro | one after the other about 5 min; at once 70 s, and the transitions about half a minute | |
 | Its voices | 31 parts, 58 min of audio, none refused | 0.22 per character of the script, as measured then |
+| Three lines of an invented scene spoken again, one by one (12 lines, 3 voices, 260 credits for all) | 2 to 3 s each | 18, 18 and 26 |
+
+The joints of that scene are at −61 dB or quieter, and the new lines as loud as those beside them.
 
 ## Tests
 
@@ -144,7 +170,7 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 
 ## Not built
 
-- What the agent beside the story should be able to do next (have a line spoken again, hear the audio, change voices): designed and decided in [story_agent.md](story_agent.md).
+- What the agent beside the story should be able to do next (hear the audio, change voices): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

@@ -69,6 +69,20 @@ class Spoken:
 
     audio: bytes
     starts: dict[int, float] = field(default_factory=dict)  # By VoiceLine.number
+    request_id: Optional[str] = None  # Of the service, for Around
+
+
+@dataclass(frozen=True)
+class Around:
+    """
+    What stands before and after a text that is one part of a longer one, so that it goes on in the
+    same tone, for services that can: the requests that spoke it, or else its words.
+    """
+
+    ids_before: tuple[str, ...] = ()
+    ids_after: tuple[str, ...] = ()
+    before: str = ""
+    after: str = ""
 
 
 @dataclass
@@ -145,13 +159,12 @@ class Provider:
         self,
         lines: list[VoiceLine],
         progress: Progress,
-        earlier: Optional[dict[str, list[str]]] = None,
+        around: Optional[Around] = None,
     ) -> Spoken:
         """
         The lines as one MP3. Raises SpeechError.
 
-        :param earlier: Kept by who has a long text read part by part, so that a part goes on in
-            the tone of the ones before it, for services that can.
+        :param around: For a part of a longer text (at most PART_CHARS): what is around it.
         """
         raise NotImplementedError
 
@@ -230,6 +243,7 @@ class ElevenLabs(Provider):
     DIALOGUE_CHARS = 1900
     DIALOGUE_VOICES = 10
     SINGLE_CHARS = 2500
+    AROUND_CHARS = 100  # More of the text around it is refused
     # An account may run only a few requests at once (Starter: 3)
     PARALLEL = 2
     RETRY_DELAYS = (2, 5, 10, 20)
@@ -320,7 +334,7 @@ class ElevenLabs(Provider):
         self,
         lines: list[VoiceLine],
         progress: Progress,
-        earlier: Optional[dict[str, list[str]]] = None,
+        around: Optional[Around] = None,
     ) -> Spoken:
         # A line with only tags is refused ("empty text after removing speaker tags")
         lines = [
@@ -329,7 +343,9 @@ class ElevenLabs(Provider):
             else replace(line, text=f"{line.text} ...")
             for line in lines
         ]
-        single = len({line.voice for line in lines}) == 1
+        # A part of a longer text is always a dialogue: only that says where each line begins, and a
+        # request can only refer to others of its own kind. It sounds and costs the same
+        single = around is None and len({line.voice for line in lines}) == 1
         if single:
             text = "\n\n".join(line.text for line in lines)
             parts = [
@@ -339,10 +355,8 @@ class ElevenLabs(Provider):
         else:
             parts = group_lines(lines, self.DIALOGUE_CHARS, self.DIALOGUE_VOICES)
 
-        # The requests before, of the same kind
-        ids = (earlier if earlier is not None else {}).setdefault(
-            "single" if single else "dialogue", []
-        )
+        around = around or Around()
+        ids = list(around.ids_before)  # The requests before
         made, cost = [], 0
         begins: list[dict[int, float]] = []  # The lines' starts within each part
         async with self._slot(), self._client() as client:
@@ -360,6 +374,13 @@ class ElevenLabs(Provider):
                     ]
                 if ids:  # The part goes on in the tone of the ones before it
                     body["previous_request_ids"] = ids[-3:]
+                elif around.before:
+                    body["previous_text"] = around.before[-self.AROUND_CHARS :]
+                if number == len(parts) - 1:
+                    if around.ids_after:
+                        body["next_request_ids"] = list(around.ids_after[:3])
+                    elif around.after:
+                        body["future_text"] = around.after[: self.AROUND_CHARS]
                 response = await self._request(
                     client,
                     "POST",
@@ -383,7 +404,7 @@ class ElevenLabs(Provider):
             f"{len(parts)} part(s), {cost} credits"
         )
         joined, offsets = await audio.join(made)
-        return Spoken(joined, _place(begins, offsets))
+        return Spoken(joined, _place(begins, offsets), ids[-1] if ids else None)
 
     @staticmethod
     def _line_starts(answer: dict, part: list[VoiceLine]) -> dict[int, float]:
@@ -465,7 +486,7 @@ class _PieceByPiece(Provider):
         self,
         lines: list[VoiceLine],
         progress: Progress,
-        earlier: Optional[dict[str, list[str]]] = None,
+        around: Optional[Around] = None,
     ) -> Spoken:
         # Neighbouring lines of one voice are one text
         turns: list[VoiceLine] = []

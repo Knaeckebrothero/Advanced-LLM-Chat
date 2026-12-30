@@ -18,7 +18,7 @@ import { MessageHost } from '../chat-ui/message-host';
 import { ModelPickerComponent, SelectionSource } from '../chat-ui/model-picker/model-picker.component';
 import { PanelEdgeComponent } from '../components/panel-edge/panel-edge.component';
 import { IConversationSelection, IPublicModel, IPublicPersona, PersonaValues } from '../data/models/catalog.model';
-import { IStory, IStoryBuilder, IStoryChange } from '../data/models/story.model';
+import { IStory, IStoryBuilder, IStoryChange, IStoryProposal } from '../data/models/story.model';
 import { FilePreview } from '../data/objects/file-preview';
 import { Message } from '../data/objects/message';
 import { ApiService } from '../services/api.service';
@@ -29,6 +29,7 @@ import { StreamingService } from '../services/streaming.service';
 import { UIStateService } from '../services/ui-state.service';
 import { BuilderChat } from './builder-chat';
 import { StoryChangeComponent } from './story-change.component';
+import { StoryProposalComponent } from './story-proposal.component';
 import { askSince } from './story-since-dialog.component';
 
 /**
@@ -41,7 +42,7 @@ import { askSince } from './story-since-dialog.component';
   standalone: true,
   imports: [
     AsyncPipe, ChatUiInputfieldComponent, ChatUiMessageComponent, MatButtonModule, MatIconModule, ModelPickerComponent,
-    PanelEdgeComponent, StoryChangeComponent, TranslateModule
+    PanelEdgeComponent, StoryChangeComponent, StoryProposalComponent, TranslateModule
   ],
   templateUrl: './story-builder.component.html',
   styleUrls: ['../chat-ui/side-chat-panel/side-chat-panel.component.scss', './story-builder.component.scss'],
@@ -55,7 +56,7 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   @Output() closed = new EventEmitter<void>();
   /** The builder did something: the story may be another one. */
   @Output() acted = new EventEmitter<void>();
-  /** Something was taken back: the story as it is now. */
+  /** Something was taken back, or the user said yes or no: the story as it is now. */
   @Output() turned = new EventEmitter<IStory>();
   /** A scene (its id) or the notes are to be shown on the page. */
   @Output() shown = new EventEmitter<number | 'notes'>();
@@ -77,6 +78,7 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   private persona: IPublicPersona | null = null;
   private sending = false;
   turning = false;  // A change is being taken back
+  answering = false;  // The yes or no to a proposal is on its way
   private subscriptions = new Subscription();
   private opening: Promise<BuilderChat> | null = null;
   private atEnd = true;  // The view follows the newest message until the user scrolls up
@@ -294,6 +296,24 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
       return false;
     } finally {
       this.turning = false;
+    }
+  }
+
+  /** Say yes or no to the voices it wants to have made. The builder hears it with the next message. */
+  async answerProposal(proposal: IStoryProposal, yes: boolean): Promise<void> {
+    if (this.answering) return;
+    this.answering = true;
+    try {
+      this.turned.emit(await this.api.answerStoryProposal(this.story.conversationId, proposal.id, yes));
+    } catch (error) {
+      this.acted.emit();  // To show what it is now
+      if (error instanceof HttpErrorResponse && error.status === 409) {
+        this.snackBar.open(this.translate.instant('story.changedMeanwhile'), undefined, { duration: 6000 });
+      } else {
+        this.failed(error);
+      }
+    } finally {
+      this.answering = false;
     }
   }
 

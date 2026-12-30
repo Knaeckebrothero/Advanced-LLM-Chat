@@ -1,5 +1,5 @@
 import { SimpleChange } from '@angular/core';
-import { IStory, IStoryScene } from '../data/models/story.model';
+import { IStory, IStoryPart, IStoryScene } from '../data/models/story.model';
 import { StoryListenComponent } from './story-listen.component';
 
 /** The last step of a story (docs/stories.md, "Listening"): its text beside the audio, and the player. */
@@ -7,10 +7,12 @@ describe('StoryListenComponent', () => {
   let view: StoryListenComponent;
   let listen: any;
 
+  const part = (key: string, first: number, last: number, status: IStoryPart['status']): IStoryPart =>
+    ({ key, first, last, status, characters: 9, again: false, cuttable: true, takes: [] });
   const scene = (id: number, duration: number | null, more: Partial<IStoryScene> = {}): IStoryScene => ({
     id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status: duration ? 'voiced' : 'written', script: 'x', scriptVersion: '',
     lines: [{ speaker: 'Narrator', text: 'Dusk.', start: duration ? 0 : null }, { speaker: 'Ann', text: '[soft] Hi.', start: duration ? 4 : null }],
-    parts: [{ key: `k${id}`, first: 0, last: 1, status: duration ? 'ready' : 'none' }], duration, characters: 7, audio: 'a',
+    parts: [part(`k${id}`, 0, 1, duration ? 'ready' : 'none')], duration, characters: 7, audio: 'a',
     canUndo: false, chatChanged: false, gone: false, ...more
   });
   const show = (...scenes: IStoryScene[]) => {
@@ -33,7 +35,7 @@ describe('StoryListenComponent', () => {
 
   it('knows where each scene begins, and what the story skips', () => {
     show(scene(1, 10), scene(2, null), scene(3, 20, {
-      parts: [{ key: 'a', first: 0, last: 0, status: 'ready' }, { key: 'b', first: 1, last: 1, status: 'refused' }]
+      parts: [part('a', 0, 0, 'ready'), part('b', 1, 1, 'refused')]
     }));
     expect(view.total).toBe(30);
     expect(view.scenes.map(heard => heard.start)).toEqual([0, 10, 10]);
