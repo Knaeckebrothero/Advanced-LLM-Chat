@@ -1234,6 +1234,7 @@
     "editNotes": "Notizen bearbeiten",
     "writeNotes": "Notizen schreiben",
     "notesLater": "Sie gelten für Szenen, die ab jetzt geschrieben werden.",
+    "goesOn": "geht nahtlos weiter",
     "message": "Nachricht {{messages}}",
     "messages": "Nachrichten {{messages}}",
     "yourMessage": "Nachricht {{messages}} (du)",

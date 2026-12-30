@@ -1234,6 +1234,7 @@
     "editNotes": "Edit the notes",
     "writeNotes": "Write the notes",
     "notesLater": "They count for scenes that are written from now on.",
+    "goesOn": "goes straight on",
     "message": "message {{messages}}",
     "messages": "messages {{messages}}",
     "yourMessage": "message {{messages}} (you)",
