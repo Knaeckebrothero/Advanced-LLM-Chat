@@ -193,11 +193,14 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
 
     def _written(story: dict, numbers: list[int]) -> bool:
         waiting = (states.WAITING, states.WRITING)
-        return all(
-            story["scenes"][n - 1]["status"] not in waiting
-            or story["scenes"][n - 1]["error"]
-            for n in numbers
-            if n <= len(story["scenes"])
+        return (
+            all(
+                story["scenes"][n - 1]["status"] not in waiting
+                or story["scenes"][n - 1]["error"]
+                for n in numbers
+                if n <= len(story["scenes"])
+            )
+            and not story["unjoined"]
         )
 
     async def write(scenes: list[int], instruction: str) -> str:
@@ -275,8 +278,8 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
             description=(
                 "Have scenes written anew. Another model writes each of them, with the chat, the notes, the script so "
                 "far and your instruction; it doesn't know this conversation, so say everything it needs. For changes "
-                "to a whole scene: its length, mood, order, or what is told. It takes up to a minute per scene, and "
-                "you get how it went."
+                "to a whole scene: its length, mood, order, or what is told. Several scenes are written at the same time, "
+                "and then joined where they meet. It takes a few minutes, and you get how it went."
             ),
             parameters={
                 "type": "object",

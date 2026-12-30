@@ -2,8 +2,9 @@
 The making of a story on the server (docs/stories.md, "How it is made").
 
 One task per story does whatever is still to do, one step after the other, and ends when there is
-nothing left: cut the chat into scenes, write the notes, write every scene that is `todo`, make the
-voices of the scenes that want them. It reads the story anew before every step. So everything else
+nothing left: cut the chat into scenes, write the notes, write the scenes that are `todo`, all at
+once, join those that were written without knowing each other (`seam`), make the voices of the
+scenes that want them. It reads the story anew before every step. So everything else
 only changes the story and calls start(): an edit, a rewrite, a retry and going on after a restart
 of the server are all the same.
 
@@ -17,7 +18,7 @@ with another start().
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Awaitable, Callable, Iterable, Optional
 
 from backend.catalog.resolver import resolve_model
 from backend.database import db
@@ -33,8 +34,14 @@ from backend.services.story.transcript import Transcript, bounds
 
 log = logging.getLogger(__name__)
 
-# How many scenes get their voices at once
-VOICES_AT_ONCE = 2
+# How many requests the models get at once, to write scenes or to join them
+MODELS_AT_ONCE = 6
+# How long a request waits before each new try while its provider has too much to do (429), about ten
+# minutes in all. Cortecs sets credit aside for every request that runs, so with little credit left
+# only one or two can run. The waits are short so that the next one begins soon after one has ended
+BUSY_WAITS = (3, 5, *[10] * 60)
+# How many scenes get their voices at once: ElevenLabs' smaller plans take three requests at a time
+VOICES_AT_ONCE = 3
 # After so many refused parts it stops: a service can count refusals against the account
 MAX_REFUSED = 3
 # Every other part would fail as well
@@ -58,7 +65,7 @@ class StoryRun:
     conversation_id: str
     user: dict
     task: Optional[asyncio.Task] = None
-    step: Optional[str] = None  # cut, notes, write, voices
+    step: Optional[str] = None  # cut, notes, write, join, voices
     busy: set[int] = field(default_factory=set)  # The scenes it works on
     refused: int = 0
     tried: set[str] = field(default_factory=set)  # Parts that failed in this run
@@ -163,15 +170,17 @@ async def _next_step(run: StoryRun) -> bool:
         run.step = "notes"
         await _write_notes(run, story, scenes)
         return True
-    for index, scene in enumerate(scenes):
-        if scene["todo"] and not scene["error"]:
-            run.step = "write"
-            run.busy = {scene["id"]}
-            try:
-                await _write(run, story, scenes, index)
-            finally:
-                run.busy = set()
-            return True
+    todo = {scene["id"] for scene in scenes if scene["todo"] and not scene["error"]}
+    if todo:
+        run.step = "write"
+        _mark_seams(run.conversation_id, scenes, todo)
+        await _at_once(todo, scenes, lambda scene_id: _write(run, scene_id, todo))
+        return True
+    seams = open_seams(scenes)
+    if seams:
+        run.step = "join"
+        await _at_once(seams, scenes, lambda scene_id: _join(run, scene_id))
+        return True
     if story["voices_too"]:
         if not any(scene["error"] for scene in scenes):
             want_voices(run.conversation_id)
@@ -200,15 +209,26 @@ async def _ask(run: StoryRun, story: dict, transcript: Transcript, request: str)
     size = estimate_tokens(system) + estimate_tokens(content) + ANSWER_TOKENS
     if config.context_window and size > config.context_window:
         raise Stopped("too_long")
-    try:
-        answer, usage = await complete(
-            config,
-            [{"role": "user", "content": content}],
-            system_prompt=system,
-            require_complete=True,
-        )
-    except IncompleteAnswer as e:
-        raise Stopped("refused" if e.stop_reason == STOP_REFUSAL else "cut_off") from e
+    for tries, wait in enumerate((*BUSY_WAITS, None)):
+        try:
+            answer, usage = await complete(
+                config,
+                [{"role": "user", "content": content}],
+                system_prompt=system,
+                require_complete=True,
+            )
+            break
+        except IncompleteAnswer as e:
+            code = "refused" if e.stop_reason == STOP_REFUSAL else "cut_off"
+            raise Stopped(code) from e
+        except Exception as e:
+            # OpenAI's insufficient_quota is a 429 as well, but doesn't pass
+            busy = getattr(e, "status_code", None) == 429
+            if not busy or wait is None or "insufficient_quota" in str(e):
+                raise
+            if not tries:
+                log.info(f"Story of {run.conversation_id} waits for the provider: {e}")
+            await asyncio.sleep(wait)
     log.info(
         f"Story of {run.conversation_id}, {run.step}: {config.model_id}, "
         f"{usage.input_tokens} tokens in ({usage.cached_input_tokens} cached), {usage.output_tokens} out"
@@ -302,9 +322,82 @@ async def _write_notes(run: StoryRun, story: dict, scenes: list[dict]) -> None:
     db.update_story(run.conversation_id, notes=answer.replace("**", ""))
 
 
-async def _write(run: StoryRun, story: dict, scenes: list[dict], index: int) -> None:
-    """Write a scene, or write it anew."""
-    conversation_id, scene = run.conversation_id, scenes[index]
+async def _at_once(
+    scene_ids: set[int], scenes: list[dict], work: Callable[[int], Awaitable[None]]
+) -> None:
+    """
+    Do this for these scenes, a few at a time. After a failure no other one begins, but what the
+    models are writing already is kept.
+    """
+    limit, failed = asyncio.Semaphore(MODELS_AT_ONCE), False
+
+    async def one(scene_id: int) -> None:
+        nonlocal failed
+        async with limit:
+            if failed:
+                return
+            try:
+                await work(scene_id)
+            except Exception:
+                failed = True
+                raise
+
+    ordered = [scene["id"] for scene in scenes if scene["id"] in scene_ids]
+    results = await asyncio.gather(*map(one, ordered), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+
+
+def _around(scenes: list[dict], scene_id: int) -> tuple[Optional[dict], ...]:
+    """A scene with the ones before and after it: (before, scene, after), None for what isn't there."""
+    for before, scene, after in zip([None, *scenes], scenes, [*scenes[1:], None]):
+        if scene["id"] == scene_id:
+            return before, scene, after
+    return None, None, None
+
+
+def _mark_seams(conversation_id: str, scenes: list[dict], writing: set[int]) -> None:
+    """
+    Before these scenes are written: where one of them meets another scene without a text, they are
+    written without each other and joined later. Where the other one is there, it is written to fit.
+    Marked now and not when they are ready, so that an edit meanwhile counts (_keep_edges()).
+    """
+    for before, scene in zip(scenes, scenes[1:]):
+        if before["id"] in writing or scene["id"] in writing:
+            seam = "both" if before["todo"] and scene["todo"] else None
+            if scene["seam"] != seam:
+                db.update_story_scene(conversation_id, scene["id"], seam=seam)
+
+
+async def _write(run: StoryRun, scene_id: int, together: set[int]) -> None:
+    """
+    Write a scene, or write it anew.
+
+    :param together: The scenes that are written at the same time, whose text this one doesn't know.
+    """
+    run.busy.add(scene_id)
+    try:
+        await _write_scene(run, scene_id, together)
+    finally:
+        run.busy.discard(scene_id)
+
+
+async def _write_scene(run: StoryRun, scene_id: int, together: set[int]) -> None:
+    conversation_id = run.conversation_id
+    # Waiting for its turn took a while
+    story, scenes = db.get_story(conversation_id), db.get_story_scenes(conversation_id)
+    before, scene, after = _around(scenes, scene_id)
+    if story is None or scene is None or not scene["todo"] or scene["error"]:
+        return
+
+    def as_known(other: Optional[dict]) -> Optional[dict]:
+        """A scene next to this one, without its script if that is about to be another one."""
+        if other and (other["todo"] or other["id"] in together):
+            return {**other, "script": None}
+        return other
+
+    before, after = as_known(before), as_known(after)
     transcript = Transcript.load(conversation_id)
     source = "\n\n".join(p.text for p in transcript.between(*bounds(scene)))
     # Only if nobody changed the scene meanwhile
@@ -335,14 +428,15 @@ async def _write(run: StoryRun, story: dict, scenes: list[dict], index: int) -> 
     cast = voices.cast(voices.settings(conversation_id, story["player"]))
     request = prompts.write_request(
         scene=scene,
-        number=index + 1,
+        number=scenes.index(scene) + 1,
         count=len(scenes),
         transcript=transcript,
         style=story["style"],
         notes=story["notes"],
         player=player_name(story),
         cast=cast,
-        before=scenes[index - 1]["script"] if index else None,
+        before=before,
+        after=after,
     )
     try:
         answer = await _ask(run, story, transcript, request)
@@ -358,7 +452,7 @@ async def _write(run: StoryRun, story: dict, scenes: list[dict], index: int) -> 
     parts = await _parts(conversation_id, {**scene, "script": answer}, story["player"])
     db.update_story_scene(
         conversation_id,
-        scene["id"],
+        scene_id,
         expected,
         script=answer,
         parts=parts,
@@ -371,6 +465,95 @@ async def _write(run: StoryRun, story: dict, scenes: list[dict], index: int) -> 
         voice=False,
     )
     _tidy_files(conversation_id)
+
+
+def open_seams(scenes: list[dict]) -> set[int]:
+    """The scenes whose start is still to be joined with the end of the scene before."""
+    return {
+        scene["id"]
+        for before, scene in zip(scenes, scenes[1:])
+        if scene["seam"] and all(s["script"] and not s["todo"] for s in (before, scene))
+    }
+
+
+async def _join(run: StoryRun, scene_id: int) -> None:
+    """
+    Write the end of a scene and the start of the next one together. If the model doesn't, both
+    stay as they are: the story is complete without it.
+
+    :param scene_id: The second one.
+    """
+    conversation_id = run.conversation_id
+    story, scenes = db.get_story(conversation_id), db.get_story_scenes(conversation_id)
+    if story is None or scene_id not in open_seams(scenes):
+        return
+    before, scene, _ = _around(scenes, scene_id)
+    sides = scene["seam"]
+    asked = {
+        "end": prompts.end_of(before["script"])[1],
+        "start": prompts.start_of(scene["script"])[0],
+    }
+    asked = {
+        name: old for name, old in asked.items() if sides in ("both", name) and old
+    }
+    new = None
+    if asked:
+        request = prompts.join_request(
+            before=before,
+            scene=scene,
+            number=scenes.index(before) + 1,
+            sides="both" if len(asked) == 2 else next(iter(asked)),
+            notes=story["notes"] or "",
+            style=story["style"],
+        )
+        try:
+            answer = await _ask(run, story, Transcript.load(conversation_id), request)
+            new = prompts.read_join(answer, asked)
+        except Stopped as e:
+            answer = str(e)
+        if new is None:
+            # Not what it said: that is the user's story
+            log.warning(
+                f"Two scenes of {conversation_id} not joined, the answer has {len(answer)} characters"
+            )
+
+    # The scene's other end may be joined at the same time, and the user can change both
+    while True:
+        before, scene, _ = _around(db.get_story_scenes(conversation_id), scene_id)
+        if scene is None or before is None or scene["seam"] != sides:
+            return
+        if new is None:
+            db.update_story_scene(conversation_id, scene_id, seam=None)
+            return
+        first, end = prompts.end_of(before["script"] or "")
+        start, rest = prompts.start_of(scene["script"] or "")
+        if asked.get("end", end) != end or asked.get("start", start) != start:
+            return  # Another text by now, which is joined in the next step
+        changes = []
+        for old, name, joined in (
+            (before, "end", [*first, *new.get("end", [])]),
+            (scene, "start", [*new.get("start", []), *rest]),
+        ):
+            values = {"seam": None} if old is scene else {}
+            if name in new:
+                script = "\n".join(joined)
+                values["script"] = script
+                values["parts"] = await _parts(
+                    conversation_id, {**old, "script": script}, story["player"]
+                )
+            changes.append((old, values))
+        if all(
+            db.update_story_scene(
+                conversation_id,
+                old["id"],
+                {"script": old["script"], "todo": False, "seam": old["seam"]},
+                **values,
+            )
+            for old, values in changes
+            if values
+        ):
+            _tidy_files(conversation_id)
+            return
 
 
 def _earlier(scene: dict) -> Optional[dict]:
@@ -494,9 +677,11 @@ async def _voice_scene(run: StoryRun, story: dict, scene_id: int) -> None:
             conversation_id,
             scene_id,
             parts=[
-                {**made, "first": old["first"], "last": old["last"]}
-                if old["key"] == part["key"]
-                else old
+                (
+                    {**made, "first": old["first"], "last": old["last"]}
+                    if old["key"] == part["key"]
+                    else old
+                )
                 for old in scene["parts"] or []
             ],
         )
@@ -525,6 +710,7 @@ async def edit_script(conversation_id: str, scene_id: int, script: str) -> bool:
         return True
     parts = await _parts(conversation_id, {**scene, "script": script}, story["player"])
     transcript = Transcript.load(conversation_id)
+    _keep_edges(conversation_id, scene_id)
     done = db.update_story_scene(
         conversation_id,
         scene_id,
@@ -542,12 +728,23 @@ async def edit_script(conversation_id: str, scene_id: int, script: str) -> bool:
     return done
 
 
+def _keep_edges(conversation_id: str, scene_id: int) -> None:
+    """What the user wrote stays when its scene is joined: only the scenes around it can change."""
+    _, scene, after = _around(db.get_story_scenes(conversation_id), scene_id)
+    for one, mine in ((scene, "start"), (after, "end")):
+        if one and one["seam"] in ("both", mine):
+            other = "end" if mine == "start" else "start"
+            seam = other if one["seam"] == "both" else None
+            db.update_story_scene(conversation_id, one["id"], seam=seam)
+
+
 async def undo(conversation_id: str, scene_id: int) -> bool:
     """Back to the script before the last change, which takes its place: another undo is a redo."""
     scene, story = _scene(conversation_id, scene_id), db.get_story(conversation_id)
     if scene is None or story is None or not scene["earlier"]:
         return False
     before = {**scene, **scene["earlier"]}
+    _keep_edges(conversation_id, scene_id)
     return db.update_story_scene(
         conversation_id,
         scene_id,
@@ -588,9 +785,11 @@ def leave_out(conversation_id: str, scene_id: int, key: str, left_out: bool) -> 
         conversation_id,
         scene_id,
         parts=[
-            {**part, "status": after}
-            if part["key"] == key and part["status"] == before
-            else part
+            (
+                {**part, "status": after}
+                if part["key"] == key and part["status"] == before
+                else part
+            )
             for part in parts
         ],
     )

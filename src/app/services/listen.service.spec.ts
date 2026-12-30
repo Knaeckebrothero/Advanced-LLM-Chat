@@ -53,7 +53,7 @@ describe('ListenService', () => {
   });
   const story = (running: boolean, ...scenes: IStoryScene[]): IStory => ({
     conversationId: 'c1', title: 'Theatre', style: 'free', running, scenes, leftOut: '', newMessages: 0, messages: 9,
-    hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: `v${++version}`
+    unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: `v${++version}`
   });
   const create = () => new ListenService(api, { rate: 1, startsPlaying: () => undefined } as any);
   /** The seconds of the file that plays. */

@@ -109,6 +109,10 @@
     color: var(--theme-text-secondary);
   }
 
+  b {
+    font-weight: inherit;
+  }
+
   span {
     display: grid;
     flex: none;
@@ -134,6 +138,21 @@
   .is-done span {
     background: var(--theme-primary);
     color: var(--theme-primary-contrast);
+  }
+
+  // All names don't fit in a line on a phone: only the step it is at has one to see
+  @media (max-width: 480px) {
+    gap: 6px 10px;
+
+    .is-done b,
+    li:not(.is-done) ~ li b {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 }
 

@@ -93,6 +93,7 @@ class Story(BaseModel):
     leftOut: str  # The messages in no scene: "1–3"
     newMessages: int  # Since the chat was cut
     messages: int
+    unjoined: int  # Places where two scenes are still to be joined
     hasVoices: bool  # There is a voice service
     missing: StoryMissing
     seconds: int  # Of what is ready

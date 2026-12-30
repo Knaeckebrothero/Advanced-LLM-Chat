@@ -546,6 +546,9 @@ story_scenes = Table(
     Column("error_detail", Text),
     Column("voice", Boolean, nullable=False, server_default="false"),
     Column("parts", JSONB),  # backend/services/story/voices.py
+    # Its start and the end of the scene before were written without each other: which of them are
+    # still to be fitted ("both", "end" of the one before, "start" of this one), NULL = they fit
+    Column("seam", Text),
 )
 
 # Skills (docs/skills.md): texts that tell an agent how to do one kind of work, written by admins,
