@@ -1227,7 +1227,9 @@
       "tooFew": "That isn't enough for all of them.",
       "refused": "Ready, except for a part of {{titles}}. Without it, the story skips that part.",
       "ready": "Your story is ready: about {{minutes}} min.",
-      "alsoRefused": "A part of {{titles}} was refused."
+      "alsoRefused": "A part of {{titles}} was refused.",
+      "again": "Speaking a line again. You can listen to the story as it is meanwhile.",
+      "againSome": "Speaking {{count}} lines again. You can listen to the story as it is meanwhile."
     },
     "status": {
       "waiting": "Waiting",
@@ -1295,6 +1297,29 @@
       "take": "Go back too",
       "takeAll": "Whole story back"
     },
+    "again": {
+      "line": "Speak again",
+      "lines": "Speak these {{count}} lines again",
+      "price": "about {{credits}} credits",
+      "together": "The line can't be cut out of them.",
+      "speaking": "Being spoken again…",
+      "takes": "Takes",
+      "take": "Take {{number}} of {{count}}",
+      "before": "The take before",
+      "after": "The take after",
+      "refused": "The voice service refused to speak it again. The take before stays.",
+      "failed": "It couldn't be spoken again. The take before stays.",
+      "refusedBefore": "The voice service refused this line before. It takes it with other words or another voice."
+    },
+    "proposal": {
+      "title": "Make these voices?",
+      "scene": "Scene {{scenes}}",
+      "scenes": "Scenes {{scenes}}",
+      "line": "Scene {{scene}}, again:",
+      "seconds": "About {{seconds}} s of audio",
+      "minutes": "About {{minutes}} min of audio",
+      "no": "No"
+    },
     "newer": {
       "scene": "This scene was changed while you edited it. It says this now:",
       "notes": "The notes were changed while you edited them. They say this now:",
@@ -1307,6 +1332,7 @@
       "placeholder": "What should change?",
       "askRefused": "What did the voice service refuse in scene {{number}}, “{{title}}”?",
       "askNotWritten": "Scene {{number}}, “{{title}}”, wasn't written. What can we do?",
+      "askNotAgain": "The voice service refused to speak a line of scene {{number}}, “{{title}}”, again. What can we do?",
       "changed": "Changed:",
       "takenBack": "Taken back:",
       "bringBack": "Bring back",

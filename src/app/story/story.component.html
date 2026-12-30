@@ -165,7 +165,8 @@
 
           <section class="story-scenes" [attr.aria-label]="'story.steps.scenes' | translate">
             @for (scene of story.scenes; track scene.id) {
-              <app-story-scene [story]="story" [scene]="scene" [busy]="busy" [line]="lineOf(scene)" [playing]="isPlaying(scene)"
+              <app-story-scene #card [story]="story" [scene]="scene" [busy]="busy" [line]="lineOf(scene)" [playing]="isPlaying(scene)"
+                (again)="speakAgain(scene, card, $event)"
                 (changed)="changeScene(scene, $event)" (retry)="goOn()" (ask)="ask(scene, $event)"
                 (listen)="startListening(scene, $event)" (pause)="listen.pause()"></app-story-scene>
             }
@@ -186,6 +187,6 @@
 }
 @if (story && !wide && !builderOpen && !listening) {
   <button mat-flat-button color="primary" type="button" class="story-ask" (click)="showBuilder(true)">
-    <mat-icon>forum</mat-icon>{{ 'story.builder.title' | translate }}
+    <mat-icon>{{ story.proposal ? 'mark_unread_chat_alt' : 'forum' }}</mat-icon>{{ (story.proposal ? 'story.proposal.title' : 'story.builder.title') | translate }}
   </button>
 }

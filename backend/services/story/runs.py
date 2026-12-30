@@ -114,6 +114,7 @@ def stop(conversation_id: str) -> None:
     for scene in db.get_story_scenes(conversation_id):
         if scene["voice"]:
             db.update_story_scene(conversation_id, scene["id"], voice=False)
+        unwant_again(conversation_id, scene["id"])
     db.update_story(conversation_id, running=False, voices_too=False)
 
 
@@ -187,7 +188,7 @@ async def _next_step(run: StoryRun) -> bool:
             want_voices(run.conversation_id)
         db.update_story(run.conversation_id, voices_too=False)
         return True
-    if any(scene["voice"] and missing_parts(run, scene) for scene in scenes):
+    if any(missing_parts(run, scene) for scene in scenes):
         run.step = "voices"
         await _make_voices(run, story)
         return True
@@ -547,7 +548,10 @@ async def _join(run: StoryRun, scene_id: int) -> None:
                 script = "\n".join(joined)
                 values["script"] = script
                 values["parts"] = await _parts(
-                    conversation_id, {**old, "script": script}, story["player"]
+                    conversation_id,
+                    {**old, "script": script},
+                    story["player"],
+                    before=old["script"],
                 )
                 if script != old["script"]:
                     # It goes back with the one it was fitted to (versions.py)
@@ -573,7 +577,7 @@ def _earlier(scene: dict) -> Optional[dict]:
     """What Undo goes back to."""
     if not scene["script"]:
         return scene["earlier"]
-    return {"script": scene["script"], "parts": scene["parts"]}
+    return {"script": scene["script"], "parts": voices.calm(scene["parts"])}
 
 
 # =========================================================================
@@ -582,11 +586,15 @@ def _earlier(scene: dict) -> Optional[dict]:
 
 
 async def _parts(
-    conversation_id: str, scene: dict, player: Optional[str]
+    conversation_id: str, scene: dict, player: Optional[str], **more
 ) -> Optional[list[dict]]:
-    """The parts of a scene's script for the voices; None while there is no voice service."""
+    """
+    The parts of a scene's script for the voices; None while there is no voice service.
+
+    :param more: voices.plan_scene()'s.
+    """
     try:
-        planned = await voices.plan_scene(conversation_id, scene, player)
+        planned = await voices.plan_scene(conversation_id, scene, player, **more)
     except SpeechError as e:
         log.info(f"No parts for the story of {conversation_id}: {e}")
         return None
@@ -594,11 +602,16 @@ async def _parts(
 
 
 def _tidy_files(conversation_id: str) -> None:
-    """Delete the audio nothing needs any more, also not to go back."""
-    kept = db.get_story_version_files(conversation_id)
+    """Delete the audio nothing needs any more, also not to go back or to pick another take."""
+    kept, texts = db.get_story_version_files(conversation_id), set()
     for scene in db.get_story_scenes(conversation_id):
         for parts in (scene["parts"], (scene["earlier"] or {}).get("parts")):
             kept |= {part["key"] for part in parts or []}
+            texts |= {voices.text_key(part) for part in parts or []}
+    takes = db.get_story_takes(conversation_id)
+    texts |= {take["text_key"] for take in takes if take["key"] in kept}
+    kept |= {take["key"] for take in takes if take["text_key"] in texts}
+    db.keep_story_takes(conversation_id, kept)
     voices.delete_files(conversation_id, kept)
 
 
@@ -629,17 +642,59 @@ def unwant_voices(conversation_id: str, scene_ids: Iterable[int]) -> None:
         db.update_story_scene(conversation_id, scene_id, voice=False)
 
 
+def unwant_again(
+    conversation_id: str, scene_id: int, line: Optional[int] = None
+) -> None:
+    """Send no more lines of a scene to be spoken again, or not the part with this one."""
+    scene = scene_of(conversation_id, scene_id)
+    parts = (scene or {}).get("parts") or []
+    if any(part.get("again") for part in parts):
+        db.update_story_scene(
+            conversation_id,
+            scene_id,
+            parts=[
+                {**part, "again": False}
+                if line is None or part["first"] <= line <= part["last"]
+                else part
+                for part in parts
+            ],
+        )
+
+
 def missing_parts(run: StoryRun, scene: dict) -> list[dict]:
-    """The parts of a scene that are still to be made in this run."""
+    """The parts of a scene that are still to be made in this run: those it wants, and other takes."""
     if scene["todo"] or not scene["script"]:
         return []
     if scene["parts"] is None:
-        return [{"key": None}]  # Not known yet
-    return [
-        part
-        for part in scene["parts"]
-        if part["status"] in ("none", "failed") and part["key"] not in run.tried
-    ]
+        return [{"key": None}] if scene["voice"] else []  # Not known yet
+    return [part for part in scene["parts"] if _is_wanted(run, scene, part)]
+
+
+def _is_wanted(run: StoryRun, scene: dict, part: dict) -> bool:
+    if part["status"] == "ready":
+        return bool(part.get("again"))
+    return (
+        bool(scene["voice"])
+        and part["status"] in ("none", "failed")
+        and part["key"] not in run.tried
+    )
+
+
+def missing_characters(scenes: Iterable[dict]) -> int:
+    """How much text of these scenes has no voice yet, without what the service refused."""
+    total = 0
+    for scene in scenes:
+        if scene["todo"] or not scene["script"]:
+            continue
+        if scene["parts"] is None:
+            total += len(scene["script"])
+        else:
+            total += sum(
+                part["characters"]
+                for part in scene["parts"]
+                if part["status"] in ("none", "failed")
+            )
+    return total
 
 
 async def _make_voices(run: StoryRun, story: dict) -> None:
@@ -650,7 +705,7 @@ async def _make_voices(run: StoryRun, story: dict) -> None:
     waiting: list[list[int]] = []
     last = None
     for scene in db.get_story_scenes(run.conversation_id):
-        if not (scene["voice"] and missing_parts(run, scene)):
+        if not missing_parts(run, scene):
             last = None
             continue
         if last is None or not scene["goes_on"]:
@@ -660,11 +715,10 @@ async def _make_voices(run: StoryRun, story: dict) -> None:
 
     async def work() -> None:
         while waiting:
-            earlier: dict[str, list[str]] = {}
             for scene_id in waiting.pop(0):
                 run.busy.add(scene_id)
                 try:
-                    await _voice_scene(run, story, scene_id, earlier)
+                    await _voice_scene(run, story, scene_id)
                 finally:
                     run.busy.discard(scene_id)
 
@@ -677,46 +731,54 @@ async def _make_voices(run: StoryRun, story: dict) -> None:
         run.busy.clear()
 
 
-def _scene(conversation_id: str, scene_id: int) -> Optional[dict]:
+def scene_of(conversation_id: str, scene_id: int) -> Optional[dict]:
     scenes = db.get_story_scenes(conversation_id)
     return next((scene for scene in scenes if scene["id"] == scene_id), None)
 
 
-async def _voice_scene(
-    run: StoryRun, story: dict, scene_id: int, earlier: dict[str, list[str]]
-) -> None:
-    """:param earlier: Provider.speak()'s, with what was spoken right before this scene."""
+async def _voice_scene(run: StoryRun, story: dict, scene_id: int) -> None:
     conversation_id = run.conversation_id
-    scene = _scene(conversation_id, scene_id)
-    if scene is None or not scene["script"] or scene["todo"] or not scene["voice"]:
+    before, scene, _ = _around(db.get_story_scenes(conversation_id), scene_id)
+    if scene is None or not missing_parts(run, scene):
         return
+    if not scene["goes_on"]:
+        before = None
     script = scene["script"]
     try:
         provider, _ = voices.provider_of(
             voices.settings(conversation_id, story["player"])
         )
         # The agent's voices may have changed since the script was written
-        planned = await voices.plan_scene(conversation_id, scene, story["player"])
+        # A line that is spoken again leaves the others alone, also if their voice is another one by now
+        missing = any(p.get("status") != "ready" for p in missing_parts(run, scene))
+        look = voices.plan_scene if missing else voices.as_made
+        planned = await look(conversation_id, scene, story["player"])
     except SpeechError as e:
         raise Stopped(e.code, str(e)) from e
-    parts = [part for part, _ in planned]
-    if not db.update_story_scene(
-        conversation_id, scene_id, {"script": script}, parts=parts
-    ):
-        return
-    for part, lines in planned:
-        if part["status"] not in ("none", "failed") or part["key"] in run.tried:
+    if (
+        planned is None
+    ):  # Another voice service by now, which takes the text in other pieces
+        return unwant_again(conversation_id, scene_id)
+    now = scene_of(conversation_id, scene_id)
+    if now is None or now["script"] != script or now["parts"] != scene["parts"]:
+        return  # Changed while the voices were looked up: the next step begins with what it is now
+    db.update_story_scene(
+        conversation_id, scene_id, parts=[part for part, _ in planned]
+    )
+    for index, (part, lines) in enumerate(planned):
+        # What is wanted by now, and not what was wanted at the start: a line can be asked for or be
+        # taken back meanwhile, and the same words twice in a scene are paid once
+        now = scene_of(conversation_id, scene_id)
+        if now is None or now["script"] != script:
+            return
+        wanted = next((p for p in now["parts"] or [] if _is_the_part(p, part)), None)
+        if wanted is None or not _is_wanted(run, now, wanted):
             continue
-        if any(
-            now["key"] == part["key"] and now["status"] == "ready"
-            for now in (_scene(conversation_id, scene_id) or {}).get("parts") or []
-        ):
-            continue  # The same words twice in a scene are paid once
-        made = await voices.make_part(conversation_id, part, lines, provider, earlier)
-        if made["status"] == "refused":
-            voices.remember_refused(conversation_id, made)
+        beside = voices.around(conversation_id, planned, index, before)
+        made = await voices.make_part(conversation_id, wanted, lines, provider, beside)
+        planned[index] = (made, lines)
         # The script may be another one by now: the part counts where it is still in it
-        scene = _scene(conversation_id, scene_id)
+        scene = scene_of(conversation_id, scene_id)
         if scene is None:
             return
         if made["status"] != "ready":
@@ -725,11 +787,9 @@ async def _voice_scene(
             conversation_id,
             scene_id,
             parts=[
-                (
-                    voices.moved(made, old["first"], old["last"])
-                    if old["key"] == part["key"]
-                    else old
-                )
+                voices.moved(made, old["first"], old["last"])
+                if _is_the_part(old, wanted)
+                else old
                 for old in scene["parts"] or []
             ],
         )
@@ -739,8 +799,18 @@ async def _voice_scene(
             run.refused += 1
             if run.refused >= MAX_REFUSED:
                 raise Stopped("refused_often")
-        if scene["script"] != script or not scene["voice"]:
-            return
+
+
+def _is_the_part(one: dict, other: dict) -> bool:
+    """
+    The same text without a voice yet, or with another take of it on its way. The one that plays may
+    be another by now, since the user can pick one meanwhile.
+    """
+    if voices.text_key(one) != voices.text_key(other):
+        return False
+    if other.get("again"):
+        return bool(one.get("again")) and one["status"] == "ready"
+    return one["key"] == other["key"]
 
 
 # =========================================================================
@@ -761,15 +831,15 @@ async def _planned(
         if story is None:
             return None, None
         earlier = scene["earlier"] or {}
-        known = [scene["parts"] or [], earlier.get("parts") or []]
-        if script == earlier.get("script"):
-            known.reverse()
         parts = await _parts(
             conversation_id,
-            {**scene, "script": script, "parts": [*known[0], *known[1]]},
+            {**scene, "script": script},
             story["player"],
+            before=scene["script"],
+            earlier=earlier.get("parts") or [],
+            back=script == earlier.get("script"),
         )
-        now = _scene(conversation_id, scene["id"])
+        now = scene_of(conversation_id, scene["id"])
         if now is None or any(now[c] != scene[c] for c in ("script", "earlier")):
             return None, None
         if now["parts"] == scene["parts"]:
@@ -786,7 +856,7 @@ async def edit_script(
 
     :param change: The version it belongs to (versions.begin()); None for the user on the page.
     """
-    scene = _scene(conversation_id, scene_id)
+    scene = scene_of(conversation_id, scene_id)
     if scene is None:
         return False
     script = script.strip()
@@ -827,7 +897,7 @@ def _keep_edges(conversation_id: str, scene_id: int) -> None:
 
 async def undo(conversation_id: str, scene_id: int) -> bool:
     """Back to the script before the last change, which takes its place: another undo is a redo."""
-    scene = _scene(conversation_id, scene_id)
+    scene = scene_of(conversation_id, scene_id)
     if scene is None or not scene["earlier"]:
         return False
     before = scene["earlier"]
@@ -835,7 +905,7 @@ async def undo(conversation_id: str, scene_id: int) -> bool:
     if scene is None:
         return False
     _keep_edges(conversation_id, scene_id)
-    return db.update_story_scene(
+    done = db.update_story_scene(
         conversation_id,
         scene_id,
         change=db.next_story_change(),
@@ -848,6 +918,8 @@ async def undo(conversation_id: str, scene_id: int) -> bool:
         error_detail=None,
         voice=False,
     )
+    _tidy_files(conversation_id)
+    return done
 
 
 def write_again(
@@ -876,7 +948,7 @@ def write_again(
 
 def leave_out(conversation_id: str, scene_id: int, key: str, left_out: bool) -> bool:
     """Go on without a part the service refused, or take that back."""
-    scene = _scene(conversation_id, scene_id)
+    scene = scene_of(conversation_id, scene_id)
     before, after = ("refused", "left_out") if left_out else ("left_out", "refused")
     parts = (scene or {}).get("parts") or []
     if not any(p["key"] == key and p["status"] == before for p in parts):
@@ -891,6 +963,105 @@ def leave_out(conversation_id: str, scene_id: int, key: str, left_out: bool) -> 
                 else part
             )
             for part in parts
+        ],
+    )
+
+
+async def speak_again(
+    conversation_id: str, scene_id: int, line: int, whole: bool = False
+) -> dict:
+    """
+    Have a line spoken once more with the next start(). It is cut out of its part for that, so that
+    the lines around it stay as they are; the take that is there plays on until the new one is ready.
+
+    :param line: Its number in the script, from 0.
+    :param whole: All that was spoken with it, for a line that can't be cut out.
+    :return: The part that is spoken again.
+    :raises Stopped: 'no_voice' if it has none yet, 'refused' if the service refused this text with
+        this voice, 'whole' if it can't be cut out, 'changed' if the scene was changed at the same
+        moment, 'unavailable' without a voice service.
+    """
+    scene = scene_of(conversation_id, scene_id)
+    parts = (scene or {}).get("parts") or []
+    index = next(
+        (n for n, part in enumerate(parts) if part["first"] <= line <= part["last"]),
+        None,
+    )
+    if index is None or parts[index]["status"] != "ready":
+        raise Stopped("no_voice")
+    part, count = parts[index], parts[index]["last"] - parts[index]["first"] + 1
+    pieces = [part]
+    if count > 1 and not whole:
+        pieces = await voices.split(
+            conversation_id,
+            part,
+            voices.around_line(part, line),
+            voices.sizes(conversation_id, scene["script"]),
+        )
+        if pieces is None:
+            raise Stopped("whole")
+    changed = [*parts[:index], *pieces, *parts[index + 1 :]]
+    try:
+        # With the voices as they are now: one that was refused may speak with another
+        says = await voices.as_made(
+            conversation_id,
+            {**scene, "parts": changed},
+            db.get_story(conversation_id)["player"],
+        )
+    except SpeechError as e:
+        raise Stopped(e.code, str(e)) from e
+    # Nothing awaits from here on
+    now = scene_of(conversation_id, scene_id)
+    if now is None or now["script"] != scene["script"] or now["parts"] != parts:
+        raise Stopped("changed")
+    # Another change may have tidied away what was cut
+    if says is None or not all(
+        voices.audio_path(conversation_id, piece["key"]).is_file() for piece in pieces
+    ):
+        raise Stopped("changed")
+    pieces = [
+        {**piece, "again": True, "error": None}
+        if piece["first"] <= line <= piece["last"]
+        else piece
+        for piece in pieces
+    ]
+    target = next(piece for piece in pieces if piece.get("again"))
+    if voices.is_refused(conversation_id, voices.said(says, target)):
+        _tidy_files(conversation_id)
+        raise Stopped("refused")
+    voices.keep_as_take(conversation_id, target)
+    db.update_story_scene(
+        conversation_id, scene_id, parts=[*parts[:index], *pieces, *parts[index + 1 :]]
+    )
+    _tidy_files(conversation_id)
+    return target
+
+
+def pick_take(conversation_id: str, scene_id: int, key: str, take_key: str) -> bool:
+    """
+    Have another take of a part play. False if one of them isn't there (any more).
+
+    :param key: The one that plays now.
+    """
+    scene = scene_of(conversation_id, scene_id)
+    parts = (scene or {}).get("parts") or []
+    part = next((p for p in parts if p["key"] == key and p["status"] == "ready"), None)
+    take = part and next(
+        (
+            take
+            for take in voices.ready_takes(conversation_id)
+            if take["key"] == take_key and take["text_key"] == voices.text_key(part)
+        ),
+        None,
+    )
+    if not take:
+        return False
+    return db.update_story_scene(
+        conversation_id,
+        scene_id,
+        parts=[
+            {**old, **voices.as_part(take, old["first"])} if old is part else old
+            for old in parts
         ],
     )
 

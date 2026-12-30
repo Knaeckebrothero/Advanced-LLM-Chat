@@ -7,7 +7,7 @@ from typing import Optional
 from backend.database import db
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import parse_script
-from backend.services.story import runs, versions, voices
+from backend.services.story import budget, runs, versions, voices
 from backend.services.story.transcript import Transcript, bounds
 
 WAITING, WRITING, WRITTEN = "waiting", "writing", "written"
@@ -34,11 +34,12 @@ def _status(scene: dict, run: Optional[runs.StoryRun]) -> str:
     busy = run is not None and scene["id"] in run.busy
     if scene["todo"]:
         return WRITING if busy else WAITING
-    if busy and run.step == "voices":  # Else it was changed while a model writes it
-        return VOICING
     parts = scene["parts"]
+    # Also while a line of it is spoken again: it can be heard as it is
     if parts and all(part["status"] in ("ready", "left_out") for part in parts):
         return VOICED
+    if busy and run.step == "voices":  # Else it was changed while a model writes it
+        return VOICING
     if run is not None and scene["voice"] and runs.missing_parts(run, scene):
         return VOICING
     return WRITTEN
@@ -51,7 +52,9 @@ def _scene(
     cast: dict,
     run: Optional[runs.StoryRun],
     following: Optional[dict],
+    takes: dict[str, list[dict]],
 ) -> dict:
+    """:param takes: What was made of each text, by voices.text_key()."""
     first, last = bounds(scene)
     inside = transcript.between(first, last)
     messages = [m for m in transcript.messages if first[0] <= m.id <= last[0]]
@@ -97,6 +100,23 @@ def _scene(
                 "last": part["last"],
                 "status": part["status"],
                 "error": part["error"],
+                "characters": part["characters"],
+                "again": bool(part.get("again")),
+                "cuttable": part["first"] == part["last"] or voices.can_split(part),
+                "takes": [
+                    {"key": take["key"], "duration": take["duration"]}
+                    for take in takes.get(voices.text_key(part), [])
+                ]
+                if part["status"] == "ready"
+                else [],
+                "found": next(  # For the builder
+                    (
+                        take["found"] or []
+                        for take in takes.get(voices.text_key(part), [])
+                        if take["key"] == part["key"]
+                    ),
+                    [],
+                ),
             }
             for part in parts
         ],
@@ -127,8 +147,11 @@ def state(conversation_id: str) -> Optional[dict]:
     own = voices.settings(conversation_id, story["player"])
     cast = voices.cast(own)
     rows = db.get_story_scenes(conversation_id)
+    takes: dict[str, list[dict]] = {}
+    for take in db.get_story_takes(conversation_id):
+        takes.setdefault(take["text_key"], []).append(take)
     scenes = [
-        _scene(row, number, transcript, cast, run, following)
+        _scene(row, number, transcript, cast, run, following, takes)
         for number, (row, following) in enumerate(zip(rows, [*rows[1:], None]), 1)
     ]
     cut_until = story["cut_until"]
@@ -144,7 +167,7 @@ def state(conversation_id: str) -> Optional[dict]:
         provider = voices.provider_of(own)[0]
     except SpeechError:
         provider = None
-    missing = _missing(rows)
+    missing = runs.missing_characters(rows)
     interrupted = story["running"] and run is None
     result = {
         "conversationId": conversation_id,
@@ -171,35 +194,20 @@ def state(conversation_id: str) -> Optional[dict]:
         "hasVoices": provider is not None,
         "missing": {
             "characters": missing,
-            "seconds": round(missing / voices.CHARS_PER_SECOND),
+            "seconds": voices.seconds_of(missing),
             "credits": (
                 round(missing * provider.credits_per_char)
                 if provider and provider.credits_per_char
                 else None
             ),
         },
+        "creditsPerCharacter": provider.credits_per_char if provider else None,
+        "proposal": budget.shown(story, rows, provider),
         "seconds": round(sum(scene["duration"] or 0 for scene in scenes)),
         "changes": versions.changes(conversation_id),
     }
     result["version"] = hashlib.sha256(json.dumps(result).encode()).hexdigest()[:16]
     return result
-
-
-def _missing(rows: list[dict]) -> int:
-    """The characters that have no voice yet, without what the service refused."""
-    total = 0
-    for row in rows:
-        if row["todo"] or not row["script"]:
-            continue
-        if row["parts"] is None:
-            total += len(row["script"])
-        else:
-            total += sum(
-                part["characters"]
-                for part in row["parts"]
-                if part["status"] in ("none", "failed")
-            )
-    return total
 
 
 def source(conversation_id: str, scene_id: int) -> Optional[list[dict]]:

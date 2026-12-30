@@ -9,13 +9,23 @@ export interface IStoryLine {
   start?: number | null;  // The second of the scene's audio it begins at
 }
 
+/** What the voice service once made of a part's text. */
+export interface IStoryTake {
+  key: string;
+  duration?: number | null;
+}
+
 /** What goes to the voice service at once. */
 export interface IStoryPart {
   key: string;
   first: number;  // Its lines, from 0
   last: number;
   status: 'none' | 'ready' | 'failed' | 'refused' | 'left_out';
-  error?: string | null;
+  error?: string | null;  // Also of one that is ready: why there is no other take of it
+  characters: number;
+  again: boolean;  // It is spoken again, and this take plays until then
+  cuttable: boolean;  // Its lines can probably be spoken again one by one
+  takes: IStoryTake[];  // Oldest first; the one with the part's key plays
 }
 
 export type StorySceneStatus = 'waiting' | 'writing' | 'written' | 'voicing' | 'voiced';
@@ -72,6 +82,15 @@ export interface IStoryChange {
   since: IStorySince;
 }
 
+/** Voices the builder wants to have made, for more credits than it may spend without asking. */
+export interface IStoryProposal {
+  id: number;
+  scenes: number[];  // The numbers of the scenes whose missing voices it is about
+  lines: { scene: number; line: number; text: string }[];  // To be spoken again
+  seconds: number;
+  credits?: number | null;
+}
+
 export interface IStory {
   conversationId: string;
   title: string;
@@ -91,6 +110,8 @@ export interface IStory {
   unjoined: number;  // Places where two scenes, written at the same time, are still to be joined
   hasVoices: boolean;  // The server has a voice service
   missing: { characters: number; seconds: number; credits?: number | null };  // The voices that aren't there yet
+  creditsPerCharacter?: number | null;  // About, null if the voice service doesn't count in credits
+  proposal?: IStoryProposal | null;  // Waits for a yes or no
   seconds: number;  // Of what is ready
   changes: IStoryChange[];  // Oldest first
   version: string;
@@ -113,6 +134,14 @@ export interface IStorySceneChange {
   undo?: boolean;
   leaveOut?: string;  // The key of a refused part
   takeBack?: string;
+  take?: { part: string; take: string };  // The keys of the take that plays and of the one that is to
+}
+
+/** A line that is to be spoken once more. */
+export interface IStorySpeakAgain {
+  line: number;  // From 0
+  base: string;  // The scriptVersion it was seen in
+  whole: boolean;  // Everything that was spoken with it
 }
 
 /** A message a scene is from, with the part of it that belongs to the scene. */

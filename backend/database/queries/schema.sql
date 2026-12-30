@@ -441,9 +441,13 @@ CREATE TABLE IF NOT EXISTS stories (
     running BOOLEAN NOT NULL DEFAULT FALSE,    -- it is being made (without a task: the server was restarted)
     error TEXT,                          -- why it stopped, a code the app translates
     error_detail TEXT,
+    agent_spent INTEGER,                 -- credits the builder spent since the user last said yes to a proposal, NULL = none
+    proposal JSONB,                      -- voices the builder wants made and may not without a yes, or what the user said to that
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS agent_spent INTEGER;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS proposal JSONB;
 CREATE TABLE IF NOT EXISTS story_scenes (
     id SERIAL PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,
@@ -496,9 +500,20 @@ CREATE TABLE IF NOT EXISTS story_takes (
     text_key TEXT NOT NULL,              -- the hash of its words and voices
     lines JSONB NOT NULL,                -- the hashes of its lines, to find it in a script
     characters INTEGER NOT NULL,
-    status TEXT NOT NULL,                -- 'refused'
+    status TEXT NOT NULL,                -- 'ready' | 'refused'
+    key TEXT,                            -- of its file, as the key of a part (ready)
+    duration REAL,                       -- seconds
+    starts JSONB,                        -- the second each line begins at, by its place in the text
+    request_id TEXT,                     -- of the voice service, to have the text beside it spoken in the same tone
+    found JSONB,                         -- what is odd about the audio: long silence, a line far too long
     made_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS key TEXT;
+ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS duration REAL;
+ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS starts JSONB;
+ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS request_id TEXT;
+ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS found JSONB;
+CREATE INDEX IF NOT EXISTS idx_story_takes_conversation ON story_takes(conversation_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_story_takes_refused ON story_takes(conversation_id, text_key) WHERE status = 'refused';
 -- What the builder is told with a message of the user, kept with it as message_memory_notes are
 CREATE TABLE IF NOT EXISTS message_story_notes (

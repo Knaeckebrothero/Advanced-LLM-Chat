@@ -204,7 +204,8 @@ export class ListenService {
     const part = this.partOf(sceneId);
     this.currentId = sceneId;
     this.offset = offset;
-    if (part && this.audio) {
+    // Of a scene that says something else by now the file is an old one
+    if (part && this.audio && part.key === this.key(this.current!)) {
       this.audio.currentTime = part.start + offset;
     } else {
       this.audio?.pause();

@@ -125,6 +125,8 @@ TTS_MODEL = os.getenv("TTS_MODEL") or "tts-1"
 TTS_VOICE = os.getenv("TTS_VOICE") or os.getenv("TTS_VOICE_EN") or "alloy"
 # The voices to offer when the server has no list of them, separated by commas
 TTS_VOICES = [v.strip() for v in os.getenv("TTS_VOICES", "").split(",") if v.strip()]
+# Credits a story's builder may spend on voices without asking the user (docs/stories.md)
+STORY_CREDITS_WITHOUT_ASKING = int(os.getenv("STORY_CREDITS_WITHOUT_ASKING") or "1000")
 TTS_TIMEOUT = float(
     os.getenv("TTS_TIMEOUT") or "300"
 )  # One request, for every provider
