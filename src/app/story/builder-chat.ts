@@ -1,4 +1,7 @@
+import { uploadPending } from '../chat-ui/composer-files';
+import { FilePreview } from '../data/objects/file-preview';
 import { Message } from '../data/objects/message';
+import { MessageWithSyncStatus } from '../repositories/message.repository';
 import { AnswerFollower, AnswerFollowerDeps } from '../services/answer-follower';
 
 // How many of the chat's messages are shown, the newest ones
@@ -23,9 +26,7 @@ export class BuilderChat {
         ...deps,
         messageRepository: {
           save: async message => this.put([message])[0],
-          removeLocally: async (_, ids) => {
-            this.messages = this.messages.filter(message => !ids.includes(message.id));
-          }
+          removeLocally: async (_, ids) => this.remove(...ids)
         },
         conversationRepository: {
           recordMessage: async () => undefined,
@@ -44,15 +45,49 @@ export class BuilderChat {
     return true;
   }
 
-  /** @param modelId The story's model, undefined for the conversation's. */
-  async send(text: string, modelId?: number): Promise<void> {
-    const message = Message.createText(
-      { id: Message.localId(), conversationId: this.id, roleName: 'user', time: new Date() }, text);
-    const { id, time } = await this.deps.apiService.sendMessage(message);
-    message.id = id;
-    message.time = new Date(time * 1000);
+  /** Send a message and have it answered. One the server doesn't take stays, marked "Not sent". */
+  async send(text: string, files: FilePreview[] = []): Promise<void> {
+    const api = this.deps.apiService;
+    await uploadPending(files, api);
+    const message: MessageWithSyncStatus = Message.createText(
+      { id: Message.localId(), conversationId: this.id, roleName: 'user', time: new Date() }, text, files);
+    message.syncStatus = 'pending';
     this.put([message]);
-    this.answers.start(this.id, modelId);
+    try {
+      const { id, time } = await api.sendMessage(message);
+      message.id = id;
+      message.time = new Date(time * 1000);
+      message.syncStatus = 'synced';
+    } catch (error) {
+      message.syncStatus = 'failed';
+      throw error;
+    }
+    this.answers.start(this.id);
+  }
+
+  /** A new version of an answer (with modelId: by that model). */
+  regenerate(message: Message, modelId?: number): void {
+    if (this.answers.isStreaming$.value) return;
+    if (message.isLocal) this.remove(message.id);
+    this.answers.start(this.id, modelId, message.isLocal ? undefined : message);
+  }
+
+  async delete(id: number): Promise<void> {
+    if (!this.messages.find(message => message.id === id)?.isLocal) await this.deps.apiService.deleteMessage(this.id, id);
+    this.remove(id);
+  }
+
+  async switchAlternative(id: number, position: number): Promise<void> {
+    this.put([await this.deps.apiService.switchAlternative(this.id, id, position)]);
+  }
+
+  async deleteAlternative(id: number): Promise<void> {
+    this.put([await this.deps.apiService.deleteAlternative(this.id, id)]);
+  }
+
+  async rate(message: Message, rating: number | null): Promise<void> {
+    await this.deps.apiService.rateMessage(message.id, this.id, rating);
+    message.rating = rating;
   }
 
   stop(): void {
@@ -63,6 +98,10 @@ export class BuilderChat {
   close(): void {
     this.closed = true;
     this.answers.leave();
+  }
+
+  private remove(...ids: number[]): void {
+    this.messages = this.messages.filter(message => !ids.includes(message.id));
   }
 
   private put<T extends Message>(messages: T[]): T[] {

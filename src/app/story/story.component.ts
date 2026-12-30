@@ -24,8 +24,10 @@ import { about, errorKey, sceneScript } from './story-text';
 // While something is made, the story is asked for this often; else after this long, for other devices
 const POLL_MS = 2000;
 const REST_MS = 60000;
-// From here on the builder has room beside the story
-const WIDE = '(min-width: 1100px)';
+// From here on the builder has room beside the story, as the side chats have beside a chat
+const WIDE = '(min-width: 769px)';
+// Set on a device whose user closed the builder beside the story
+const BUILDER_CLOSED_KEY = 'storyBuilderClosed';
 
 /** What the button of the bar does. */
 type Main = 'stop' | 'go_on' | 'voices' | 'listen' | 'pause' | null;
@@ -61,7 +63,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   state: 'loading' | 'none' | 'error' | 'ready' = 'loading';
   error = '';
   busy = false;  // A change is on its way
-  builderOpen = false;  // On a phone, where it is a sheet
+  builderOpen = false;  // Beside the story, or on a phone a sheet over it
   wide = false;
   notesOpen = false;
   notesDraft: string | null = null;
@@ -75,7 +77,10 @@ export class StoryComponent implements OnInit, OnDestroy {
   private askedCredits = -1;
   private changes = 0;  // An answer that was on its way during a change is an old one
   private media = window.matchMedia(WIDE);
-  private onMedia = () => this.wide = this.media.matches;
+  private onMedia = () => {
+    this.wide = this.media.matches;
+    this.builderOpen = this.wide && !localStorage.getItem(BUILDER_CLOSED_KEY);
+  };
   private onVisible = () => {
     if (!document.hidden) void this.refresh();
   };
@@ -179,7 +184,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   private schedule(): void {
     this.stopTimer();
     if (!this.conversationId) return;
-    const wait = this.story?.running || this.builder?.answering ? POLL_MS : REST_MS;
+    const wait = this.story?.running || this.builder?.isStreaming ? POLL_MS : REST_MS;
     this.timer = setTimeout(() => {
       if (document.hidden) this.schedule();
       else void this.refresh();
@@ -381,6 +386,14 @@ export class StoryComponent implements OnInit, OnDestroy {
 
   setModel(modelId: number | null): void {
     void this.run(() => this.api.changeStory(this.conversationId, { modelId }));
+  }
+
+  /** Open or close the builder; beside the story it stays so on this device. */
+  showBuilder(open: boolean): void {
+    this.builderOpen = open;
+    if (!this.wide) return;
+    if (open) localStorage.removeItem(BUILDER_CLOSED_KEY);
+    else localStorage.setItem(BUILDER_CLOSED_KEY, '1');
   }
 
   /** Ask the builder about a scene: a key under story.builder. */

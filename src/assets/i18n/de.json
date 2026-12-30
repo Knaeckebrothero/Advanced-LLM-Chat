@@ -1263,33 +1263,15 @@
       "subtitle": "Kennt den Chat und die Geschichte. Sag, was sich ändern soll.",
       "close": "Regie schließen",
       "placeholder": "Was soll sich ändern?",
-      "send": "Senden",
-      "thinking": "Denkt nach…",
-      "helloSoon": "Ich lese noch den Chat. Sobald ich die Szenen habe, kannst du mir sagen, was anders sein soll.",
-      "helloOne": "Ich habe eine Szene gefunden.",
-      "hello": "Ich habe {{count}} Szenen gefunden.",
-      "helloLeftOut": "Die Nachrichten {{messages}} sind in keiner davon, weil sie nicht zur Geschichte gehören.",
-      "helloAsk": "Sag mir, wenn etwas anders sein soll.",
-      "ideaShorter": "Mach „{{title}}“ kürzer",
-      "ideaMerge": "Welche Szenen könnten eine sein?",
-      "ideaReword": "Formuliere die abgelehnten Zeilen um",
-      "ideaNarrate": "Lass den Erzähler darüber hinwegführen",
       "askRefused": "Was hat der Sprachdienst in Szene {{number}}, „{{title}}“, abgelehnt?",
       "askNotWritten": "Szene {{number}}, „{{title}}“, wurde nicht geschrieben. Was können wir tun?",
-      "scenes": "Szene {{scenes}}",
-      "doing": {
-        "read": "Liest die Geschichte",
-        "write": "Schreibt",
-        "edit": "Bearbeitet",
-        "change": "Ändert die Geschichte",
-        "voice": "Erstellt die Stimmen"
-      },
-      "did": {
-        "read": "Geschichte gelesen",
-        "write": "Neu geschrieben",
-        "edit": "Bearbeitet",
-        "change": "Geschichte geändert",
-        "voice": "Stimmen erstellt"
+      "steps": {
+        "read": "Geschichte lesen",
+        "write": "Szenen schreiben",
+        "edit": "Szene bearbeiten",
+        "change": "Geschichte ändern",
+        "voice": "Stimmen erstellen",
+        "result": "Ergebnis: {{title}}"
       }
     }
   }

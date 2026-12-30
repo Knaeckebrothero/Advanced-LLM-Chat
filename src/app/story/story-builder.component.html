@@ -1,74 +1,41 @@
-<header class="builder-bar">
-  <mat-icon aria-hidden="true">forum</mat-icon>
-  <div>
-    <h2>{{ 'story.builder.title' | translate }}</h2>
-    <p>{{ 'story.builder.subtitle' | translate }}</p>
-  </div>
-  <button mat-icon-button type="button" class="builder-close" (click)="closed.emit()"
-    [title]="'story.builder.close' | translate" [attr.aria-label]="'story.builder.close' | translate">
-    <mat-icon>close</mat-icon>
-  </button>
-</header>
+<!-- The side chats' panel (docs/side_chats.md) with the chat of the story's builder in it -->
+<app-panel-edge></app-panel-edge>
+<div class="side-panel">
+  <header class="side-panel__bar">
+    <div class="side-panel__heading side-panel__heading--padded">
+      <h2 class="side-panel__title">{{ 'story.builder.title' | translate }}</h2>
+      <span class="side-panel__subtitle">{{ 'story.builder.subtitle' | translate }}</span>
+    </div>
+    <button mat-icon-button type="button" (click)="closed.emit()"
+      [title]="'story.builder.close' | translate" [attr.aria-label]="'story.builder.close' | translate">
+      <mat-icon>close</mat-icon>
+    </button>
+  </header>
 
-<div class="builder-talk" #talk (scroll)="onScroll()" aria-live="polite">
-  <div class="builder-answer">
-    @for (line of hello; track $index) { <span>{{ line }} </span> }
-  </div>
-  @for (message of messages; track message.id) {
-    <ng-container *ngTemplateOutlet="shown; context: { $implicit: message }"></ng-container>
-  }
-  @if (chat?.answers?.streamingMessage$ | async; as writing) {
-    <ng-container *ngTemplateOutlet="shown; context: { $implicit: writing }"></ng-container>
-    @if (!writing.content.content && !done(writing).length) {
-      <p class="builder-thinking" role="status"><mat-spinner diameter="16" strokeWidth="2"></mat-spinner>{{ 'story.builder.thinking' | translate }}</p>
+  <div class="side-panel__body" #talk (scroll)="onScroll()">
+    <div class="side-panel__messages">
+      @for (message of messages; track message.id; let last = $last) {
+        <app-chat-ui-message [message]="message" [isLastAiMessage]="last"></app-chat-ui-message>
+      }
+      @if (chat?.answers?.streamingMessage$ | async; as writing) {
+        <app-chat-ui-message class="streaming-message" [message]="writing" [isLastAiMessage]="true"></app-chat-ui-message>
+      }
+    </div>
+    @if (error) {
+      <p class="builder-error" role="alert">{{ 'story.failed' | translate: { error } }}</p>
     }
-  }
-  @if (error) {
-    <p class="builder-error" role="alert">{{ 'story.failed' | translate: { error } }}</p>
-  }
+  </div>
+
+  <footer class="side-panel__composer">
+    @if (transcribing) {
+      <p class="side-panel__transcribing" role="status">{{ 'sideChat.transcribing' | translate }}</p>
+    }
+    <app-chat-ui-inputfield [ownDrops]="true" placeholderKey="story.builder.placeholder" [externalFiles]="pendingFiles"
+      [isMobile]="uiState.isMobile" [isStreaming]="isStreaming" (messageSent)="onMessageSent($event)"
+      (filesSelected)="onFilesSelected($event)" (stopRequested)="chat?.stop()">
+      @if (chat) {
+        <app-model-picker composerTools [source]="this"></app-model-picker>
+      }
+    </app-chat-ui-inputfield>
+  </footer>
 </div>
-
-<ng-template #shown let-message>
-  @if (message.roleName === 'user') {
-    <div class="builder-mine">{{ words(message) }}</div>
-  } @else {
-    <div class="builder-answer">
-      @for (entry of done(message); track entry.id) {
-        <span class="builder-did">
-          @if (entry.running) { <mat-spinner diameter="14" strokeWidth="2"></mat-spinner> } @else { <mat-icon aria-hidden="true">check</mat-icon> }
-          {{ entry.text }}
-        </span>
-      }
-      @if (words(message)) {
-        <markdown [data]="words(message)"></markdown>
-      }
-      @if (failure(message) !== null) {
-        <p class="builder-error">{{ 'story.failed' | translate: { error: failure(message) } }}</p>
-      }
-    </div>
-  }
-</ng-template>
-
-<footer class="builder-composer">
-  @if (ideas.length) {
-    <div class="builder-ideas">
-      @for (idea of ideas; track idea) {
-        <button type="button" (click)="send(idea)">{{ idea }}</button>
-      }
-    </div>
-  }
-  <form (ngSubmit)="send()">
-    <textarea name="text" rows="1" [(ngModel)]="text" (keydown)="onKey($event)"
-      [placeholder]="'story.builder.placeholder' | translate" [attr.aria-label]="'story.builder.placeholder' | translate"></textarea>
-    @if (answering) {
-      <button mat-icon-button type="button" class="builder-send" (click)="chat?.stop()" [title]="'story.stop' | translate" [attr.aria-label]="'story.stop' | translate">
-        <mat-icon>stop</mat-icon>
-      </button>
-    } @else {
-      <button mat-icon-button type="submit" class="builder-send" [disabled]="!text.trim() || sending"
-        [title]="'story.builder.send' | translate" [attr.aria-label]="'story.builder.send' | translate">
-        <mat-icon>arrow_upward</mat-icon>
-      </button>
-    }
-  </form>
-</footer>

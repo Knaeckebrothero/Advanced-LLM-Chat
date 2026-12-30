@@ -31,7 +31,7 @@ import { IApiConversationCreate, IApiConversationUpdate, IConversationFile } fro
 import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/models/conversation.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
 import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
-import { IStory, IStorySceneChange, IStorySource, IStoryStart } from '../data/models/story.model';
+import { IStory, IStoryBuilder, IStorySceneChange, IStorySource, IStoryStart } from '../data/models/story.model';
 import {
   IKBFile,
   IKBMemory,
@@ -831,12 +831,11 @@ export class ApiService {
     return left ?? null;
   }
 
-  /** The id of the chat with the story's builder. */
-  async getStoryBuilder(conversationId: string): Promise<string> {
-    const builder = await lastValueFrom(
-      this.http.post<{ conversationId: string }>(this.storyUrl(conversationId, '/builder'), {}, this.getHttpOptions())
+  /** The chat with the story's builder. */
+  async getStoryBuilder(conversationId: string): Promise<IStoryBuilder> {
+    return lastValueFrom(
+      this.http.post<IStoryBuilder>(this.storyUrl(conversationId, '/builder'), {}, this.getHttpOptions())
     );
-    return builder.conversationId;
   }
 
   private storyUrl(conversationId: string, path = ''): string {
