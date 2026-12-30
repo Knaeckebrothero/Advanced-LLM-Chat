@@ -53,6 +53,9 @@ class StoryScene(BaseModel):
     title: str
     place: str
     happens: str
+    goesOn: (
+        bool  # Straight on from the scene before, for the listener it is the same one
+    )
     firstMessage: Optional[int] = None  # Numbers of messages in the chat, from 1
     lastMessage: Optional[int] = None
     status: str  # waiting, writing, written, voicing, voiced
@@ -316,10 +319,12 @@ async def get_source(conversation_id: str, scene_id: int, user: dict = Depends(_
 @router.get("/scene/{scene_id}/audio")
 async def get_audio(conversation_id: str, scene_id: int, user: dict = Depends(_owned)):
     """What is ready of a scene, an MP3 in the format that can be joined (audio.standard())."""
-    scene = next(
-        (s for s in db.get_story_scenes(conversation_id) if s["id"] == scene_id), None
-    )
-    sound = await voices.scene_audio(conversation_id, scene) if scene else b""
+    sound = b""
+    scenes = db.get_story_scenes(conversation_id)
+    for scene, following in zip(scenes, [*scenes[1:], None]):
+        if scene["id"] == scene_id:
+            pause = voices.pause_after(following)
+            sound = await voices.scene_audio(conversation_id, scene, pause)
     if not sound:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="No audio for this scene"

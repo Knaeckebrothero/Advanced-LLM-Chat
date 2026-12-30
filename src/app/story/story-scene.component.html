@@ -4,7 +4,7 @@
       <span class="scene-number">{{ scene.number }}</span>
       <span class="scene-name">
         <strong>{{ scene.title }}</strong>
-        <span class="scene-place">{{ scene.place }}@if (scene.firstMessage) { · {{ (scene.firstMessage === scene.lastMessage ? 'story.message' : 'story.messages') | translate: { messages } }}}</span>
+        <span class="scene-place">{{ scene.place }}@if (scene.goesOn) { · {{ 'story.goesOn' | translate }}}@if (scene.firstMessage) { · {{ (scene.firstMessage === scene.lastMessage ? 'story.message' : 'story.messages') | translate: { messages } }}}</span>
       </span>
       <span class="scene-status" [class.scene-status--ready]="!status">
         @if (playing) {

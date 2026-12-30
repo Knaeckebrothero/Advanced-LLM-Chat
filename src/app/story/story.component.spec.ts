@@ -12,7 +12,7 @@ describe('StoryComponent', () => {
   let listen: any;
 
   const scene = (id: number, status: IStoryScene['status'], more: Partial<IStoryScene> = {}): IStoryScene => ({
-    id, number: id, title: `Scene ${id}`, place: '', happens: '', status, script: status === 'waiting' ? null : 'Ann: Hi.',
+    id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status, script: status === 'waiting' ? null : 'Ann: Hi.',
     lines: [], parts: [], duration: status === 'voiced' ? 10 : null, characters: 7, audio: '', canUndo: false,
     chatChanged: false, gone: false, ...more
   });

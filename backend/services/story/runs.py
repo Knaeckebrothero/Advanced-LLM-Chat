@@ -613,21 +613,30 @@ def missing_parts(run: StoryRun, scene: dict) -> list[dict]:
 
 
 async def _make_voices(run: StoryRun, story: dict) -> None:
-    """The missing voices, scene after scene and a few scenes at once."""
-    waiting = [
-        scene["id"]
-        for scene in db.get_story_scenes(run.conversation_id)
-        if scene["voice"] and missing_parts(run, scene)
-    ]
+    """
+    The missing voices, a few scenes at once. Scenes that go straight on from each other are spoken
+    one after the other, so that the tone goes on as well.
+    """
+    waiting: list[list[int]] = []
+    last = None
+    for scene in db.get_story_scenes(run.conversation_id):
+        if not (scene["voice"] and missing_parts(run, scene)):
+            last = None
+            continue
+        if last is None or not scene["goes_on"]:
+            last = []
+            waiting.append(last)
+        last.append(scene["id"])
 
     async def work() -> None:
         while waiting:
-            scene_id = waiting.pop(0)
-            run.busy.add(scene_id)
-            try:
-                await _voice_scene(run, story, scene_id)
-            finally:
-                run.busy.discard(scene_id)
+            earlier: dict[str, list[str]] = {}
+            for scene_id in waiting.pop(0):
+                run.busy.add(scene_id)
+                try:
+                    await _voice_scene(run, story, scene_id, earlier)
+                finally:
+                    run.busy.discard(scene_id)
 
     workers = [asyncio.create_task(work()) for _ in range(VOICES_AT_ONCE)]
     try:
@@ -643,7 +652,10 @@ def _scene(conversation_id: str, scene_id: int) -> Optional[dict]:
     return next((scene for scene in scenes if scene["id"] == scene_id), None)
 
 
-async def _voice_scene(run: StoryRun, story: dict, scene_id: int) -> None:
+async def _voice_scene(
+    run: StoryRun, story: dict, scene_id: int, earlier: dict[str, list[str]]
+) -> None:
+    """:param earlier: Provider.speak()'s, with what was spoken right before this scene."""
     conversation_id = run.conversation_id
     scene = _scene(conversation_id, scene_id)
     if scene is None or not scene["script"] or scene["todo"]:
@@ -662,7 +674,6 @@ async def _voice_scene(run: StoryRun, story: dict, scene_id: int) -> None:
         conversation_id, scene_id, {"script": script}, parts=parts
     ):
         return
-    earlier: dict[str, list[str]] = {}
     for part, lines in planned:
         if part["status"] not in ("none", "failed") or part["key"] in run.tried:
             continue
@@ -798,7 +809,8 @@ def leave_out(conversation_id: str, scene_id: int, key: str, left_out: bool) -> 
 def set_cut(conversation_id: str, cuts: list[prompts.SceneCut]) -> list[int]:
     """
     A new list of scenes. A scene with the same bounds stays as it is but for its title, place and
-    sentence; every other one is written with the next start().
+    sentence; every other one is written with the next start(). One that now goes straight on from
+    the scene before, or no longer does, is joined with it anew.
 
     :return: The numbers (from 1) of the scenes that have to be written.
     """
@@ -806,7 +818,13 @@ def set_cut(conversation_id: str, cuts: list[prompts.SceneCut]) -> list[int]:
     rows, new = [], []
     for number, cut in enumerate(cuts, 1):
         same = old.pop((cut.first, cut.last), None)
-        rows.append({**cut.columns(), **({"id": same["id"]} if same else {})})
+        row = cut.columns()
+        if same:
+            row["id"] = same["id"]
+            goes_on = row.get("goes_on", same["goes_on"])
+            if number > 1 and bool(goes_on) != bool(same["goes_on"]):
+                row["seam"] = "both"
+        rows.append(row)
         if same is None or same["todo"]:
             new.append(number)
     db.set_story_scenes(conversation_id, rows)
