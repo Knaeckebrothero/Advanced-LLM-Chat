@@ -7,12 +7,14 @@ list the voices for the Agents page.
 """
 
 import logging
+from functools import partial
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from backend.api.messages import ask_after_message
 from backend.database import db
 from backend.security.auth import (
     get_current_user,
@@ -21,6 +23,7 @@ from backend.security.auth import (
 )
 from backend.security.guest_limits import count_guest_request
 from backend.security.logging import crud_logger
+from backend.services.hidden_content import family_mode
 from backend.services.speech import providers, runs
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import DEFAULT_PROMPTS, FORMATS
@@ -131,6 +134,7 @@ async def start_speech(
     request: Request,
     body: SpeechStart = Body(default=SpeechStart()),
     current_user: dict = Depends(get_current_user),
+    hide: bool = Depends(family_mode),
 ):
     """
     Make the speech of a message and return at once. If it is there or being made, only its
@@ -143,7 +147,13 @@ async def start_speech(
             status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
         )
     try:
-        plan = runs.plan(message, conversation_id, current_user, body.again)
+        plan = runs.plan(
+            message,
+            conversation_id,
+            current_user,
+            body.again,
+            partial(ask_after_message, current_user, conversation_id, message, hide),
+        )
         if isinstance(plan, dict):
             return plan
         # Only new speech costs something

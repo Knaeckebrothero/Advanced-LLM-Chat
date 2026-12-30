@@ -108,6 +108,12 @@
               [attr.aria-label]="'speech.agent.removeCharacter' | translate" [title]="'speech.agent.removeCharacter' | translate">
         <mat-icon>remove_circle_outline</mat-icon>
       </button>
+      <mat-form-field appearance="outline" class="cast-manner">
+        <mat-label>{{ 'speech.agent.manner' | translate }}</mat-label>
+        <textarea matInput cdkTextareaAutosize maxlength="300" [value]="member.manner"
+                  [placeholder]="'speech.agent.mannerExample' | translate"
+                  (input)="setCharacter(i, { manner: $any($event.target).value })"></textarea>
+      </mat-form-field>
     </div>
   }
   <div class="variables-actions">

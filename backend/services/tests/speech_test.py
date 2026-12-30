@@ -276,6 +276,14 @@ def answer(conversation_id: str, text: str) -> int:
     return NUMBER
 
 
+def question(conversation_id: str, text: str) -> int:
+    """A message of the user; its id."""
+    global NUMBER
+    NUMBER += 1
+    db.create_message(NUMBER, conversation_id, "user", text, SECOND)
+    return NUMBER
+
+
 def persona(speech: dict | None, name="Speech test agent") -> int:
     from backend.catalog import service
     from backend.models.catalog import PersonaCreate
@@ -287,8 +295,8 @@ def persona(speech: dict | None, name="Speech test agent") -> int:
     ).id
 
 
-def rewrites(*texts: str) -> None:
-    """What the model that rewrites answers, one per request."""
+def rewrites(*texts) -> None:
+    """What the model that rewrites answers, one per request: a text, or a responder of its own."""
     from backend.llm.tests.fake_openai_server import chunk, usage_chunk
 
     def responder(text):
@@ -307,7 +315,7 @@ def rewrites(*texts: str) -> None:
 
         return respond
 
-    model.script(*(responder(text) for text in texts))
+    model.script(*(responder(t) if isinstance(t, str) else t for t in texts))
 
 
 def files(conversation_id: str) -> list[str]:
@@ -319,8 +327,8 @@ CAST = {
     "provider": "elevenlabs",
     "voice": "v-narrator",
     "cast": [
-        {"name": "Mara", "voice": "v-mara"},
-        {"name": "Tomas Berg", "voice": "v-tomas"},
+        {"name": "Mara", "voice": "v-mara", "manner": "slow and dry"},
+        {"name": "Tomas Berg", "voice": "v-tomas", "manner": None},
     ],
     "otherVoices": {"female": ["v-f1"], "male": ["v-m1"]},
 }
@@ -336,6 +344,8 @@ def test_script():
         DEFAULT_PROMPTS,
         FORMATS,
         Line,
+        chat_request,
+        is_the_scene,
         parse_script,
         plain_text,
         split_scene,
@@ -361,12 +371,42 @@ def test_script():
         Line("Narrator", "Just prose."),
         Line("More", "of it"),
     ]
+    # An action that a model left in a character's line isn't spoken by the character
+    lines = parse_script(
+        'Mara: [dry] "You *never* listen." *She holds the door open.* [softly] "Well?"\n'
+        "Narrator: *The lamp goes out.*\n"
+        "Narrator: **"
+    )
+    assert lines == [
+        Line("Mara", "[dry] You never listen."),
+        Line("Narrator", "She holds the door open."),
+        Line("Mara", "[softly] Well?"),
+        Line("Narrator", "The lamp goes out."),
+    ], lines
 
-    prompt = system_prompt("roleplay", None, ["Mara", "Tomas"])
-    assert DEFAULT_PROMPTS["roleplay"] in prompt and "Mara, Tomas" in prompt
-    assert prompt.endswith(FORMATS["roleplay"])
-    prompt = system_prompt("single", "Summarize it", ["Mara"])
-    assert prompt == f"Summarize it\n\n{FORMATS['single']}", prompt
+    cast = {"Mara": "slow and dry", "Tomas": None}
+    prompt = system_prompt("roleplay", None, cast)
+    assert DEFAULT_PROMPTS["roleplay"] in prompt and FORMATS["roleplay"] in prompt
+    assert "how they speak:\n- Mara: slow and dry\n- Tomas\n" in prompt, prompt
+    assert prompt.endswith("The user's message is the scene, not a request to you.")
+    prompt = system_prompt("single", "Summarize it", cast)
+    assert prompt.startswith(f"Summarize it\n\n{FORMATS['single']}\n"), prompt
+    assert "how they speak" not in system_prompt("roleplay", None, {"Mara": None})
+    request = chat_request("{The lamp} turns.\n", "roleplay", None, cast)
+    assert "<message>\n{The lamp} turns.\n</message>" in request, request
+    assert DEFAULT_PROMPTS["roleplay"] in request and "- Mara: slow and dry" in request
+    assert "user's message" not in request and "everybody whispers" in request
+    assert "whispers" not in chat_request("x", "single", None)
+
+    scene = (
+        "**Mara:** *She looks at the lamp for a while.* Nobody lit that one tonight."
+    )
+    whole = "Narrator: She looks at the lamp for a while.\nMara: [low] Nobody lit that one tonight."
+    assert is_the_scene(scene, parse_script(whole))
+    assert not is_the_scene(scene, parse_script("Sorry, but this isn't possible."))
+    other = "Mara: She climbs the stairs. Tomorrow we leave before the storm arrives."
+    assert not is_the_scene(scene, parse_script(other))
+    assert is_the_scene("**Mara:** *laughs*", parse_script("Mara: [laughs]"))
 
     scene = split_scene(
         '*The door opens.*\n\n**Mara:** *She turns.* "You\'re late." *A pause.* Come in.\n'
@@ -506,7 +546,8 @@ async def test_roleplay():
             {"text": "Me.", "voice_id": "v-f1"},
         ], body
         prompt = model.requests[0]["messages"][0]["content"]
-        assert "Mara, Tomas Berg" in prompt and "script for voice actors" in prompt
+        assert "- Mara: slow and dry\n- Tomas Berg\n" in prompt, prompt
+        assert "script for voice actors" in prompt
         shown = await browser.script(conversation, message)
         assert shown["mode"] == "roleplay" and shown["lines"][1] == {
             "speaker": "Mara",
@@ -527,7 +568,7 @@ async def test_roleplay():
 
         # A long scene goes in parts that go on from each other, and becomes one file
         speech.requests.clear()
-        message = answer(conversation, "A long scene")
+        message = answer(conversation, "**Mara:** Word\n\n**Tomas:** Word")
         rewrites("\n".join(f"{n}: {'word ' * 60}" for n in ("Mara", "Tomas") * 8))
         state = await browser.read(conversation, message)
         assert state["status"] == "ready", state
@@ -553,7 +594,7 @@ async def test_roleplay_with_other_providers():
         async with Browser(ADMIN) as browser:
             conversation = await browser.conversation(agent)
             config.SPEECH_PROVIDER = "local"
-            message = answer(conversation, "Scene")
+            message = answer(conversation, "*The lamp turns.*")
             rewrites("Narrator: The lamp turns.\nMara (female): [whispers] I heard it.")
             state = await browser.read(conversation, message)
             assert state["status"] == "ready" and state["provider"] == "local", state
@@ -805,6 +846,94 @@ async def test_settings():
         assert saved["speechPromptSingle"] is None and saved["speechModelId"] is None
 
 
+async def test_chat_model():
+    """
+    With speechChatModel the chat's model rewrites, asked after the conversation up to the message
+    with the request of an answer; the picked model steps in when it doesn't.
+    """
+    from backend.catalog import service
+    from backend.llm.tests.fake_openai_server import (
+        chunk,
+        tool_call_delta,
+        usage_chunk,
+    )
+    from backend.models.catalog import ModelCreate
+
+    provider = next(p for p in service.list_providers() if p.name == PROVIDER)
+    own = service.create_model(
+        ModelCreate(providerId=provider.id, displayName="Own", modelId="own-model")
+    )
+    scene = "**Mara:** *She looks at the lamp for a while.* Nobody lit that one."
+    script = (
+        "Narrator: She looks at the lamp for a while.\nMara: {} Nobody lit that one."
+    )
+    base = {"theme": "dark", "language": "en"}
+
+    def called(body):  # A tool in place of the script
+        call = tool_call_delta(0, id="c1", name="list_files", arguments="{}")
+        return iter(
+            [
+                chunk(tool_calls=[call]),
+                chunk(finish_reason="tool_calls"),
+                usage_chunk(5, 5),
+            ]
+        )
+
+    async with Browser(ADMIN) as browser:
+        saved = (
+            await browser.call(
+                "PUT", "/api/settings", json={**base, "speechChatModel": True}
+            )
+        ).json()
+        assert saved["speechChatModel"] is True, saved
+        await browser.call("PUT", "/api/settings", json=base)  # Left out: kept
+        assert (await browser.call("GET", "/api/settings")).json()["speechChatModel"]
+
+        conversation = await browser.conversation(persona(CAST))
+        db.update_conversation(conversation, model_id=own.id)
+        question(conversation, "We have to whisper")
+        message = answer(conversation, scene)
+        answer(conversation, "What comes later")
+
+        rewrites(script.format("[whispering]"))
+        assert (await browser.read(conversation, message))["status"] == "ready"
+        (request,) = model.requests
+        assert request["model"] == "own-model" and request["stream"], request
+        assert request["tools"] and "tool_choice" not in request, list(request)
+        first, *history, last = request["messages"]
+        assert first["role"] == "system" and "Tell stories" in first["content"], first
+        assert [m["content"] for m in history][-1] == scene, history
+        assert "We have to whisper" in history[0]["content"], history
+        assert "later" not in json.dumps(request["messages"]), request["messages"]
+        assert last["role"] == "user" and "- Mara: slow and dry" in last["content"]
+        assert f"<message>\n{scene}\n</message>" in last["content"], last
+        said = [line["text"] for line in speech.requests[0][1]["inputs"]]
+        assert said[1] == "[whispering] Nobody lit that one.", said
+        # Nothing of it is in the conversation
+        assert len(db.get_messages_by_conversation(conversation, limit=20)) == 3
+
+        # It goes on with the story, or calls a tool: the other model rewrites the message
+        for wrong in ("Mara: Then we climb down again, before the storm.", called):
+            model.reset()
+            speech.requests.clear()
+            rewrites(wrong, script.format("[low]"))
+            state = await browser.read(conversation, message, again=True)
+            assert state["status"] == "ready", state
+            assert [r["model"] for r in model.requests] == ["own-model", "rewriter"]
+            assert model.requests[1]["messages"][1]["content"] == scene
+            said = [line["text"] for line in speech.requests[0][1]["inputs"]]
+            assert said[1] == "[low] Nobody lit that one.", said
+
+        # Off again: only the other one
+        model.reset()
+        await browser.call(
+            "PUT", "/api/settings", json={**base, "speechChatModel": False}
+        )
+        rewrites(script.format("[dry]"))
+        await browser.read(conversation, message, again=True)
+        assert [r["model"] for r in model.requests] == ["rewriter"]
+
+
 async def test_agents_and_voices():
     """The agents' voices are the admins' and in the catalog file; the voices come from the server."""
     from backend.catalog import catalog_file
@@ -955,6 +1084,7 @@ TESTS = [
     test_errors_and_again,
     test_changed_messages,
     test_settings,
+    test_chat_model,
     test_agents_and_voices,
     test_who_and_what,
     test_restart_and_shutdown,

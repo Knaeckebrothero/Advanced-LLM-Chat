@@ -299,6 +299,9 @@ user_settings = Table(
     Column("speech_prompt_single", Text),
     Column("speech_prompt_roleplay", Text),
     Column("speech_model_id", Integer),  # llm_models.id, NULL = the auxiliary model
+    Column(
+        "speech_chat_model", Boolean
+    ),  # The chat's own model rewrites first, NULL = no
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )
 

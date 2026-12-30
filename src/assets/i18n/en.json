@@ -417,7 +417,7 @@
         "price": "{{input}} / {{output}} per 1M tokens",
         "priceCached": "{{input}} ({{cached}} cached) / {{output}} per 1M tokens",
         "auxiliary": "Auxiliary",
-        "auxiliaryHint": "Used for chat titles and speech preprocessing",
+        "auxiliaryHint": "Writes the chats' titles and prepares messages for reading aloud",
         "test": "Test",
         "testOk": "Answered in {{ms}} ms",
         "testFailed": "Failed",
@@ -446,7 +446,9 @@
         "notesHint": "Smoke test results, quirks",
         "deleteTitle": "Delete {{name}}?",
         "deleteMessage": "Chats that use this model switch to the default model. Answers it wrote keep its name.",
-        "groupEmpty": "No models yet. Fetch them from the provider or add one by hand."
+        "groupEmpty": "No models yet. Fetch them from the provider or add one by hand.",
+        "auxiliaryNone": "The server's default",
+        "auxiliaryNoneHint": "The model in the server's settings, if there is one"
       },
       "personas": {
         "title": "Agents",
@@ -1084,7 +1086,7 @@
       "sampleFailed": "The sample couldn't be played: {{error}}",
       "noActing": "{{name}} reads every character with its own voice but doesn't act out laughs, sighs or whispers. ElevenLabs does.",
       "cast": "Characters",
-      "castHint": "Write the names as they appear in the chat.",
+      "castHint": "Write the names as they appear in the chat. How somebody speaks helps with the acting.",
       "character": "Name",
       "addCharacter": "Add character",
       "removeCharacter": "Remove character",
@@ -1093,7 +1095,9 @@
       "female": "Female voices",
       "male": "Male voices",
       "stopSample": "Stop the sample",
-      "sampleLoading": "Loading the sample"
+      "sampleLoading": "Loading the sample",
+      "manner": "How they speak",
+      "mannerExample": "e.g. slow and warm, teasing"
     },
     "settings": {
       "title": "Read aloud",
@@ -1103,7 +1107,10 @@
       "model": "Model for reading aloud",
       "auxiliary": "Auxiliary model",
       "auxiliaryHint": "The model that also writes the chats' titles",
-      "modelHint": "Rewrites a message before it is spoken."
+      "modelHint": "It gets only the message that is read.",
+      "fixedModel": "Always the same",
+      "chatModel": "The chat's model",
+      "chatModelHint": "It knows the whole chat, so it can tell how a line is meant. If it can't do it, the model below does."
     }
   }
 }

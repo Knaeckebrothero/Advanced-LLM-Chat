@@ -81,6 +81,10 @@ export class SettingsComponent {
     { value: 'single', icon: 'record_voice_over', label: 'speech.modes.single' },
     { value: 'roleplay', icon: 'theater_comedy', label: 'speech.modes.roleplay' },
   ];
+  readonly speechModelOptions: { value: boolean; icon: string; label: string }[] = [
+    { value: false, icon: 'push_pin', label: 'speech.settings.fixedModel' },
+    { value: true, icon: 'forum', label: 'speech.settings.chatModel' },
+  ];
   importing = false;
   importedCount = 0;
   importErrors: string[] = [];
@@ -143,6 +147,11 @@ export class SettingsComponent {
   /** The model that rewrites a message before it is read aloud; null = the auxiliary model. */
   updateSpeechModel(speechModelId: number | null): void {
     this.settingsState.updateSettings({ speechModelId });
+  }
+
+  /** Whether the chat's own model rewrites, which knows the whole chat; the other one steps in when it can't. */
+  updateSpeechChatModel(speechChatModel: boolean): void {
+    this.settingsState.updateSettings({ speechChatModel });
   }
 
   /** A speech model that is gone from the catalog counts as the auxiliary model. */

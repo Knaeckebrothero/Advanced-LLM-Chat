@@ -3,7 +3,7 @@ LLM runtime: clients, agent loop and tools on the official openai and anthropic 
 """
 
 from .types import ModelConfig, Usage, model_from_env
-from .agent_loop import complete, run_agent
+from .agent_loop import ask_in_chat, complete, run_agent
 from .client import ModelConfigError, create_client, get_client
 from .prompts import (
     build_system_prompt,
@@ -27,6 +27,7 @@ __all__ = [
     "Usage",
     "model_from_env",
     "run_agent",
+    "ask_in_chat",
     "complete",
     "create_client",
     "get_client",

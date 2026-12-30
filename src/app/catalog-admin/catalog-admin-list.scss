@@ -60,6 +60,37 @@
   }
 }
 
+// The model of the background tasks, above the list of all models
+.auxiliary-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  gap: 8px 16px;
+  align-items: center;
+  margin-bottom: 24px;
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 2px 0 0;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: var(--theme-text-secondary);
+  }
+
+  app-model-select {
+    display: flex;
+    min-width: 0;
+  }
+
+  @media (max-width: 600px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .item-list {
   display: flex;
   flex-direction: column;

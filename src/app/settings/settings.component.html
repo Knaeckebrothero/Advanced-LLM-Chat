@@ -216,6 +216,18 @@
         <ng-container *ngIf="(models$ | async) as models">
           <div class="setting-option" *ngIf="models.length > 0">
             <label id="speech-model-label">{{ 'speech.settings.model' | translate }}</label>
+            <div class="options-group" role="group" aria-labelledby="speech-model-label">
+              <button *ngFor="let option of speechModelOptions" type="button" class="option-button"
+                      [class.active]="!!settings.speechChatModel === option.value"
+                      [attr.aria-pressed]="!!settings.speechChatModel === option.value"
+                      (click)="updateSpeechChatModel(option.value)">
+                <mat-icon aria-hidden="true">{{ option.icon }}</mat-icon>
+                <span>{{ option.label | translate }}</span>
+              </button>
+            </div>
+            <p class="setting-hint speech-model-hint">
+              {{ (settings.speechChatModel ? 'speech.settings.chatModelHint' : 'speech.settings.modelHint') | translate }}
+            </p>
             <app-model-select
               class="default-model-select"
               variant="field"
@@ -225,7 +237,6 @@
               [automaticHint]="'speech.settings.auxiliaryHint' | translate"
               (selectedChange)="updateSpeechModel($event)">
             </app-model-select>
-            <p class="setting-hint">{{ 'speech.settings.modelHint' | translate }}</p>
           </div>
         </ng-container>
       </ng-container>

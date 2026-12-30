@@ -178,6 +178,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
     speech_prompt_single TEXT,               -- rewrites a message read with one voice, NULL = the default (docs/read_aloud.md)
     speech_prompt_roleplay TEXT,             -- the same for roleplay, NULL = the default
     speech_model_id INTEGER,                 -- llm_models.id that rewrites, NULL = the auxiliary model
+    speech_chat_model BOOLEAN,               -- the chat's own model rewrites first, with the whole chat, NULL = no
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -404,6 +405,7 @@ ALTER TABLE personas ADD COLUMN IF NOT EXISTS speech JSONB;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_prompt_single TEXT;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_prompt_roleplay TEXT;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_model_id INTEGER;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS speech_chat_model BOOLEAN;
 
 -- name: create_message_speech_table
 -- The speech of messages (docs/read_aloud.md), made by a task of its own. The audio is a file in FILES_DIR
