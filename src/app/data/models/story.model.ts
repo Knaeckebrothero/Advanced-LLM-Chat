@@ -49,13 +49,14 @@ export interface IStory {
   player?: string | null;
   notes?: string | null;
   running: boolean;
-  step?: 'cut' | 'notes' | 'write' | 'voices' | null;
+  step?: 'cut' | 'notes' | 'write' | 'join' | 'voices' | null;
   error?: string | null;
   errorDetail?: string | null;
   scenes: IStoryScene[];
   leftOut: string;  // The messages in no scene: "1–3"
   newMessages: number;  // Since the chat was cut
   messages: number;
+  unjoined: number;  // Places where two scenes, written at the same time, are still to be joined
   hasVoices: boolean;  // The server has a voice service
   missing: { characters: number; seconds: number; credits?: number | null };  // The voices that aren't there yet
   seconds: number;  // Of what is ready

@@ -18,7 +18,7 @@ describe('StoryComponent', () => {
   });
   const story = (scenes: IStoryScene[], more: Partial<IStory> = {}): IStory => ({
     conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', running: false, scenes, leftOut: '', newMessages: 0,
-    messages: 9, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: 'v', ...more
+    messages: 9, unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: 'v', ...more
   });
   const refused = { key: 'k', first: 0, last: 0, status: 'refused' as const };
   const show = (value: IStory) => { page.story = value; return page; };
@@ -58,11 +58,30 @@ describe('StoryComponent', () => {
   it('shows how far the steps are', () => {
     const states = () => page.steps.map(step => `${step.label} ${step.state} ${step.count ?? ''}`.trim());
     show(story([], { running: true, step: 'cut', notes: null }));
-    expect(states()).toEqual(['scenes now', 'notes open', 'text open', 'voices open']);
+    expect(states()).toEqual(['scenes now', 'notes open', 'text open', 'join open', 'voices open']);
     show(story([scene(1, 'written'), scene(2, 'writing')], { running: true, step: 'write' }));
-    expect(states()).toEqual(['scenes done', 'notes done', 'text now 1/2', 'voices open']);
+    expect(states()).toEqual(['scenes done', 'notes done', 'text now 1/2', 'join open', 'voices open']);
+    show(story([scene(1, 'written'), scene(2, 'written')], { running: true, step: 'join', unjoined: 1 }));
+    expect(states()).toEqual(['scenes done', 'notes done', 'text done', 'join now', 'voices open']);
     show(story([scene(1, 'voiced'), scene(2, 'written')], { hasVoices: false }));
-    expect(states()).toEqual(['scenes done', 'notes done', 'text done']);
+    expect(states()).toEqual(['scenes done', 'notes done', 'text done', 'join done']);
+    show(story([scene(1, 'written')]));
+    expect(states()).toEqual(['scenes done', 'notes done', 'text done', 'voices open']);
+  });
+
+  it('says how many scenes are being written at the same time', () => {
+    const writing = (...states: IStoryScene['status'][]) =>
+      show(story(states.map((status, n) => scene(n + 1, status)), { running: true, step: 'write' })).hint;
+    expect(writing('writing', 'writing')).toBe('story.hint.writeAll 0 2');
+    expect(writing('writing', 'written', 'waiting')).toBe('story.hint.writeOthers 1 3');
+    expect(writing('voiced', 'writing')).toBe('story.hint.write 2 2');
+  });
+
+  it('goes on where it was stopped before the scenes were joined', () => {
+    const missing = { characters: 100, seconds: 7 };
+    show(story([scene(1, 'written'), scene(2, 'written')], { missing, unjoined: 1 }));
+    expect(page.main).toBe('go_on');
+    expect(page.hint).toBe('story.hint.stopped');
   });
 
   it('says what is wrong, and what the voices take', () => {

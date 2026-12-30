@@ -12,12 +12,18 @@ from typing import Mapping, Optional
 from backend.services.speech.script import NARRATOR, parse_script, without_tags
 from backend.services.story.transcript import Place, Transcript, bounds
 
+# How many turns of the scenes around it a writer reads, where they are written already
+NEIGHBOR_TURNS = 4
+# How many turns at the end and at the start of a scene can change when two scenes are joined
+SEAM_TURNS = 6
+# How a turn begins: "Name: "
+_TURN = re.compile(r"^[^:\[\]\n]{1,60}:")
 # How the user's character is called while nobody knows its name
 PLAYER = "the player's character"
 
 SYSTEM = """You turn a roleplay chat into an audio play. In the chat a player and a storyteller write a story together: the player writes what {player} says and does ("I"), the storyteller writes everybody else. Actions often stand between asterisks. Every paragraph has a number, [message.paragraph].
 
-You work in steps, and each request says which one it wants: cutting the chat into scenes, writing notes for the writers, or writing the script of one scene. Write in the language of the chat."""
+You work in steps, and each request says which one it wants: cutting the chat into scenes, writing notes for the writers, writing the script of one scene, or joining two scenes. Write in the language of the chat."""
 
 _CUT_RULES = """- A new scene begins where the place changes, where time passes, or where the situation turns into another one. A walk to another room counts if what follows plays there.
 - A scene can begin in the middle of a message. Sometimes a message jumps ahead or sums up what happens in between: that belongs to the start of the scene it leads to, or to the end of the one before.
@@ -79,7 +85,7 @@ _WRITE = """Write scene {number} of {count}, paragraphs [{first}] to [{last}]: {
 
 The notes for all writers:
 {notes}
-{before}
+{around}
 {task}
 
 {rules}
@@ -108,6 +114,27 @@ STYLES: dict[str, tuple[str, str]] = {
 - {player} is told like everybody else, never "I". What {player} thinks or feels is narrated.""",
     ),
 }
+
+_JOIN = """Join scene {number} and scene {following}. They were written at the same time, by writers who didn't know each other's text. Now write {what}, so that the story goes on from one to the other as if one author had told it.
+
+The notes for all writers:
+{notes}
+
+Scene {number}, {place}:
+{before}
+
+Scene {following}, {next_place}:
+{after}
+
+- The listener hears [START] right after [END], with a short pause between them. They should know at once where and when it goes on, and hear nothing twice: a place, a gesture, an image or a thought that both tell stays only where it works better.
+- Put right what doesn't fit: the time, clothes, who is where, what they hold, the mood they are in.
+- Let the start pick up something of the end where that comes naturally, such as a sound, an object, a look or a word. Where time passes, a clean cut is better. No summary, no outlook, and don't explain the transition.
+- The rest of both scenes stays as it is, so what you write has to fit it as well. Nothing new happens, and nothing that matters gets lost.
+- Change only what the transition needs. Good lines stay word for word{spoken}. What fits already stays as it is.
+- Each passage stays about as long as it was, with the same names, and with tags as in the scripts.
+
+Answer with the new {passages} and nothing else, one line per turn:
+{answer}"""
 
 _AGAIN = """
 This scene was written before:
@@ -224,7 +251,8 @@ def write_request(
     notes: str,
     player: str,
     cast: Mapping[str, Optional[str]],
-    before: Optional[str],
+    before: Optional[dict] = None,
+    after: Optional[dict] = None,
 ) -> str:
     """
     What the writer of a scene is asked.
@@ -232,7 +260,8 @@ def write_request(
     Args:
         scene: The story_scenes row; with an instruction and a script it is written anew.
         cast: The characters who have a voice, with how they speak.
-        before: The script of the scene before, whose end this one leads over from.
+        before, after: The scenes around it. One with a script is there already, so this one has
+            to fit it. One without is written at the same time, and joined with this one later.
     """
     task, rules = STYLES[style if style in STYLES else "free"]
     first, last = refs(scene, transcript)
@@ -246,7 +275,17 @@ def write_request(
         f"- {name}: {manner}" if manner else f"- {name}"
         for name, manner in cast.items()
     )
-    ending = "\n".join((before or "").strip().splitlines()[-4:])
+    around = []
+    if before:
+        around.append(f"The scene before: {before['place']}. {before['happens']}")
+        if before["script"]:
+            ending = "\n".join(turns(before["script"])[-NEIGHBOR_TURNS:])
+            around.append(f"It ended with:\n{ending}")
+    if after:
+        around.append(f"The scene after it: {after['place']}. {after['happens']}")
+        if after["script"]:
+            beginning = "\n".join(turns(after["script"])[:NEIGHBOR_TURNS])
+            around.append(f"It begins with:\n{beginning}")
     return _WRITE.format(
         number=number,
         count=count,
@@ -255,7 +294,7 @@ def write_request(
         place=scene["place"] or "somewhere",
         happens=scene["happens"],
         notes=notes.strip(),
-        before=f"\nThe scene before ended with:\n{ending}\n" if ending else "",
+        around="\n" + "\n".join(around) + "\n" if around else "",
         task=task,
         rules=rules.format(player=player),
         cast=(
@@ -267,17 +306,111 @@ def write_request(
     )
 
 
+def turns(script: str) -> list[str]:
+    """A script's turns as they are written: "Name: text", with the lines that go on with it."""
+    result: list[str] = []
+    for line in filter(str.strip, script.splitlines()):
+        if _TURN.match(line) or not result:
+            result.append(line.strip())
+        else:
+            result[-1] += "\n" + line.strip()
+    return result
+
+
+def start_of(script: str) -> tuple[list[str], list[str]]:
+    """The turns at a scene's start that may be written anew to join it, and the others."""
+    all_turns = turns(script)
+    size = min(SEAM_TURNS, (len(all_turns) + 1) // 2)
+    return all_turns[:size], all_turns[size:]
+
+
+def end_of(script: str) -> tuple[list[str], list[str]]:
+    """The turns before a scene's end, and those that may be written anew. Never those of start_of()."""
+    all_turns = turns(script)
+    size = min(SEAM_TURNS, len(all_turns) // 2)
+    return all_turns[: len(all_turns) - size], all_turns[len(all_turns) - size :]
+
+
+def join_request(
+    *, before: dict, scene: dict, number: int, sides: str, notes: str, style: str
+) -> str:
+    """
+    What is asked to join two scenes that were written without each other.
+
+    Args:
+        before, scene: The two story_scenes rows, with their scripts.
+        number: The number of the first one.
+        sides: What may change: "both", only the "end" of the first, or only the "start" of the second.
+    """
+    first, end = end_of(before["script"])
+    start, rest = start_of(scene["script"])
+    passages = [name for name in ("end", "start") if sides in ("both", name)]
+    names = {
+        "end": f"the end of scene {number}",
+        "start": f"the start of scene {number + 1}",
+    }
+    fixed = [names[name] for name in names if name not in passages]
+    return _JOIN.format(
+        number=number,
+        following=number + 1,
+        what=" and ".join(names[name] for name in passages)
+        + (f" anew ({fixed[0]} stays as it is)" if fixed else " together"),
+        notes=notes.strip(),
+        place=before["place"] or "somewhere",
+        next_place=scene["place"] or "somewhere",
+        before="\n".join([*first, "[END]", *end]),
+        after="\n".join(["[START]", *start, "[REST]", *rest]),
+        spoken=(
+            ", and what is spoken stays as it is, all of it"
+            if style == "close"
+            else ", above all what is said"
+        ),
+        passages=" and ".join(f"[{name.upper()}]" for name in passages),
+        answer="\n".join(f"[{name.upper()}]\nName: [tag] text" for name in passages),
+    )
+
+
+def read_join(
+    answer: str, asked: Mapping[str, list[str]]
+) -> Optional[dict[str, list[str]]]:
+    """
+    The passages of an answer to join_request().
+
+    :param asked: The passages that were asked for ("end", "start"), as they were.
+    :return: The new turns of each; None if one is missing or has another size, as when a model refuses.
+    """
+    found: dict[str, list[str]] = {}
+    lines: Optional[list[str]] = None
+    for line in answer.replace("**", "").splitlines():
+        mark = re.match(r"^\W*(END|START|REST)\W*$", line)
+        if mark:
+            lines = found.setdefault(mark[1].lower(), [])
+        elif lines is not None and not line.strip().startswith("```"):
+            lines.append(line)
+    result = {}
+    for name, old in asked.items():
+        new = turns("\n".join(found.get(name, [])))
+        size, was = (len(without_tags("\n".join(t))) for t in (new, old))
+        if (
+            not new
+            or not _TURN.match(new[0])
+            or not 0.3 * was <= size <= 2.5 * was + 200
+        ):
+            return None
+        result[name] = new
+    return result
+
+
 def is_a_script(answer: str, source: str, cast: Mapping[str, Optional[str]]) -> bool:
     """
     Whether an answer is the scene. A model that refuses says so in a few sentences, which would
     be read aloud in its place: a script has turns, and isn't tiny next to its part of the chat.
     """
     lines = parse_script(answer, cast)
-    turns = [
-        line for line in answer.splitlines() if re.match(r"^[^:\[\]\n]{1,60}:", line)
-    ]
     said = sum(len(without_tags(line.text)) for line in lines)
-    return bool(turns) and said >= min(0.12 * len(source), 600)
+    return any(map(_TURN.match, answer.splitlines())) and said >= min(
+        0.12 * len(source), 600
+    )
 
 
 def speakers(script: str, cast: Mapping[str, Optional[str]]) -> list[str]:

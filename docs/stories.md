@@ -10,21 +10,25 @@ It replaced a first version that read a chat message by message. That sounded li
 - **The writer is free:** it merges, moves and rewords. **Close to the chat** in the start dialog keeps the spoken words instead.
 - **It stops before the voices**, since those cost credits of the voice service. The start dialog can turn that off.
 - **The user and an agent change the same story:** on the page with buttons, or by telling the builder beside it.
+- **All scenes at once, then joined.** At first they were written one after the other, each with the last four lines of the one before. That took minutes for little: the owner's idea was to write them at the same time and then write the end of each and the start of the next together. It also reads better, since the model sees both sides: scenes on their own all begin by saying the place and time again.
 - **The narrator tells the user's actions** in the third person, and their character has a voice of its own ("Your character" in the agent's settings).
 - **How loud somebody speaks has to fit the place.** In the first sample a character whispered at a market, so the writer's rules now say when a whisper is one.
 
 ## How it is made
 
-One story per conversation (tables `stories` and `story_scenes`). One task per story (`backend/services/story/runs.py`) does whatever is still to do, one step after the other, and reads the story anew before each:
+One story per conversation (tables `stories` and `story_scenes`). One task per story (`backend/services/story/runs.py`) does whatever is still to do, step by step, and reads the story anew before each:
 
 1. **Cut:** title, name of the user's character, and the scenes with their first and last paragraph.
 2. **Notes:** what every scene's writer has to know, since each scene is written on its own: people, what happened before, threads, arc, tone.
-3. **Text:** every scene that is `todo`, one after the other, each with the notes and the end of the scene before.
-4. **Voices:** of the scenes that want them (`voice`), two scenes at once.
+3. **Text:** all scenes that are `todo` at once (six at a time), each with the notes and what happens in the scenes around it.
+4. **Transitions:** where two scenes meet that were written without each other, one request writes the end of the first and the start of the second together (below).
+5. **Voices:** of the scenes that want them (`voice`), three scenes at once, as many requests as ElevenLabs' Starter plan takes (its answers say so: `maximum-concurrent-requests`). A scene's parts are made one after the other, each with the ones before as a reference for the tone (`previous_request_ids`).
 
 So everything else only changes the story and starts the task: an edit, a rewrite, a retry, and going on after a restart are the same. The app can be closed. A story that is `running` without a task was interrupted by a restart, and **Go on** continues it.
 
 - **Every request begins the same** (`prompts.py`): the system prompt and the whole chat with a number per paragraph (`[12.3]`), then what is wanted. So the provider's cache has the chat from the second request on, and every writer knows the whole story. A chat that doesn't fit the model's window is the error `too_long`.
+- **Transitions** (`prompts.join_request()`): the model sees both scenes whole and may change up to six turns at the end of the first and at the start of the second, never more than half of a scene, so all of them can be joined at once. `story_scenes.seam` says what is still to be joined: `both`, or only one side (`end` of the scene before, `start` of this one) because the user edited the other one meanwhile, and what they wrote stays. If the model refuses or answers something else, the scenes stay as they are, without an error. A scene that is written anew alone is told how the one before ends and how the next one begins, so nothing has to be joined.
+- **Too many requests at once** (429) end nothing: that request waits and is made again (`BUSY_WAITS`, about ten minutes in all). Cortecs sets the highest possible cost of every running request aside (`in_flight_budget_exhausted`, "Credits reserved by other requests"), so with little credit left only one or two run at once, and a story takes as long as one scene after the other. Measured on 2026-12-30 with about €0.40 left.
 - **What a model wrote is only kept if the scene is still the one it was asked for.** What the user changes meanwhile stays.
 - **Is it a script?** A model that refuses says so in a few sentences, which would be read aloud in the scene's place. So an answer without turns, or a tiny one next to its part of the chat, is the error `refused` with the model's words, and the other scenes go on.
 - **A rewrite** keeps the old text until the new one is there, and **Undo** goes back to it (a second one takes that back). An edit does the same.
@@ -95,7 +99,8 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 | What | Time | ElevenLabs credits |
 |---|---|---|
 | Invented chat, 16 messages, 2 scenes, Kimi K3.1 Pro | about 3 min for the text, 24 s for the voices (2:20 min of audio) | about 460 |
-| A long chat, 9 scenes, Kimi K3.1 Pro | about a minute per scene; 31 parts, 58 min of audio, none refused | 0.22 per character of the script |
+| The text of a long chat, 9 scenes, Kimi K3.1 Pro | one after the other about 5 min; at once 70 s, and the transitions about half a minute | |
+| Its voices | 31 parts, 58 min of audio, none refused | 0.22 per character of the script |
 
 ## Tests
 

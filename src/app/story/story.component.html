@@ -59,7 +59,7 @@
             @for (step of steps; track step.label; let i = $index) {
               <li [class]="'is-' + step.state" [attr.aria-current]="step.state === 'now' ? 'step' : null">
                 <span aria-hidden="true">{{ step.state === 'done' ? '✓' : i + 1 }}</span>
-                {{ 'story.steps.' + step.label | translate }} {{ step.count }}
+                <b>{{ 'story.steps.' + step.label | translate }} {{ step.count }}</b>
               </li>
             }
           </ol>
