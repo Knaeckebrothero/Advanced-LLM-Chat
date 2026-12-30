@@ -170,11 +170,33 @@
   li {
     display: flex;
     align-items: center;
+    color: var(--theme-text-secondary);
+  }
+
+  button {
+    display: flex;
+    align-items: center;
     gap: 7px;
+    min-height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     font-size: 13px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: var(--theme-text-secondary);
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--theme-primary);
+      outline-offset: 2px;
+    }
   }
 
   b {
@@ -208,25 +230,60 @@
     color: var(--theme-primary-contrast);
   }
 
-  // No room beside the title: a line of its own under it
-  @container story (max-width: 860px) {
-    order: 1;
-    flex: 1 0 100%;
-    padding: 2px 8px 8px;
+  // The last step is a page of its own, so it looks like something to go to
+  .story-step-listen {
+    button {
+      padding: 0 13px 0 6px;
+      border: 1px solid var(--theme-border);
+    }
+
+    mat-icon {
+      width: 14px;
+      height: 14px;
+      font-size: 14px;
+    }
+
+    &.is-now span {
+      background: var(--theme-primary);
+      color: var(--theme-primary-contrast);
+    }
+
+    &.is-shown button {
+      border-color: var(--theme-primary);
+      background: var(--theme-row-selected);
+    }
+
+    @media (hover: hover) {
+      button:not(:disabled):hover {
+        border-color: color-mix(in srgb, var(--theme-primary) 45%, var(--theme-border));
+      }
+    }
   }
 
-  // All names don't fit in a line on a phone: only the step it is at has one to see
+  // No room beside the title: a line of its own under it
+  @container story (max-width: 960px) {
+    order: 1;
+    flex: 1 0 100%;
+    padding: 0 8px 6px;
+  }
+
+  // All names don't fit in a line on a phone: only the step it is at, or that is shown, has one to see
   @container story (max-width: 480px) {
     gap: 6px 10px;
 
     .is-done b,
-    li:not(.is-done) ~ li b {
+    li:not(.is-done) ~ li:not(.is-shown) b,
+    &:has(.is-shown) li:not(.is-shown) b {
       position: absolute;
       width: 1px;
       height: 1px;
       overflow: hidden;
       clip-path: inset(50%);
       white-space: nowrap;
+    }
+
+    li:not(.is-done) ~ .story-step-listen:not(.is-shown) button {
+      padding: 0 5px;
     }
   }
 }

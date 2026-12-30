@@ -1,3 +1,8 @@
+/** A name as a file name, without the characters that file systems reject (also at the end); '' if nothing is left. */
+export function fileNameOf(name: string): string {
+  return name.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80).replace(/^[\s.]+|[\s.]+$/g, '');
+}
+
 /** Hand what is at an address the page holds (an object URL, a data URL) to the browser to save. */
 export function saveUrl(url: string, name: string): void {
   const link = document.createElement('a');

@@ -1,4 +1,4 @@
-// The story that is listened to: a bar below the top bar, and its panel over the page
+// The story that is listened to: a bar below the top bar
 :host {
   position: absolute;
   top: var(--listen-top, 0);
@@ -15,22 +15,14 @@
   background: var(--theme-surface);
   border-bottom: 1px solid var(--theme-border);
 
-  &--open {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  }
-
   mat-spinner ::ng-deep circle {
     stroke: var(--theme-primary);
   }
 }
 
-.listen-row,
-.listen-panel {
+.listen-row {
   max-width: 760px;
   margin: 0 auto;
-}
-
-.listen-row {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -84,13 +76,9 @@
   height: 100%;
   justify-content: center;
   padding: 0 6px;
-  border: 0;
-  background: transparent;
   color: inherit;
-  font: inherit;
   line-height: 1.35;
-  text-align: start;
-  cursor: pointer;
+  text-decoration: none;
 
   &:focus-visible {
     outline: 2px solid var(--theme-primary);
@@ -128,98 +116,9 @@
   }
 }
 
-.listen-panel {
-  padding: 0 14px 12px;
-}
-
-@mixin seek-track {
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(to right, var(--theme-primary) var(--played, 0%), var(--theme-border) var(--played, 0%));
-}
-
-@mixin seek-thumb {
-  width: 16px;
-  height: 16px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--theme-primary);
-}
-
-.listen-seek {
-  display: block;
-  width: 100%;
-  height: 28px;
-  margin: 0;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-
-  &::-webkit-slider-runnable-track {
-    @include seek-track;
-  }
-
-  &::-moz-range-track {
-    @include seek-track;
-  }
-
-  &::-webkit-slider-thumb {
-    @include seek-thumb;
-    margin-top: -5px;
-    appearance: none;
-  }
-
-  &::-moz-range-thumb {
-    @include seek-thumb;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--theme-primary);
-    border-radius: 6px;
-  }
-}
-
-.listen-controls {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.listen-count {
-  flex: 1;
-  font-size: 13px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.listen-chip {
-  flex-shrink: 0;
-  min-width: 52px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--theme-border);
-  border-radius: 16px;
-  background: transparent;
-  color: var(--theme-text);
-  font: inherit;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.listen-note {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 8px 0 0;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.listen-script {
-  --lines-height: min(440px, 48dvh);
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--theme-border);
+// A background image (settings) shows through it, blurred, as through the top bar
+:host-context(body.has-background-image) .listen {
+  background: color-mix(in srgb, var(--theme-surface) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }

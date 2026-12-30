@@ -70,7 +70,9 @@ This works because all audio is kept in one format (`audio.standard()`): MP3 wit
 
 The file begins with the scene that plays. When more scenes are ready, the next file is put together where a scene ends, but only while the app is in sight. **So a locked phone plays what was ready when the file was put together**, and goes on once the app is opened.
 
-The bar below the top bar is there on every page as long as the chat is in the sidebar. It opens to the player: position in the whole story, the scene before and after, 10 seconds, speed, and the script. Where the user was is kept in the browser, and a start of the app comes back to it, paused.
+Listening is the last step of the page (`StoryListenComponent`, `/story/<conversation>?view=listen`), in place of the scenes, once there is something to hear. It has the text of all scenes, where a tap on a line plays from there and scenes and parts without a voice are pale, and below it the player: the position in the whole story with a gap where a scene begins, the scene before and after, 10 seconds, speed, and the download of all that is ready as one MP3 (`download()`, the scenes' files put one after the other in the browser). The text follows the audio as long as the line that is read is in sight, so one who scrolls away is left alone; the title in the player brings it back.
+
+On all other pages a bar below the top bar (`ListenBarComponent`) pauses, stops and leads to the player, as long as the chat is in the sidebar. Where the user was is kept in the browser, and a start of the app comes back to it, paused.
 
 ## API
 
@@ -96,7 +98,7 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 
 ## Browser
 
-`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
 
 The scenes stand where a chat has its messages, in the same column and on the same frosted cards when there is a background image (`--story-card`), under a head bar with the title and the steps. The builder is a side chat like the main chat's ([side_chats.md](side_chats.md)): the same stylesheet, messages (`ChatUiMessageComponent`, with `StoryBuilderComponent` as their `MessageHost`), composer and picker, and the same edge to change its width (`PanelEdgeComponent`, one width for all panels of a device). It is beside the story from 769 pixels on, where it can be closed (kept on the device), else a sheet with a button.
 
