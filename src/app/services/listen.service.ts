@@ -1,7 +1,5 @@
 import { Injectable } from '@angular/core';
-import { ISpeechScript } from '../data/models/speech.model';
 import { IStory, IStoryScene } from '../data/models/story.model';
-import { sceneScript } from '../story/story-text';
 import { SILENCE } from '../utils/silence';
 import { ApiService } from './api.service';
 import { SpeechService } from './speech.service';
@@ -39,7 +37,6 @@ export class ListenService {
   failure: string | null = null;  // Why it can't go on: a key under speech.errors
   playing = false;
   waiting = false;  // Plays as soon as it can: the next scene is loading or being made
-  script: ISpeechScript | null = null;  // The current scene's
   offset = 0;  // Seconds into the current scene
 
   private currentId = 0;  // The scene that is read
@@ -51,7 +48,6 @@ export class ListenService {
   private waitingSince = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private savedAt = 0;
-  private scriptOf = '';
 
   constructor(private api: ApiService, private speech: SpeechService) {}
 
@@ -140,12 +136,17 @@ export class ListenService {
     this.replaceUrl(null);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.conversationId = this.story = this.failure = this.script = null;
+    this.conversationId = this.story = this.failure = null;
     this.parts = [];
     this.blobs.clear();
     this.currentId = this.offset = 0;
-    this.scriptOf = '';
     if (!keep) this.store(null);
+  }
+
+  /** The audio of a scene that is ready, without loading it again if it is there. */
+  async audioOf(story: IStory, scene: IStoryScene): Promise<Blob> {
+    const loaded = this.conversationId === story.conversationId ? this.blob(scene) : null;
+    return loaded ?? this.api.getStoryAudio(story.conversationId, scene.id, scene.audio);
   }
 
   // Playing it
@@ -203,7 +204,6 @@ export class ListenService {
     const part = this.partOf(sceneId);
     this.currentId = sceneId;
     this.offset = offset;
-    this.loadScript();
     if (part && this.audio) {
       this.audio.currentTime = part.start + offset;
     } else {
@@ -267,7 +267,6 @@ export class ListenService {
 
   /** Load the scenes that are ready, one after the other from the current one on. */
   private async load(): Promise<void> {
-    this.loadScript();
     if (this.loading) return;
     const id = this.conversationId;
     this.loading = true;
@@ -311,15 +310,6 @@ export class ListenService {
     if (!this.nextToLoad() || Date.now() - this.waitingSince > GATHER_MS) this.playFrom(this.currentId, this.offset);
   }
 
-  /** What the current scene says, not the one's before it while this one is made. */
-  private loadScript(): void {
-    const scene = this.current;
-    const key = scene && isReady(scene) ? this.key(scene) : '';
-    if (this.scriptOf === key) return;
-    this.scriptOf = key;
-    this.script = key ? sceneScript(scene!, this.story!) : null;
-  }
-
   // The file
 
   private playFrom(sceneId: number, offset: number): void {
@@ -340,7 +330,6 @@ export class ListenService {
     this.replaceUrl(URL.createObjectURL(new Blob(files, { type: 'audio/mpeg' })));
     audio.src = this.url!;
     if (offset > 0) audio.currentTime = offset;
-    this.loadScript();
     this.playElement();
   }
 
@@ -378,7 +367,6 @@ export class ListenService {
     if (isNext) {
       // Where a scene ends nobody hears that another file goes on. Not in the background, where it may not
       if (this.playing && !document.hidden && this.outdated()) return this.playFrom(part.sceneId, 0);
-      this.loadScript();
       this.updateMediaSession();
     }
     if (isNext || Date.now() - this.savedAt > SAVE_MS) this.save();
