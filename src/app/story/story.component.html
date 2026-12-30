@@ -143,8 +143,14 @@
                 <div class="story-notes-body">
                   @if (notesDraft !== null) {
                     <textarea rows="14" [(ngModel)]="notesDraft" [attr.aria-label]="'story.notes' | translate"></textarea>
+                    @if (notesOutdated) {
+                      <div class="story-newer" role="status">
+                        <strong>{{ 'story.newer.notes' | translate }}</strong>
+                        <p>{{ story.notes }}</p>
+                      </div>
+                    }
                     <div>
-                      <button mat-flat-button color="primary" type="button" [disabled]="busy || !notesDraft.trim()" (click)="saveNotes()">{{ 'story.save' | translate }}</button>
+                      <button mat-flat-button color="primary" type="button" [disabled]="busy || !notesDraft.trim()" (click)="saveNotes()">{{ (notesOutdated ? 'story.newer.saveMine' : 'story.save') | translate }}</button>
                       <button mat-stroked-button type="button" (click)="notesDraft = null">{{ 'catalog.common.cancel' | translate }}</button>
                     </div>
                     <small>{{ 'story.notesLater' | translate }}</small>
@@ -176,7 +182,7 @@
 
 @if (story && builderUsed) {
   <app-story-builder role="complementary" [style.display]="builderOpen ? null : 'none'" [attr.aria-label]="'story.builder.title' | translate" [story]="story"
-    (closed)="showBuilder(false)" (acted)="refresh()"></app-story-builder>
+    (closed)="showBuilder(false)" (acted)="refresh()" (turned)="turned($event)" (shown)="showChanged($event)"></app-story-builder>
 }
 @if (story && !wide && !builderOpen && !listening) {
   <button mat-flat-button color="primary" type="button" class="story-ask" (click)="showBuilder(true)">

@@ -29,7 +29,7 @@ from backend.security.errors import answer_error
 from backend.services import answer_runs
 from backend.services.conversation_history import estimate_tokens
 from backend.services.speech.providers import SpeechError
-from backend.services.story import prompts, voices
+from backend.services.story import prompts, versions, voices
 from backend.services.story.transcript import Transcript, bounds
 
 log = logging.getLogger(__name__)
@@ -304,14 +304,21 @@ async def _cut(run: StoryRun, story: dict, scenes: list[dict]) -> None:
         # The user may have changed them meanwhile, and a refusal is shorter than the notes were
         kept = (db.get_story(conversation_id) or {}).get("notes")
         notes = answer if kept == notes and len(answer) > 0.7 * len(notes) else kept
+    # Can be taken back, as what the builder changes. Nothing awaits from here on
+    version = versions.begin(conversation_id, None)
     there = {scene["id"] for scene in db.get_story_scenes(conversation_id)}
     db.set_story_scenes(
         conversation_id,
-        [row for row in rows if "id" not in row or row["id"] in there],
+        [
+            row if set(row) == {"id"} else {**row, "change": version}
+            for row in rows
+            if "id" not in row or row["id"] in there
+        ],
         notes=notes,
         cut_until=until,
         extend=False,
     )
+    versions.end(conversation_id, version)
 
 
 async def _write_notes(run: StoryRun, story: dict, scenes: list[dict]) -> None:
@@ -542,6 +549,11 @@ async def _join(run: StoryRun, scene_id: int) -> None:
                 values["parts"] = await _parts(
                     conversation_id, {**old, "script": script}, story["player"]
                 )
+                if script != old["script"]:
+                    # It goes back with the one it was fitted to (versions.py)
+                    values["change"] = (
+                        max(before["change"] or 0, scene["change"] or 0) or None
+                    )
             changes.append((old, values))
         if all(
             db.update_story_scene(
@@ -583,7 +595,7 @@ async def _parts(
 
 def _tidy_files(conversation_id: str) -> None:
     """Delete the audio nothing needs any more, also not to go back."""
-    kept = set()
+    kept = db.get_story_version_files(conversation_id)
     for scene in db.get_story_scenes(conversation_id):
         for parts in (scene["parts"], (scene["earlier"] or {}).get("parts")):
             kept |= {part["key"] for part in parts or []}
@@ -695,7 +707,14 @@ async def _voice_scene(
     for part, lines in planned:
         if part["status"] not in ("none", "failed") or part["key"] in run.tried:
             continue
+        if any(
+            now["key"] == part["key"] and now["status"] == "ready"
+            for now in (_scene(conversation_id, scene_id) or {}).get("parts") or []
+        ):
+            continue  # The same words twice in a scene are paid once
         made = await voices.make_part(conversation_id, part, lines, provider, earlier)
+        if made["status"] == "refused":
+            voices.remember_refused(conversation_id, made)
         # The script may be another one by now: the part counts where it is still in it
         scene = _scene(conversation_id, scene_id)
         if scene is None:
@@ -707,7 +726,7 @@ async def _voice_scene(
             scene_id,
             parts=[
                 (
-                    {**made, "first": old["first"], "last": old["last"]}
+                    voices.moved(made, old["first"], old["last"])
                     if old["key"] == part["key"]
                     else old
                 )
@@ -729,20 +748,59 @@ async def _voice_scene(
 # =========================================================================
 
 
-async def edit_script(conversation_id: str, scene_id: int, script: str) -> bool:
-    """A script written by hand, in place of what the scene had. False if the scene is gone."""
-    scene, story = _scene(conversation_id, scene_id), db.get_story(conversation_id)
-    if scene is None or story is None:
+async def _planned(
+    conversation_id: str, scene: dict, script: str
+) -> tuple[Optional[dict], Optional[list[dict]]]:
+    """
+    The scene with the parts of another script for it, both as they are now: a part that was made
+    while the voices were looked up counts. Lines that are as they were before the last change have
+    the voices they had. (None, None) if the scene's text became another one meanwhile.
+    """
+    while True:
+        story = db.get_story(conversation_id)
+        if story is None:
+            return None, None
+        earlier = scene["earlier"] or {}
+        known = [scene["parts"] or [], earlier.get("parts") or []]
+        if script == earlier.get("script"):
+            known.reverse()
+        parts = await _parts(
+            conversation_id,
+            {**scene, "script": script, "parts": [*known[0], *known[1]]},
+            story["player"],
+        )
+        now = _scene(conversation_id, scene["id"])
+        if now is None or any(now[c] != scene[c] for c in ("script", "earlier")):
+            return None, None
+        if now["parts"] == scene["parts"]:
+            return now, parts
+        scene = now
+
+
+async def edit_script(
+    conversation_id: str, scene_id: int, script: str, change: Optional[int] = None
+) -> bool:
+    """
+    A script written by hand, in place of what the scene had. False if the scene is gone, or was
+    changed at the same moment.
+
+    :param change: The version it belongs to (versions.begin()); None for the user on the page.
+    """
+    scene = _scene(conversation_id, scene_id)
+    if scene is None:
         return False
     script = script.strip()
     if script == (scene["script"] or "").strip():
         return True
-    parts = await _parts(conversation_id, {**scene, "script": script}, story["player"])
+    scene, parts = await _planned(conversation_id, scene, script)
+    if scene is None:
+        return False
     transcript = Transcript.load(conversation_id)
     _keep_edges(conversation_id, scene_id)
     done = db.update_story_scene(
         conversation_id,
         scene_id,
+        change=change or db.next_story_change(),
         script=script,
         parts=parts,
         earlier=_earlier(scene),
@@ -769,16 +827,20 @@ def _keep_edges(conversation_id: str, scene_id: int) -> None:
 
 async def undo(conversation_id: str, scene_id: int) -> bool:
     """Back to the script before the last change, which takes its place: another undo is a redo."""
-    scene, story = _scene(conversation_id, scene_id), db.get_story(conversation_id)
-    if scene is None or story is None or not scene["earlier"]:
+    scene = _scene(conversation_id, scene_id)
+    if scene is None or not scene["earlier"]:
         return False
-    before = {**scene, **scene["earlier"]}
+    before = scene["earlier"]
+    scene, parts = await _planned(conversation_id, scene, before["script"])
+    if scene is None:
+        return False
     _keep_edges(conversation_id, scene_id)
     return db.update_story_scene(
         conversation_id,
         scene_id,
+        change=db.next_story_change(),
         script=before["script"],
-        parts=await _parts(conversation_id, before, story["player"]),
+        parts=parts,
         earlier=_earlier(scene),
         todo=False,
         instruction=None,
@@ -789,13 +851,22 @@ async def undo(conversation_id: str, scene_id: int) -> bool:
 
 
 def write_again(
-    conversation_id: str, scene_ids: Iterable[int], instruction: str
+    conversation_id: str,
+    scene_ids: Iterable[int],
+    instruction: str,
+    change: Optional[int] = None,
 ) -> None:
-    """Have scenes written anew with the next start(); until then they keep their script."""
+    """
+    Have scenes written anew with the next start(); until then they keep their script.
+
+    :param change: As edit_script()'s.
+    """
+    change = change or db.next_story_change()
     for scene_id in scene_ids:
         db.update_story_scene(
             conversation_id,
             scene_id,
+            change=change,
             todo=True,
             instruction=instruction.strip() or None,
             error=None,
@@ -824,19 +895,42 @@ def leave_out(conversation_id: str, scene_id: int, key: str, left_out: bool) -> 
     )
 
 
-def set_cut(conversation_id: str, cuts: list[prompts.SceneCut]) -> list[int]:
+def turn_back(
+    conversation_id: str, version_id: int, since: str = "ask", by_user: bool = False
+) -> bool:
+    """
+    Take a change back, or bring it back: versions.turn(), whose arguments and errors these are.
+    What the models still write for a scene that went back isn't taken (see _write_scene()).
+
+    :raises Stopped: 'cut' while the chat is cut, whose answer replaces the list of scenes.
+    """
+    run = current(conversation_id)
+    if run and run.step == "cut":
+        raise Stopped("cut")
+    taken_back = versions.turn(conversation_id, version_id, since, by_user)
+    _tidy_files(conversation_id)
+    return taken_back
+
+
+def set_cut(
+    conversation_id: str, cuts: list[prompts.SceneCut], change: Optional[int] = None
+) -> list[int]:
     """
     A new list of scenes. A scene with the same bounds stays as it is but for its title, place and
     sentence; every other one is written with the next start(). One that now goes straight on from
     the scene before, or no longer does, is joined with it anew.
 
+    :param change: As edit_script()'s.
     :return: The numbers (from 1) of the scenes that have to be written.
     """
     old = {bounds(scene): scene for scene in db.get_story_scenes(conversation_id)}
     rows, new = [], []
+    change = change or db.next_story_change()
     for number, cut in enumerate(cuts, 1):
         same = old.pop((cut.first, cut.last), None)
         row = cut.columns()
+        if same is None or any(same[column] != row[column] for column in row):
+            row["change"] = change
         if same:
             row["id"] = same["id"]
             goes_on = row.get("goes_on", same["goes_on"])

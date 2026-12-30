@@ -271,6 +271,19 @@
   }
 }
 
+// What the scene says now, below a draft that was made of an older text
+.scene-newer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  padding: 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  overflow-y: auto;
+  font-size: 14px;
+}
+
 .scene-edit,
 .scene-wish label {
   display: flex;

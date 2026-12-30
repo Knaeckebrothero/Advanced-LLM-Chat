@@ -1,6 +1,6 @@
 # The story's agent: from start to finish
 
-**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). Of the [work packages](#work-packages), 1 is built but for one point, the others aren't.** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
+**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). Of the [work packages](#work-packages), 1 and 2 are built, the others aren't.** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
 
 ## Goal
 
@@ -104,6 +104,16 @@ No tool opens a place for the user: the agent writes a link, as it does for file
 
 ### A way back (versions)
 
+**Built on 2026-12-30** ([stories.md](stories.md), "Taking something back"), in some points differently:
+
+- A version is a switch, one row per answer, and not a list of states: going back and coming again are the same step.
+- What was changed since is found by a number each scene has, and not by hashes. A hash can't tell a scene the user edited from one whose writer was done late.
+- The page asks **before** anything goes back, not after. The first draft left the user's scenes as they were and offered them afterwards; one question with both answers is simpler and the same for Undo and Regenerate.
+- Changes of the list of scenes are only made by the builder and by new messages, so there is no version for the page.
+- `story_takes` has the refused texts with the hashes of their lines, so that package 3 can find a line again in a part that is cut otherwise.
+
+The design was:
+
 - **One version of the whole story before the first change of an answer,** and before every change of the list of scenes on the page: title, notes, cast, and all scenes with their ids, text, parts and chosen takes. The newest 20 are kept, with their audio.
 - Under an answer that changed something stands a line that stays: what changed, **Show** and **Undo**. The agent can do the same with `story_change(back)`.
 - **Undo leaves alone what the user changed by hand since then:** those scenes stay as they are, and the page names them and offers to take them back too. A version therefore also notes what each scene was when the answer ended. In Descript, Revert takes later manual edits with it, and Sudowrite had to repair the same in its Undo (Q9 [P]).
@@ -187,8 +197,8 @@ Each is of use on its own and can be released alone.
 
 | # | What | Gate |
 |---|---|---|
-| **1. Repairs** (built 2026-12-30, but for the record of a stopped answer, which goes with package 2) | Astra's system prompt into the cache; the price; `remove`; Stop ends the voices too; a message written during an answer is kept (builder and side chats); the record of a stopped answer | `run_all`, `story_test`, `side_chats_test`, `background_answers_test`; the second turn of a real chat with GPT-6.3 Astra reads its system prompt from the cache; the credits billed for one real part are within 10 % of those shown |
-| **2. A way back** | Versions, going back, `expected=` with a 409 on the page, refusals by text (`story_takes` with only those) | `test_versions`: a turn merges scenes, changes notes and voices; going back gives the same state with all files and **no request to the voice service**; a scene the user edited afterwards stays. `test_conflict`. The version before starts on this database, plays the story, edits and deletes it |
+| **1. Repairs** (built 2026-12-30; the record of a stopped answer with package 2) | Astra's system prompt into the cache; the price; `remove`; Stop ends the voices too; a message written during an answer is kept (builder and side chats); the record of a stopped answer | `run_all`, `story_test`, `side_chats_test`, `background_answers_test`; the second turn of a real chat with GPT-6.3 Astra reads its system prompt from the cache; the credits billed for one real part are within 10 % of those shown |
+| **2. A way back** (built 2026-12-30) | Versions, going back, `expected=` with a 409 on the page, refusals by text (`story_takes` with only those) | `test_versions`: a turn merges scenes, changes notes and voices; going back gives the same state with all files and **no request to the voice service**; a scene the user edited afterwards stays. `test_conflict`. The version before starts on this database, plays the story, edits and deletes it |
 | **3. Speak again** | Takes, one line, neighbours, free checks, price and proposal | `test_takes` with a fake voice service whose audio differs by text, voice and take; a refused text is never sent twice in any way. Real: the owner listens to three spliced lines and hears no joint |
 | **4. It listens** | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
 | **5. The page and the agent** | Marks, the note with the message, the line's menu also on the phone, links | A clickable mockup of the phone first, seen by the owner. "This one is too loud" while listening changes the right line in 3 of 3, and "go through my marks" only the marked ones |

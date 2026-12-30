@@ -8,7 +8,7 @@ describe('StoryListenComponent', () => {
   let listen: any;
 
   const scene = (id: number, duration: number | null, more: Partial<IStoryScene> = {}): IStoryScene => ({
-    id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status: duration ? 'voiced' : 'written', script: 'x',
+    id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status: duration ? 'voiced' : 'written', script: 'x', scriptVersion: '',
     lines: [{ speaker: 'Narrator', text: 'Dusk.', start: duration ? 0 : null }, { speaker: 'Ann', text: '[soft] Hi.', start: duration ? 4 : null }],
     parts: [{ key: `k${id}`, first: 0, last: 1, status: duration ? 'ready' : 'none' }], duration, characters: 7, audio: 'a',
     canUndo: false, chatChanged: false, gone: false, ...more

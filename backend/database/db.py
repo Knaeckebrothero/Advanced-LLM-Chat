@@ -65,11 +65,14 @@ from backend.database.tables import (
     conversation_summaries,
     conversation_memory_snapshots,
     message_memory_notes,
+    message_story_notes,
     message_tool_records,
     message_alternatives,
     message_speech,
     stories,
     story_scenes,
+    story_takes,
+    story_versions,
     sessions,
     guest_usage,
     user_settings,
@@ -2702,7 +2705,8 @@ class Database:
         Args:
             conversation_id: The conversation the story is from.
             scenes: The scenes in order, as columns; one with an 'id' is kept and gets these
-                columns, the others are new. Scenes that aren't in the list are deleted.
+                columns (one that was deleted comes back under its id, with all of its columns),
+                the others are new. Scenes that aren't in the list are deleted.
             story_values: Columns of the story that change with it.
 
         Returns:
@@ -2719,10 +2723,14 @@ class Database:
                 )
             )
             for position, scene in enumerate(scenes):
-                values = {k: v for k, v in scene.items() if k != "id"}
+                values = {
+                    k: _jsonb(v) if k in ("parts", "earlier") else v
+                    for k, v in scene.items()
+                    if k != "id"
+                }
                 values["position"] = position
                 if scene.get("id"):
-                    conn.execute(
+                    found = conn.execute(
                         update(story_scenes)
                         .where(
                             story_scenes.c.id == scene["id"],
@@ -2730,13 +2738,166 @@ class Database:
                         )
                         .values(**values)
                     )
-                else:
-                    conn.execute(
-                        insert(story_scenes).values(
-                            conversation_id=conversation_id, **values
-                        )
+                    if found.rowcount:
+                        continue
+                    values["id"] = scene["id"]
+                conn.execute(
+                    insert(story_scenes).values(
+                        conversation_id=conversation_id, **values
                     )
+                )
             return True
+
+    def next_story_change(self) -> int:
+        """A number for a change of a story's scenes by hand, larger than those of all before it."""
+        with self.connection() as conn:
+            return conn.execute(
+                text("SELECT nextval('story_versions_id_seq')")
+            ).scalar_one()
+
+    def add_story_version(self, conversation_id: str, keep: int, **values) -> int:
+        """Keep what a story was before a change (versions.py), and only the newest `keep` of them."""
+        with self.connection() as conn:
+            version_id = conn.execute(
+                insert(story_versions)
+                .values(conversation_id=conversation_id, **values)
+                .returning(story_versions.c.id)
+            ).scalar_one()
+            newest = (
+                select(story_versions.c.id)
+                .where(story_versions.c.conversation_id == conversation_id)
+                .order_by(story_versions.c.id.desc())
+                .limit(keep)
+            )
+            conn.execute(
+                delete(story_versions).where(
+                    story_versions.c.conversation_id == conversation_id,
+                    story_versions.c.id.not_in(newest),
+                )
+            )
+            return version_id
+
+    def get_story_versions(self, conversation_id: str) -> List[dict]:
+        """The versions of a story, oldest first, without the stories they hold (`other`, `files`)."""
+        columns = [c for c in story_versions.c if c.name not in ("other", "files")]
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(*columns)
+                .where(story_versions.c.conversation_id == conversation_id)
+                .order_by(story_versions.c.id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def get_story_version(
+        self, conversation_id: str, version_id: int
+    ) -> Optional[dict]:
+        """A version with the story it holds."""
+        with self.connection() as conn:
+            return self._row_to_dict(
+                conn.execute(
+                    select(story_versions).where(
+                        story_versions.c.id == version_id,
+                        story_versions.c.conversation_id == conversation_id,
+                    )
+                ).fetchone()
+            )
+
+    def get_open_story_versions(self, message_id: int) -> List[dict]:
+        """The versions of an answer that is still being written."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(story_versions).where(
+                    story_versions.c.message_id == message_id,
+                    story_versions.c.left_as.is_(None),
+                )
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def update_story_version(self, version_id: int, **values) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                update(story_versions)
+                .where(story_versions.c.id == version_id)
+                .values(**values)
+            )
+
+    def release_story_versions(self, message_id: int) -> None:
+        """The answer that made these changes is replaced: no answer shows them any more."""
+        with self.connection() as conn:
+            conn.execute(
+                update(story_versions)
+                .where(story_versions.c.message_id == message_id)
+                .values(message_id=None, untold=False)
+            )
+
+    def delete_story_version(self, version_id: int) -> None:
+        with self.connection() as conn:
+            conn.execute(
+                delete(story_versions).where(story_versions.c.id == version_id)
+            )
+
+    def get_story_version_files(self, conversation_id: str) -> set:
+        """The parts whose audio a version of the story needs."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(story_versions.c.files).where(
+                    story_versions.c.conversation_id == conversation_id
+                )
+            )
+            return {key for row in rows for key in row.files}
+
+    def get_refused_takes(self, conversation_id: str) -> List[dict]:
+        """The texts of a story the voice service refused."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(story_takes)
+                .where(
+                    story_takes.c.conversation_id == conversation_id,
+                    story_takes.c.status == "refused",
+                )
+                .order_by(story_takes.c.id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def add_refused_take(
+        self, conversation_id: str, text_key: str, lines: list, characters: int
+    ) -> None:
+        """The voice service refused this text (once is enough)."""
+        with self.connection() as conn:
+            conn.execute(
+                pg_insert(story_takes)
+                .values(
+                    conversation_id=conversation_id,
+                    text_key=text_key,
+                    lines=lines,
+                    characters=characters,
+                    status="refused",
+                )
+                .on_conflict_do_nothing()
+            )
+
+    def get_story_notes(self, message_ids: List[int]) -> Dict[int, str]:
+        """What the builder was told with these messages of the user (versions.py), by message id."""
+        if not message_ids:
+            return {}
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(message_story_notes).where(
+                    message_story_notes.c.message_id.in_(list(message_ids))
+                )
+            )
+            return {row.message_id: row.note for row in rows}
+
+    def save_story_note(self, message_id: int, conversation_id: str, note: str) -> None:
+        """Keep what the builder is told with a message; a message keeps its first note."""
+        with self.connection() as conn:
+            conn.execute(
+                pg_insert(message_story_notes)
+                .values(
+                    message_id=message_id, conversation_id=conversation_id, note=note
+                )
+                .on_conflict_do_nothing(index_elements=["message_id"])
+            )
 
     def delete_messages_by_conversation(self, conversation_id: str) -> int:
         """

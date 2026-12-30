@@ -113,6 +113,7 @@ from backend.services.conversation_summary import (
 )
 from backend.models.attachments import AttachmentType
 from backend.services.speech import runs as speech_runs
+from backend.services.story import versions as story_versions
 from backend.services.tools.story_tools import builder_prompt, story_tools
 
 logger = logging.getLogger(__name__)
@@ -411,7 +412,7 @@ async def _answer_parts(
     conversation = db.get_conversation_by_id(conversation_id)
     story_of = (conversation or {}).get("story_of")
     if story_of and not _has_agent(current_user, conversation):
-        return _builder_parts(current_user, conversation, config)
+        return _builder_parts(current_user, conversation, config, answer_id)
     # In a hidden conversation hidden content is plainly shown, so its agent sees all of its memory
     hide = hide and not conversation_hidden(conversation)
     # What the agent hides on its own: the user's words, else the server's (empty: nothing)
@@ -427,7 +428,7 @@ async def _answer_parts(
     )
     if story_of and config.supports_tools:
         tools = tools or ToolRegistry([])
-        for tool in story_tools(story_of, current_user):
+        for tool in story_tools(story_of, current_user, answer_id):
             tools.add(tool)
     toolset = McpToolset()
     if mcp:
@@ -485,7 +486,10 @@ def _has_agent(current_user: dict, conversation: dict) -> bool:
 
 
 def _builder_parts(
-    current_user: dict, conversation: dict, config: ModelConfig
+    current_user: dict,
+    conversation: dict,
+    config: ModelConfig,
+    answer_id: Optional[int] = None,
 ) -> AnswerParts:
     """
     The chat with a story's builder (docs/stories.md) without an agent: its own prompt and tools, no
@@ -493,7 +497,7 @@ def _builder_parts(
     """
     story_of = conversation["story_of"]
     return AnswerParts(
-        ToolRegistry(story_tools(story_of, current_user))
+        ToolRegistry(story_tools(story_of, current_user, answer_id))
         if config.supports_tools
         else None,
         ConversationHistoryBuilder(db),
@@ -538,6 +542,7 @@ async def ask_after_message(
         scale_uploads=config.scale_uploads,
     )
     entries = memory_snapshot.with_notes(entries, memory, conversation_id, store=False)
+    entries = story_versions.with_notes(entries, conversation_id, store=False)
     max_images, read_file = (
         image_limit(config),
         reads_files(tools if config.supports_tools else None),
@@ -1931,6 +1936,7 @@ async def stream_generate(
                     message_id, request_body.conversationId, **fields
                 )
                 speech_runs.forget(request_body.conversationId, message_id)
+            story_versions.answer_ended(message_id)
             if row is None:  # Not regenerated, or the answer was deleted meanwhile
                 row = db.create_agent_message(
                     message_id=message_id,
@@ -1978,6 +1984,8 @@ async def stream_generate(
             return
 
         try:
+            if regenerated is not None:
+                story_versions.answer_replaced(message_id)
             (
                 tools,
                 history_builder,
@@ -2027,6 +2035,8 @@ async def stream_generate(
             entries = memory_snapshot.with_notes(
                 entries, memory, request_body.conversationId
             )
+            # In the chat with a story's builder: what the user took back of its changes
+            entries = story_versions.with_notes(entries, request_body.conversationId)
             # At most the images the model's provider takes, the oldest left out (backend/llm/images.py),
             # so that the budget and the summary count only what is sent
             max_images, read_file = (
@@ -2134,7 +2144,11 @@ async def stream_generate(
             )
 
             async for event_type, event_data in run_agent(
-                config, history_messages, system_prompt=system_prompt, tools=tools
+                config,
+                history_messages,
+                system_prompt=system_prompt,
+                tools=tools,
+                stopped_record=answer_record,
             ):
                 if event_type == "step":
                     answered = True
@@ -2462,6 +2476,7 @@ async def context_size(
     entries = memory_snapshot.with_notes(
         entries, memory, conversation_id, store=False
     )  # Estimated, not stored
+    entries = story_versions.with_notes(entries, conversation_id, store=False)
     # Only the images the model's provider takes count (backend/llm/images.py)
     entries = limit_entry_images(
         entries,
