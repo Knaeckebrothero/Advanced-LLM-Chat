@@ -141,13 +141,22 @@ def _members(settings: dict) -> list[dict]:
     return [member for member in members if (member.get("name") or "").strip()]
 
 
-def _cast_voice(name: str, cast: dict[str, str]) -> Optional[str]:
-    """The voice of a speaker: by the whole name, else by a first name that only one of the cast has."""
+def cast_voices(settings: dict) -> dict[str, str]:
+    """The voices of the agent's cast, by their names in lower case."""
+    return {
+        member["name"].strip().casefold(): member["voice"]
+        for member in _members(settings)
+        if member.get("voice")
+    }
+
+
+def member_of(name: str, cast: dict[str, str]) -> Optional[str]:
+    """Who of the cast a speaker is: by the whole name, else by a first name that only one of them has."""
     if name.casefold() in cast:
-        return cast[name.casefold()]
+        return name.casefold()
     first = name.casefold().split()[0] if name.split() else ""
-    alike = {voice for known, voice in cast.items() if known.split()[0] == first}
-    return alike.pop() if len(alike) == 1 else None
+    alike = {voice: known for known, voice in cast.items() if known.split()[0] == first}
+    return alike.popitem()[1] if len(alike) == 1 else None
 
 
 async def give_voices(
@@ -156,25 +165,28 @@ async def give_voices(
     """
     Every line with the voice that says it. In roleplay mode the agent's voice is the narrator's;
     a character outside the cast gets a voice picked from its name, so it keeps it in every message.
+    A story of its own voices knows who got which that way (picked, backend/services/story/cast.py).
     """
     if settings.get("mode") != "roleplay":
         return [VoiceLine(voice, line.text, n) for n, line in enumerate(lines)]
     # Voices belong to a provider: if the agent's isn't set up any more, its voices don't count
     own = provider.id == settings.get("provider")
-    cast = {
-        member["name"].strip().casefold(): member["voice"]
-        for member in _members(settings)
-        if own and member.get("voice")
+    cast = cast_voices(settings) if own else {}
+    picked = {
+        one["name"].casefold(): one["voice"]
+        for one in (settings.get("picked") or [])
+        if own
     }
     others = (settings.get("otherVoices") or {}) if own else {}
     kinds = {line.speaker.casefold(): line.kind for line in lines if line.kind}
-    taken = {voice, *cast.values()}
+    taken = {voice, *cast.values(), *picked.values()}
     chosen = {NARRATOR.casefold(): voice}
     for line in lines:
         name = line.speaker.casefold()
         if name in chosen:
             continue
-        found = _cast_voice(line.speaker, cast)
+        member = member_of(line.speaker, cast)
+        found = picked.get(name) or (cast[member] if member else None)
         if found is None:
             kind = kinds.get(name)
             pool = (

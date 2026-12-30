@@ -518,6 +518,7 @@ stories = Table(
     Column("agent_spent", Integer),  # Credits, since the user last said yes
     Column("proposal", JSONB),  # See backend/services/story/budget.py
     Column("known", JSONB),  # What the builder knows of it, see story/told.py
+    Column("speech", JSONB),  # Its own voices, see story/cast.py; None = the agent's
     Column("created_at", DateTime, server_default=func.now()),
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )

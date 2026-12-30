@@ -215,6 +215,11 @@ def state(conversation_id: str) -> Optional[dict]:
         "proposal": budget.shown(story, rows, provider),
         "seconds": round(sum(scene["duration"] or 0 for scene in scenes)),
         "changes": versions.changes(conversation_id),
+        # Changes with who speaks and with which voice
+        "castVersion": text_version(
+            json.dumps([story["speech"], [row["script"] for row in rows]])
+        ),
+        "speech": story["speech"],  # For the builder (told.py)
         "marks": marks.shown(db.get_story_marks(conversation_id), scenes),
     }
     result["version"] = hashlib.sha256(json.dumps(result).encode()).hexdigest()[:16]

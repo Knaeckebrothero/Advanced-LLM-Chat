@@ -615,6 +615,47 @@ def _tidy_files(conversation_id: str) -> None:
     voices.delete_files(conversation_id, kept)
 
 
+async def fit_voices(
+    conversation_id: str, earlier: Optional[dict[int, list[dict]]] = None
+) -> None:
+    """
+    The story has other voices (cast.py): what somebody else says now has no voice yet, and isn't
+    made by itself. Everything else keeps its audio.
+
+    :param earlier: Parts these scenes (by their ids) had with the voices it has now.
+    """
+    earlier = earlier or {}
+    for scene in db.get_story_scenes(conversation_id):
+        while scene and scene["script"] and scene["parts"] is not None:
+            story = db.get_story(conversation_id)
+            if story is None:
+                return
+            parts = await _parts(
+                conversation_id,
+                scene,
+                story["player"],
+                before=scene["script"],
+                earlier=earlier.get(scene["id"]) or [],
+                back=scene["id"] in earlier,
+            )
+            now = scene_of(conversation_id, scene["id"])
+            if now and any(now[c] != scene[c] for c in ("script", "parts")):
+                scene = now  # Changed meanwhile, so once more with that
+                continue
+            if now and parts is not None and parts != scene["parts"]:
+                after = {**now, "parts": parts}
+                more = missing_characters([after]) > missing_characters([now])
+                db.update_story_scene(
+                    conversation_id,
+                    scene["id"],
+                    parts=parts,
+                    # Voices that are being made go on, if this takes no more than was asked for
+                    voice=now["voice"] and not more,
+                )
+            break
+    _tidy_files(conversation_id)
+
+
 def want_voices(
     conversation_id: str, scene_ids: Optional[Iterable[int]] = None
 ) -> list[int]:
@@ -1066,7 +1107,7 @@ def pick_take(conversation_id: str, scene_id: int, key: str, take_key: str) -> b
     )
 
 
-def turn_back(
+async def turn_back(
     conversation_id: str, version_id: int, since: str = "ask", by_user: bool = False
 ) -> bool:
     """
@@ -1078,7 +1119,21 @@ def turn_back(
     run = current(conversation_id)
     if run and run.step == "cut":
         raise Stopped("cut")
+    spoke = (db.get_story(conversation_id) or {}).get("speech")
+    before = db.get_story_version(conversation_id, version_id)
     taken_back = versions.turn(conversation_id, version_id, since, by_user)
+    speaks = db.get_story(conversation_id)["speech"]
+    if speaks != spoke:
+        # A scene that says the same as then has its voices already
+        scripts = {s["id"]: s["script"] for s in db.get_story_scenes(conversation_id)}
+        earlier = {
+            scene["id"]: scene["parts"] or []
+            for scene in before["other"]["scenes"]
+            if scripts.get(scene["id"]) != scene["script"]
+        }
+        await fit_voices(conversation_id, earlier)
+    elif speaks:  # A scene may be back with a voice that somebody doesn't have any more
+        await fit_voices(conversation_id)
     _tidy_files(conversation_id)
     return taken_back
 

@@ -14,9 +14,11 @@ from backend.database import db
 from backend.llm.tools import Tool, ToolError, ToolInputError
 from backend.llm.types import ModelConfig
 from backend.services import answer_runs
-from backend.services.speech.script import parse_script
+from backend.services.speech.providers import SpeechError, Voice
+from backend.services.speech.script import NARRATOR, parse_script
 from backend.services.story import (
     budget,
+    cast,
     listen,
     marks,
     prompts,
@@ -34,6 +36,10 @@ WAIT_SECONDS = 900
 POLL_SECONDS = 1
 # How many of the last changes story_read shows, of those that can be taken back
 CHANGES_SHOWN = 8
+# How many voices a look through them shows
+VOICES_SHOWN = 40
+# How somebody speaks, as the agents' settings have it (models/catalog.py)
+MANNER_CHARS = 300
 # The longest audio tag, as backend/services/speech/script.py reads them
 TAG_CHARS = 80
 
@@ -339,7 +345,7 @@ def story_tools(
         if back is not None:
             if title or notes or scenes:
                 raise ToolInputError("Give back on its own. Nothing was changed.")
-            return turn_back(story, back, since)
+            return await turn_back(story, back, since)
         # Checked before anything is changed
         cuts = cuts_of(story, scenes) if scenes else []
         gone = going(story, cuts, remove or []) if scenes else []
@@ -371,7 +377,7 @@ def story_tools(
             raise ToolInputError("Give a title, notes, scenes or back.")
         return "\n".join(said)
 
-    def turn_back(story: dict, number: int, since: str) -> str:
+    async def turn_back(story: dict, number: int, since: str) -> str:
         known = next((c for c in story["changes"] if c["id"] == number), None)
         if known is None:
             raise ToolInputError(
@@ -380,11 +386,14 @@ def story_tools(
         if since not in ("ask", "keep", "take"):
             raise ToolInputError("since is keep or take.")
         try:
-            taken_back = runs.turn_back(conversation_id, number, since)
+            taken_back = await runs.turn_back(conversation_id, number, since)
         except versions.ChangedSince:
             others = known["since"]
             what = [f'"{title}"' for title in others["scenes"]]
-            what += [f"the {name}" for name in others["texts"]]
+            what += [
+                "the voices" if name == "speech" else f"the {name}"
+                for name in others["texts"]
+            ]
             if others["whole"]:
                 raise ToolInputError(
                     "Scenes were added, removed or changed since"
@@ -411,8 +420,8 @@ def story_tools(
         known = next(c for c in after["changes"] if c["id"] == number)
         missing = after["missing"]["characters"] and after["hasVoices"]
         return (
-            f"{'Taken back' if taken_back else 'Brought back'}: {versions.named(known)}. The scenes have the voices "
-            f"they had with that text{', some of which are missing' if missing else ''}."
+            f"{'Taken back' if taken_back else 'Brought back'}: {versions.named(known)}. The scenes have the audio "
+            f"they had with that{', some of which is missing' if missing else ''}."
         )
 
     def _written(story: dict, numbers: list[int]) -> bool:
@@ -631,6 +640,152 @@ def story_tools(
             if len(part["takes"]) > 1
             else "The new take plays now."
         )
+
+    def described(voice: Optional[Voice], known: list[Voice]) -> str:
+        """A voice as story_cast takes it: by its name, or by its id if others have the name too."""
+        if voice is None:
+            return "a voice that isn't there any more"
+        alike = [v for v in known if v.name.casefold() == voice.name.casefold()]
+        said = voice.name if len(alike) == 1 else f"{voice.id} ({voice.name})"
+        return f"{said}: {voice.description}" if voice.description else said
+
+    def in_scenes(numbers: list[int]) -> str:
+        """[1, 2, 3, 5] as "scenes 1 to 3, 5"."""
+        spans: list[list[int]] = []
+        for number in numbers:
+            if spans and number == spans[-1][1] + 1:
+                spans[-1][1] = number
+            else:
+                spans.append([number, number])
+        said = ", ".join(f"{a}" if a == b else f"{a} to {b}" for a, b in spans)
+        return f"scene{'s' if len(numbers) > 1 else ''} {said}"
+
+    async def who_speaks() -> str:
+        provider, characters = await cast.characters(conversation_id)
+        known = await provider.voices()
+        by_id = {voice.id: voice for voice in known}
+        if not characters:
+            return "Nobody speaks yet: no scene is written."
+        used = {who.voice for who in characters}
+        other = next((voice.id for voice in known if voice.id not in used), None)
+        # What has to be spoken anew is the same with any other voice: theirs, and what can't be cut from it
+        takes = await asyncio.gather(
+            *(
+                cast.price(conversation_id, who.name, other)
+                for who in characters
+                if other
+            )
+        )
+        said = []
+        for number, who in enumerate(characters):
+            role = {"narrator": " (tells the story)", "player": " (the player's)"}
+            cost = budget.credits(provider, takes[number][0]) if other else None
+            said.append(
+                f"{who.name}{role.get(who.role, '')}: {described(by_id.get(who.voice), known)}"
+                + (" [picked for this story]" if who.chosen else "")
+                + (f". Speaks: {who.manner}" if who.manner else "")
+                + f". {len(who.lines)} lines in {in_scenes(who.scenes)}"
+                + (f", about {cost} credits with another voice" if cost else "")
+                + (", another voice costs nothing more now" if cost == 0 else "")
+            )
+        return "\n".join(said)
+
+    async def look_for(words: str) -> str:
+        provider, characters = await cast.characters(conversation_id)
+        known = await provider.voices()
+        found = cast.matching(known, words)
+        if not found:
+            kinds = dict.fromkeys(
+                word for v in known for word in v.description.split(", ") if word
+            )
+            return (
+                f"None of the {len(known)} voices has all of these words in its name or description. "
+                f"Try fewer or others. Words they have: {', '.join([*kinds][:60])}."
+            )
+        speaks = {}
+        for who in characters:
+            speaks.setdefault(who.voice, []).append(who.name)
+        said = [
+            f"- {described(voice, known)}"
+            + (f" (speaks {', '.join(speaks[voice.id])})" if voice.id in speaks else "")
+            for voice in found[:VOICES_SHOWN]
+        ]
+        if len(found) > VOICES_SHOWN:
+            said.append(f"And {len(found) - VOICES_SHOWN} more: look with more words.")
+        return "\n".join(said)
+
+    async def recast(changes: list[dict]) -> str:
+        provider, _ = voices.provider_of(voices.settings(conversation_id, None))
+        wanted: dict[str, dict] = {}
+        for one in changes:
+            what = wanted.setdefault(str(one.get("name") or "").strip(), {})
+            if one.get("voice"):
+                what["voice"] = (await cast.voice_named(provider, str(one["voice"]))).id
+            if one.get("manner") is not None:
+                manner = " ".join(str(one["manner"]).split())
+                what["manner"] = manner[:MANNER_CHARS] or None
+        if not all(wanted.values()):
+            raise ToolInputError(
+                "Every change takes a name with a voice or a manner. Nothing was changed."
+            )
+        if "manner" in wanted.get(NARRATOR, {}):
+            raise ToolInputError(
+                "How the narrator tells belongs into the notes (story_change). Nothing was changed."
+            )
+        before = load()["missing"]["characters"]
+        changed = await cast.change(conversation_id, wanted, begin)
+        if not changed:
+            return "Everybody has that already."
+        said = [f"Changed for the whole story: {', '.join(changed)}."]
+        if any("manner" in what for what in wanted.values()):
+            said.append(
+                "How somebody speaks counts for what is written from now on; it changes no voice."
+            )
+        story = load()
+        more = story["missing"]["characters"] - before
+        if more > 0:
+            which = [
+                scene["number"]
+                for scene in story["scenes"]
+                if any(part["status"] in ("none", "failed") for part in scene["parts"])
+            ]
+            cost = budget.credits(provider, more)
+            said.append(
+                "Nothing was made or paid. What they say has no voice until it is made with story_voice, with "
+                f"lines around it that can't be cut apart: about {cost} credits more. Voices are missing in "
+                f"{in_scenes(which)}. You may spend {budget.left(conversation_id)} credits without asking."
+            )
+        elif story["missing"]["characters"] == before and any(
+            "voice" in what for what in wanted.values()
+        ):
+            said.append("No audio has to be made anew for it.")
+        return "\n".join(said)
+
+    async def casting(
+        find: Optional[str] = None, changes: Optional[list[dict]] = None
+    ) -> str:
+        load()
+        try:
+            if changes:
+                return await recast(changes)
+            return await (look_for(find) if find and find.strip() else who_speaks())
+        except cast.UnknownName as e:
+            _, characters = await cast.characters(conversation_id)
+            raise ToolInputError(
+                f"Nobody in the scripts is called {e}. There are: {', '.join(who.name for who in characters)}. "
+                "Nothing was changed."
+            )
+        except cast.UnknownVoice as e:
+            raise ToolInputError(
+                f'There is no voice "{e}", or several have that name. Take a name or id from a look with find. '
+                "Nothing was changed."
+            )
+        except runs.Stopped:
+            raise ToolError(
+                "The voices were changed at the same moment, so nothing was changed. Try again."
+            )
+        except SpeechError as e:
+            raise ToolError(_problem(e.code).capitalize() + ".")
 
     def sound_of(scene: dict, line: int, take: int) -> bytes:
         """What was made of a line, as one of its takes."""
@@ -1000,6 +1155,48 @@ def story_tools(
             },
             func=voice,
         ),
+        Tool(
+            name="story_cast",
+            title="The voices",
+            description=(
+                "Who speaks with which voice. Everybody has one voice in the whole story. Without anything: all who "
+                "speak, with their voice, how they speak and where. find looks through the voices there are. changes "
+                "gives somebody another voice for this story, or says how they speak. It makes no audio and costs "
+                "nothing: you get what has to be spoken anew, and story_voice makes it."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "find": {
+                        "type": "string",
+                        "description": 'Words that all have to be in a voice\'s name or description, such as "female british" or "old"',
+                    },
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "description": "Who, as in the scripts",
+                                },
+                                "voice": {
+                                    "type": "string",
+                                    "description": "The voice's name, or its id if that is shown",
+                                },
+                                "manner": {
+                                    "type": "string",
+                                    "description": 'How they speak, for who writes the scenes: "dry, says little, never raises her voice". Empty: nothing said about it',
+                                },
+                            },
+                            "required": ["name"],
+                        },
+                    },
+                },
+                "required": [],
+            },
+            func=casting,
+        ),
         *([listening] if config and config.supports_audio else []),
     ]
 
@@ -1028,6 +1225,7 @@ BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is reto
 - Voices cost money. Make them when the user asks, or when what they ask for can only be heard with new ones, such as a line of a finished scene that you changed for them. For a large job the app asks the user itself: then end your answer, and don't ask in words as well.
 {{hearing}}
 - If a line sounds wrong, have that line spoken again and not its scene, and change one thing per try: first only another take, then its tag, then its punctuation or length, then its words. After two or three tries say that it doesn't work, and what else they could do.
+- If a voice doesn't fit somebody, story_cast gives them another one, everywhere in the story. You know the voices only by their descriptions, while the user can listen to samples on the page, under Voices. So name two or three that may fit and let them choose, unless they named one or leave it to you. All that this character says is then spoken anew: say what it takes.
 - When the voice service refused something, it doesn't say why, and nothing is sent again by itself. Tell the user, and settle with them what to do: other words that keep the moment, another voice, the narrator leading over it, or leaving it out. Then do that and have it spoken.
 - If a tool says that something failed, tell the user what and why.
 - What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again.

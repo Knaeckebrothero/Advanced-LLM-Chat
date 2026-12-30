@@ -12,7 +12,7 @@ import {
   IPersonaSpeech, ISpeechProvider, ISpeechVoice, ISpeechVoices, SpeechMode, SpeechProviderId, VoiceKind
 } from '../data/models/speech.model';
 import { ApiService } from '../services/api.service';
-import { SILENCE } from '../utils/silence';
+import { VoiceSampler } from '../utils/voice-sampler';
 import { describeHttpError } from './catalog-admin.utils';
 
 const PROVIDER_NAMES: Record<SpeechProviderId, string> = { elevenlabs: 'ElevenLabs', openai: 'OpenAI', local: 'Local' };
@@ -58,12 +58,8 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
 
   voices: ISpeechVoices | null = null;
   loadError: string | null = null;
-  // The voice whose sample loads or plays
-  sampling: string | null = null;
-  sampleLoading = false;
+  readonly sampler = new VoiceSampler();
   sampleError: string | null = null;
-  private audio: HTMLAudioElement | null = null;
-  private samples = new Map<string, string>();  // Object URLs, by provider and voice
 
   constructor(private api: ApiService, private translate: TranslateService) {}
 
@@ -76,9 +72,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.audio?.pause();
-    this.audio = null;
-    this.samples.forEach(url => URL.revokeObjectURL(url));
+    this.sampler.close();
   }
 
   /** The providers to pick from: the server's, and the agent's if it isn't set up (any more). */
@@ -181,49 +175,19 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   async playSample(voice: string | null): Promise<void> {
     const provider = this.provider;
     const wanted = voice ?? this.current?.defaultVoice;
-    this.audio?.pause();
     this.sampleError = null;
-    this.sampleLoading = false;
-    if (!provider || !wanted || this.sampling === wanted) {
-      this.sampling = null;
-      return;
-    }
-    this.sampling = wanted;
-    this.sampleLoading = true;
-    if (!this.audio) {
-      this.audio = new Audio(SILENCE);
-      this.audio.play().catch(() => undefined);
-    }
-    const audio = this.audio;
-    audio.onended = null;
-    const key = `${provider}/${wanted}`;
-    try {
-      let url = this.samples.get(key);
-      if (!url) {
-        url = URL.createObjectURL(await this.api.getVoiceSample(provider, wanted));
-        this.samples.set(key, url);
-      }
-      if (this.sampling !== wanted) return;
-      audio.src = url;
-      audio.onended = () => this.sampling = null;
-      await audio.play();
-    } catch (error) {
-      if (this.sampling !== wanted) return;
-      this.sampling = null;
-      // A browser that wants a new tap for the sound: the next one has the sample already
-      if (!(error instanceof DOMException)) this.sampleError = describeHttpError(error, this.translate);
-    } finally {
-      if (this.sampling === wanted || this.sampling === null) this.sampleLoading = false;
-    }
+    if (!provider || !wanted) return this.sampler.stop();
+    const error = await this.sampler.play(wanted, () => this.api.getVoiceSample(provider, wanted));
+    if (error) this.sampleError = describeHttpError(error, this.translate);
   }
 
   /** What the button of a voice's sample does now. */
   sampleLabel(voice: string | null): string {
     if (!this.isSampling(voice)) return 'speech.agent.sample';
-    return this.sampleLoading ? 'speech.agent.sampleLoading' : 'speech.agent.stopSample';
+    return this.sampler.loading ? 'speech.agent.sampleLoading' : 'speech.agent.stopSample';
   }
 
   isSampling(voice: string | null): boolean {
-    return this.sampling !== null && this.sampling === (voice ?? this.current?.defaultVoice);
+    return this.sampler.current !== null && this.sampler.current === (voice ?? this.current?.defaultVoice);
   }
 }

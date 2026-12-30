@@ -31,10 +31,6 @@ from backend.services.speech.script import DEFAULT_PROMPTS, FORMATS
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Speech"])
 
-# Samples of voices already loaded, so playing one again costs nothing
-_samples: dict[tuple[str, str], bytes] = {}
-MAX_SAMPLES = 100
-
 
 class SpeechState(BaseModel):
     """The speech of a message."""
@@ -270,17 +266,12 @@ async def get_voice_sample(
             status_code=status.HTTP_404_NOT_FOUND, detail="No such provider"
         )
     try:
-        if voice not in {known.id for known in await provider.voices()}:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="No such voice"
-            )
-        sample = _samples.get((provider_id, voice))
-        if sample is None:
-            sample = await provider.sample(voice)
-            if len(_samples) >= MAX_SAMPLES:
-                _samples.pop(next(iter(_samples)))
-            _samples[(provider_id, voice)] = sample
+        sample = await providers.sample_of(provider, voice)
     except SpeechError as e:
         logger.warning(f"No sample of voice {voice} of {provider_id}: {e}")
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=e.code)
+    if sample is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No such voice"
+        )
     return Response(content=sample, media_type="audio/mpeg")

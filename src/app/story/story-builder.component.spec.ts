@@ -15,7 +15,7 @@ describe('StoryBuilderComponent', () => {
   const after = { conversationId: 'c1', title: 'After' } as IStory;
 
   const change = (more: Partial<IStoryChange> = {}): IStoryChange => ({
-    id: 7, messageId: 12, takenBack: false, title: false, notes: true, scenes: [], since: { scenes: [], texts: [], all: false, whole: false }, ...more
+    id: 7, messageId: 12, takenBack: false, title: false, notes: true, voices: [], scenes: [], since: { scenes: [], texts: [], all: false, whole: false }, ...more
   });
   const answer = (id: number, position?: number, count?: number) => Message.fromApiResponse({
     id, conversationId: 'b1', roleName: 'Assistant', time: 1, type: 'agent', content: 'Done.', status: 'complete',

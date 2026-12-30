@@ -13,10 +13,16 @@ number it had then, whatever the writers and the voice service did to it in the 
 everything else was changed since, which nobody takes back without being asked. A scene that was
 joined with a changed one has that one's number (runs._join()), and goes back with it.
 
-What is compared are marks: {"title", "notes" (a hash), "cut_until", "scenes": [[id, change], ...]}.
+A change of the story's voices (stories.speech) is one of the story, like the title: it changes no
+scene, so it goes back without what was written since, and the other way round. runs.turn_back() then
+gives every scene the audio it has with these voices.
+
+What is compared are marks: {"title", "notes" and "speech" (hashes), "cut_until",
+"scenes": [[id, change], ...]}. A version from before a story had voices of its own has no "speech".
 """
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -34,7 +40,9 @@ SCENE_COLUMNS = [
     for column in story_scenes.c
     if column.name not in ("conversation_id", "position", "voice")
 ]
-TEXTS = ("title", "notes", "cut_until")
+TEXTS = ("title", "notes", "cut_until", "speech")
+# Those of them somebody can want to keep
+OWN_TEXTS = ("title", "notes", "speech")
 
 
 class ChangedSince(Exception):
@@ -55,7 +63,7 @@ class Since:
 
     scenes: list[int] = field(default_factory=list)  # Their ids
     gone: list[int] = field(default_factory=list)  # Of scenes that aren't there now
-    texts: list[str] = field(default_factory=list)  # "title", "notes"
+    texts: list[str] = field(default_factory=list)  # Of OWN_TEXTS
     # Scenes came or went both with the change and since: all of the story goes back, or nothing
     whole: bool = False
     # Everything the change made was changed since: keeping that leaves nothing to go back
@@ -84,6 +92,10 @@ def _marks(held: dict) -> dict:
         "notes": held["notes"]
         and hashlib.sha256(held["notes"].encode()).hexdigest()[:16],
         "cut_until": held["cut_until"],
+        "speech": held.get("speech")
+        and hashlib.sha256(
+            json.dumps(held["speech"], sort_keys=True).encode()
+        ).hexdigest()[:16],
         "scenes": [[scene["id"], scene["change"]] for scene in held["scenes"]],
     }
 
@@ -98,6 +110,11 @@ def _files(held: dict) -> list[str]:
             for part in parts or []
         }
     )
+
+
+def _changes(version: dict, name: str) -> bool:
+    """Whether the change made another one of TEXTS."""
+    return version["was"].get(name) != version["left_as"].get(name)
 
 
 @dataclass
@@ -135,20 +152,15 @@ def _compare(version: dict, now: dict) -> _Compared:
         gone=[scene_id for scene_id in left if scene_id in swapped - is_now.keys()],
         texts=[
             name
-            for name in ("title", "notes")
-            if version["was"][name] != version["left_as"][name]
-            and now[name] != version["left_as"][name]
+            for name in OWN_TEXTS
+            if _changes(version, name) and now[name] != version["left_as"].get(name)
         ],
     )
     since.whole = relisted and (
         list(is_now) != list(left)
         or any(scene_id not in was for scene_id in since.scenes)
     )
-    texts = [
-        name
-        for name in ("title", "notes")
-        if version["was"][name] != version["left_as"][name]
-    ]
+    texts = [name for name in OWN_TEXTS if _changes(version, name)]
     since.all = (
         bool(since)
         and not relisted
@@ -190,6 +202,20 @@ def begin(conversation_id: str, message_id: Optional[int]) -> int:
     )
 
 
+def not_its_own(conversation_id: str, name: str, before, now) -> None:
+    """
+    One of OWN_TEXTS is another one, and not by an answer that is being written: its change began
+    with that, and doesn't take it back.
+    """
+    for known in db.get_story_versions(conversation_id):
+        if known["left_as"] is not None:
+            continue
+        version = db.get_story_version(conversation_id, known["id"])
+        if version["other"].get(name) == before:
+            other = {**version["other"], name: now}
+            db.update_story_version(known["id"], other=other, was=_marks(other))
+
+
 def end(conversation_id: str, version_id: int) -> None:
     """The change is complete: note how it left the story, and what it was, if anything."""
     version = db.get_story_version(conversation_id, version_id)
@@ -215,6 +241,8 @@ def end(conversation_id: str, version_id: int) -> None:
     what = {
         "title": version["was"]["title"] != marks["title"],
         "notes": version["was"]["notes"] != marks["notes"],
+        # The names of those who speak with another voice
+        "voices": voices.others_speak(version["other"].get("speech"), held["speech"]),
         "scenes": scenes,
     }
     if not any(what.values()):
@@ -266,6 +294,7 @@ def changes(conversation_id: str) -> list[dict]:
                 "takenBack": version["taken_back"],
                 "title": what["title"],
                 "notes": what["notes"],
+                "voices": what.get("voices") or [],
                 "scenes": what["scenes"],
                 "since": {
                     "scenes": [titles[scene_id] for scene_id in since.scenes]
@@ -317,21 +346,27 @@ def turn(conversation_id: str, version_id: int, since: str, by_user: bool) -> bo
         order = list(before)
     else:
         order = list(there)
-    rows = [
-        _put_back(before[scene_id], there)
-        if everything or scene_id in goes_back or scene_id not in there
-        else {"id": scene_id}
-        for scene_id in order
-    ]
     texts = {
         name: other[name]
         for name in TEXTS
-        if everything
-        or (
-            version["was"][name] != version["left_as"][name]
-            and (since == "take" or now[name] == version["left_as"][name])
+        if name in other
+        and (
+            everything
+            or (
+                _changes(version, name)
+                and (since == "take" or now[name] == version["left_as"].get(name))
+            )
         )
     }
+    speaks_as_then = "speech" in texts and texts["speech"] != held["speech"]
+    rows = [
+        _put_back(before[scene_id], there, speaks_as_then)
+        if everything or scene_id in goes_back or scene_id not in there
+        else _voices_back(before.get(scene_id), there[scene_id])
+        if speaks_as_then
+        else {"id": scene_id}
+        for scene_id in order
+    ]
     db.set_story_scenes(conversation_id, rows, **texts)
     db.update_story_version(
         version_id,
@@ -345,6 +380,9 @@ def turn(conversation_id: str, version_id: int, since: str, by_user: bool) -> bo
                 name: version["what"][name] and name in texts
                 for name in ("title", "notes")
             },
+            "voices": (version["what"].get("voices") or [])
+            if "speech" in texts
+            else [],
             "scenes": [
                 scene
                 for scene in version["what"]["scenes"]
@@ -358,10 +396,37 @@ def turn(conversation_id: str, version_id: int, since: str, by_user: bool) -> bo
     return not version["taken_back"]
 
 
-def _put_back(scene: dict, there: dict[int, dict]) -> dict:
+def _says_the_same(one: dict, other: dict) -> bool:
+    """The same words with the same voices, however they are cut into parts."""
+    ours, theirs = (
+        [line for part in scene["parts"] or [] for line in part["lines"]]
+        for scene in (one, other)
+    )
+    return one["script"] == other["script"] and ours == theirs
+
+
+def _voices_back(scene: Optional[dict], there: dict) -> dict:
+    """The columns of a scene that stays, when the story speaks with the voices it had again."""
+    if (
+        scene is None
+        or not scene["parts"]
+        or scene["script"] != there["script"]
+        or _says_the_same(scene, there)  # Nobody in it had another voice
+    ):
+        return {"id": there["id"]}
+    parts = voices.calm(voices.found_again(scene["parts"], [there]))
+    return {"id": there["id"], "parts": parts, "voice": False}
+
+
+def _put_back(scene: dict, there: dict[int, dict], speaks_as_then: bool) -> dict:
     """The columns of a scene as it was, with the voices that were made of its text since."""
     same = there.get(scene["id"])
-    if same and same["script"] == scene["script"] and same["parts"]:
+    if (
+        same
+        and same["script"] == scene["script"]
+        and same["parts"]
+        and (not speaks_as_then or _says_the_same(scene, same))
+    ):
         parts = same["parts"]
     else:
         parts = voices.calm(voices.found_again(scene["parts"], there.values()))
@@ -376,4 +441,6 @@ def named(change: dict) -> str:
         for scene in change["scenes"]
     ]
     said += [f"the {name}" for name in ("title", "notes") if change[name]]
+    if change.get("voices"):
+        said.append(f"the voice of {' and '.join(change['voices'])}")
     return "; ".join(said)
