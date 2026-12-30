@@ -1,0 +1,986 @@
+#!/usr/bin/env python3
+"""
+Test of the stories of chats (docs/stories.md), through the real app, a real Postgres, the fake
+OpenAI server as the model that writes and builds, and speech_test.py's fake of ElevenLabs.
+
+Covers: reading a model's cut, the parts of a script for the voices; a story from the cut to the
+voices, that goes on without the browser and stops before the voices; edits, rewrites and undo,
+where only what changed is spoken again; what the user changes while a model writes; refusals of
+the model and of the voice service, trying again, leaving out; the messages since then; the
+builder's chat and its tools; stop, a restart, deleting; only the owner, no guests.
+
+It creates the database <POSTGRES_DB>_story_test if needed (or --database, whose name must
+contain "test") and deletes its own test users and models, so it never touches the real database:
+
+    python backend/services/tests/story_test.py
+
+Exit code 0 if every check passed.
+"""
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+from uuid import uuid4
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+for folder in (PROJECT_ROOT, Path(__file__).parent):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import speech_test as base  # noqa: E402
+from speech_test import ADMIN, OTHER, answer, persona, question, rewrites  # noqa: E402
+
+CAST = {
+    "mode": "roleplay",
+    "provider": "elevenlabs",
+    "voice": "v-narrator",
+    "cast": [{"name": "Mara", "voice": "v-mara", "manner": "slow and dry"}],
+    "otherVoices": {"female": ["v-f1"], "male": ["v-m1"]},
+    "user": {"name": "Alex", "voice": "v-alex", "manner": None},
+}
+CUT = """Title: The Lamp
+Player: Alex
+1.1 | 2.1 | On the Stairs | Lighthouse, night | They climb.
+2.2 | 4.1 | The Lamp | The top room, later | The lamp goes out."""
+NOTES = "People: Mara keeps the lamp.\nThreads: the matches.\nTone: calm."
+ONE = "Narrator: The lighthouse, at night.\nMara: [dry] Ninety steps.\nAlex: [out of breath] Only ninety?"
+TWO = "Narrator: Later, in the top room.\nMara: [startled] It went out.\nAlex: [calm] I have matches."
+
+
+class Browser(base.Browser):
+    async def chat(self, speech=CAST) -> tuple[str, list[int]]:
+        """A conversation of four messages; its id and theirs."""
+        agent = persona(speech, f"Speech test {uuid4()}") if speech else None
+        conversation = await self.conversation(agent)
+        ids = [
+            question(conversation, "*I start climbing.* Is it far?"),
+            answer(
+                conversation,
+                "**Mara:** Ninety steps.\n\n*Later, in the top room, the lamp goes out.* **Mara:** Oh.",
+            ),
+            question(conversation, "*I search my pockets.* I have matches."),
+            answer(conversation, "**Mara:** *She laughs.* Of course you do."),
+        ]
+        return conversation, ids
+
+    async def story(self, conversation: str, method="GET", path="", **kwargs) -> dict:
+        response = await self.call(method, f"/api/story/{conversation}{path}", **kwargs)
+        assert response.status_code == 200, f"{response.status_code} {response.text}"
+        return response.json()
+
+    async def settled(self, conversation: str) -> dict:
+        """The story once nobody works on it any more."""
+        for _ in range(500):
+            story = await self.story(conversation)
+            if not story["running"]:
+                return story
+            await asyncio.sleep(0.02)
+        raise AssertionError(f"not finished: {story}")
+
+    async def written(self, speech=CAST, **start) -> tuple[str, list[int], dict]:
+        """A chat with its story, both scenes written."""
+        conversation, ids = await self.chat(speech)
+        rewrites(CUT, NOTES, ONE, TWO)
+        await self.story(conversation, "POST", json={"modelId": writer(), **start})
+        story = await self.settled(conversation)
+        assert [s["status"] for s in story["scenes"]] != [], story
+        base.model.requests.clear()
+        return conversation, ids, story
+
+    async def change(self, conversation: str, scene: dict, **body) -> dict:
+        return await self.story(
+            conversation, "PATCH", f"/scene/{scene['id']}", json=body
+        )
+
+    async def voiced(self, conversation: str, **body) -> dict:
+        await self.story(conversation, "POST", "/run", json={"what": "voices", **body})
+        return await self.settled(conversation)
+
+
+def writer(name="Writer") -> int:
+    from backend.catalog import service
+
+    return next(m.id for m in service.list_models() if m.displayName == name)
+
+
+def statuses(story: dict) -> list[str]:
+    return [scene["status"] for scene in story["scenes"]]
+
+
+def parts(scene: dict) -> list[str]:
+    return [part["status"] for part in scene["parts"]]
+
+
+def asked(number: int) -> str:
+    """What the model was asked, the user's message of a request."""
+    return base.model.requests[number]["messages"][-1]["content"]
+
+
+def spoken(number: int) -> list[str]:
+    return [line["text"] for line in base.speech.requests[number][1]["inputs"]]
+
+
+def lines(count: int, word="Line") -> str:
+    """A long script: four of its lines fill a part, with two voices in each."""
+    return "\n".join(
+        f"{('Mara', 'Alex')[n % 2]}: {word} {n}{' word' * 90}" for n in range(count)
+    )
+
+
+def files(conversation: str) -> list[str]:
+    return [name for name in base.files(conversation) if name.startswith("story_")]
+
+
+# =========================================================================
+# Without the app
+# =========================================================================
+
+
+def rows(*texts: str) -> list[dict]:
+    return [
+        {
+            "id": n * 10,
+            "roleName": "user" if n % 2 else "Assistant",
+            "type": "text",
+            "content": text,
+        }
+        for n, text in enumerate(texts, 1)
+    ]
+
+
+def test_cut():
+    from backend.services.story.prompts import is_a_script, read_cut
+    from backend.services.story.transcript import Transcript
+
+    chat = Transcript(rows("One.\n\nTwo.", "Three.\n\nFour.\n\nFive.", "", "Six."))
+    assert [p.ref for p in chat.paragraphs] == [
+        "1.1",
+        "1.2",
+        "2.1",
+        "2.2",
+        "2.3",
+        "4.1",
+    ]
+    assert "--- Message 2, by the storyteller\n[2.1] Three." in chat.text("Alex")
+    assert "by the player, who plays Alex\n[1.1] One." in chat.text("Alex")
+    assert chat.find("[2]").ref == "2.1" and chat.find_end("2").ref == "2.3"
+    assert chat.find("9.1") is None and chat.find_end("2.9") is None
+
+    # Decorated, overlapping, out of order, and lines that are no scenes
+    cut = read_cut(
+        "**Title:** Counting\nPlayer: -\n\n"
+        "| 2.2 | 4 | **The End** | Outside, later | They stop. |\n"
+        "first | last | title | place | what\n"
+        '1.1 | 2.2 | "The Start" | Inside | They count. | To five.\n'
+        "7.1 | 8.1 | Nowhere | - | Not there.",
+        chat,
+    )
+    assert cut.title == "Counting" and cut.player is None, cut
+    assert [(s.first, s.last, s.title) for s in cut.scenes] == [
+        ((10, 1), (20, 2), "The Start"),
+        ((20, 3), (40, 1), "The End"),
+    ], cut.scenes
+    assert not read_cut("I'm sorry, I can't help with that.", chat).scenes
+
+    source = "Word " * 1000
+    assert is_a_script("Narrator: " + "A long night. " * 60, source, {})
+    assert not is_a_script("Narrator: Short.", source, {})
+    assert not is_a_script("I'm sorry, but no. " * 50, source, {})
+
+
+def test_parts():
+    from backend.services.speech.providers import Provider, VoiceLine
+    from backend.services.story.voices import plan
+
+    class Small(Provider):
+        PART_CHARS, PART_VOICES = 100, 10
+
+    def lines(*texts):
+        return [VoiceLine("v", text, n) for n, text in enumerate(texts)]
+
+    def shape(planned):
+        return [(p["first"], p["last"], p["status"]) for p, _ in planned]
+
+    texts = [f"{n} " + "x" * 38 for n in range(7)]
+    planned = plan(lines(*texts), None, Small())
+    # Four parts, the last one not much shorter than the others where that is possible
+    assert shape(planned) == [
+        (0, 1, "none"),
+        (2, 3, "none"),
+        (4, 5, "none"),
+        (6, 6, "none"),
+    ]
+    old = [
+        {**part, "status": "ready", "starts": {str(part["first"]): 0}}
+        for part, _ in planned
+    ]
+    old[1]["status"] = "refused"
+
+    # A new line within the refused part, and one before everything: the others only move
+    texts[3] = "other"
+    after = plan(lines("new", *texts), old, Small())
+    assert shape(after) == [
+        (0, 0, "none"),
+        (1, 2, "ready"),
+        (3, 4, "none"),
+        (5, 6, "ready"),
+        (7, 7, "ready"),
+    ], shape(after)
+    assert after[1][0]["starts"] == {"1": 0} and after[1][0]["key"] == old[0]["key"]
+    assert after[3][0]["starts"] == {"5": 0}
+    assert [line.text for line in after[2][1]] == [texts[2], "other"]
+    # The same words of another voice are another part
+    other = [VoiceLine("w", line.text, line.number) for line in lines(*texts)]
+    assert {status for _, _, status in shape(plan(other, old, Small()))} == {"none"}
+
+
+# =========================================================================
+# Through the app
+# =========================================================================
+
+
+async def test_story():
+    """Cut, notes and scenes are made without the browser, then it waits for a look at the text."""
+    async with Browser(ADMIN) as browser:
+        conversation, ids = await browser.chat()
+        assert await browser.story(conversation) is None
+        rewrites(CUT, NOTES, ONE, TWO)
+        story = await browser.story(conversation, "POST", json={"modelId": writer()})
+        assert story["running"] and story["scenes"] == [], story
+        again = await browser.call("POST", f"/api/story/{conversation}", json={})
+        assert again.status_code == 409, again.text
+
+    async with Browser(ADMIN) as browser:
+        story = await browser.settled(conversation)
+        assert story["error"] is None and statuses(story) == ["written"] * 2, story
+        assert story["title"] == "The Lamp" and story["notes"] == NOTES, story
+        assert story["player"] == "Alex" and story["leftOut"] == "", story
+        first, second = story["scenes"]
+        assert (first["firstMessage"], first["lastMessage"]) == (1, 2), first
+        assert (second["firstMessage"], second["lastMessage"]) == (2, 4), second
+        assert first["title"] == "On the Stairs" and first["script"] == ONE, first
+        assert first["lines"][1] == {
+            "speaker": "Mara",
+            "text": "[dry] Ninety steps.",
+            "start": None,
+        }, first
+        assert not base.speech.requests and parts(first) == ["none"], first
+        assert story["missing"]["characters"] > 100, story["missing"]
+        assert story["missing"]["credits"] == round(
+            story["missing"]["characters"] * 0.22
+        )
+
+        # Every request begins with the same chat, for the provider's cache
+        requests = base.model.requests
+        assert len(requests) == 4, len(requests)
+        chat = asked(0).split("\n\n=====\n\n")[0]
+        assert "[2.2] *Later, in the top room" in chat, chat
+        assert "who plays Alex" in chat, chat
+        for n, request in enumerate(requests):
+            assert request["model"] == "writer", request["model"]
+            assert request["messages"][0] == requests[0]["messages"][0]
+            assert asked(n).startswith(chat + "\n\n=====\n\n"), n
+        assert "1. [1.1] to [2.1] On the Stairs" in asked(1), asked(1)[-1500:]
+        assert "scene 1 of 2, paragraphs [1.1] to [2.1]" in asked(2)
+        assert "- Mara: slow and dry\n- Alex\n" in asked(2) and NOTES in asked(2)
+        assert "The scene before ended with" not in asked(2)
+        assert f"The scene before ended with:\n{ONE}\n" in asked(3), asked(3)[-3000:]
+
+        source = await browser.story(conversation, path=f"/scene/{second['id']}/source")
+        assert [(m["number"], m["whole"], m["byUser"]) for m in source] == [
+            (2, False, False),
+            (3, True, True),
+            (4, True, False),
+        ], source
+        assert source[0]["text"].startswith("*Later"), source[0]
+        path = f"/api/story/{conversation}/scene/{first['id']}/audio"
+        assert (await browser.call("GET", path)).status_code == 404
+
+        # Nothing new: nothing is sent
+        same = await browser.call(
+            "GET", f"/api/story/{conversation}?version={story['version']}"
+        )
+        assert same.status_code == 204 and same.content == b"", same.text
+
+        story = await browser.voiced(conversation)
+        assert statuses(story) == ["voiced"] * 2 and story["error"] is None, story
+        assert len(base.speech.requests) == 2, base.speech.requests
+        first = story["scenes"][0]
+        said = next(b for _, b, _ in base.speech.requests if "night" in str(b))
+        assert said["inputs"] == [
+            {"text": "The lighthouse, at night.", "voice_id": "v-narrator"},
+            {"text": "[dry] Ninety steps.", "voice_id": "v-mara"},
+            {"text": "[out of breath] Only ninety?", "voice_id": "v-alex"},
+        ], said
+        assert [line["start"] for line in first["lines"]] == [0, 0.33, 0.67], first
+        assert 2 < first["duration"] < 3 and story["missing"]["characters"] == 0
+        audio = await browser.call("GET", path)
+        from backend.services.speech.audio import length
+
+        assert audio.headers["content-type"] == "audio/mpeg"
+        assert abs(length(audio.content) - first["duration"]) < 0.2, first
+        # Once more makes nothing: everything is there
+        story = await browser.voiced(conversation)
+        assert len(base.speech.requests) == 2 and len(files(conversation)) == 2
+
+        # Voices without a look at the text
+        base.speech.requests.clear()
+        _, _, story = await browser.written(voices=True)
+        assert statuses(story) == ["voiced"] * 2, story
+        # Without an agent there are voices as well: the default one and strangers'
+        _, _, story = await browser.written(speech=None, voices=True, style="close")
+        assert statuses(story) == ["voiced"] * 2 and story["player"] == "Alex", story
+        assert story["style"] == "close", story
+
+
+async def test_edits():
+    """Only what changed is spoken again; what the user does wins over what a model writes."""
+    async with Browser(ADMIN) as browser:
+        conversation, ids, story = await browser.written()
+        long = lines(9)
+        story = await browser.change(conversation, story["scenes"][0], script=long)
+        first = story["scenes"][0]
+        assert parts(first) == ["none"] * 3 and first["canUndo"], first
+        story = await browser.voiced(conversation, scenes=[first["id"]])
+        first, second = story["scenes"]
+        assert (first["status"], second["status"]) == ("voiced", "written"), story
+        assert len(base.speech.requests) == 3
+        assert base.speech.requests[2][1]["previous_request_ids"] == ["r1", "r2"]
+
+        base.speech.requests.clear()
+        story = await browser.change(
+            conversation, first, script=long.replace("Line 4", "[loud] Line four")
+        )
+        first = story["scenes"][0]
+        assert parts(first) == ["ready", "none", "ready"], first
+        assert first["status"] == "written" and first["duration"] > 2, first
+        assert story["missing"]["characters"] < 2500, story["missing"]
+        story = await browser.voiced(conversation, scenes=[first["id"]])
+        first = story["scenes"][0]
+        assert len(base.speech.requests) == 1 and "four" in str(spoken(0)), spoken(0)
+        starts = [line["start"] for line in first["lines"]]
+        assert starts == sorted(starts) and len(set(starts)) == 9, starts
+
+        # Undo, with the voices it had, and back again
+        story = await browser.change(conversation, first, undo=True)
+        assert story["scenes"][0]["script"] == long and statuses(story)[0] == "voiced"
+        story = await browser.change(conversation, first, undo=True)
+        assert "Line four" in story["scenes"][0]["script"], story
+        assert statuses(story)[0] == "voiced" and len(base.speech.requests) == 1
+
+        # Written anew with a wish; the old one stays until then, and to go back to
+        rewrites(TWO.replace("matches", "a torch"))
+        story = await browser.change(
+            conversation, story["scenes"][1], rewrite="A torch, please"
+        )
+        assert story["scenes"][1]["script"] == TWO and story["running"], story
+        assert statuses(story)[1] in ("waiting", "writing"), story
+        story = await browser.settled(conversation)
+        second = story["scenes"][1]
+        assert "torch" in second["script"] and second["canUndo"], second
+        assert second["instruction"] is None, second
+        assert f"This scene was written before:\n{TWO}" in asked(0), asked(0)
+        assert "with this change: A torch, please" in asked(0)
+
+        # The user edits the scene while the model writes it: the edit stays
+        begun, go = asyncio.Event(), __import__("threading").Event()
+        loop = asyncio.get_running_loop()
+
+        def slow(body):
+            from backend.llm.tests.fake_openai_server import completion
+
+            loop.call_soon_threadsafe(begun.set)
+            go.wait(10)
+            return completion(ONE)
+
+        rewrites(slow)
+        await browser.change(conversation, second, rewrite="Shorter")
+        await asyncio.wait_for(begun.wait(), 10)
+        assert statuses(await browser.story(conversation))[1] == "writing"
+        mine = "Mara: This is mine."
+        await browser.change(conversation, second, script=mine)
+        go.set()
+        story = await browser.settled(conversation)
+        assert story["scenes"][1]["script"] == mine, story["scenes"][1]
+        assert (
+            await browser.call(
+                "PATCH",
+                f"/api/story/{conversation}/scene/{second['id']}",
+                json={"script": " \n "},
+            )
+        ).status_code == 400
+
+        # Title and notes
+        story = await browser.story(
+            conversation, "PATCH", json={"title": "Ninety", "notes": "Tone: dry"}
+        )
+        assert (story["title"], story["notes"]) == ("Ninety", "Tone: dry"), story
+
+        # The chat is edited: only the scene it belongs to says so
+        assert not any(s["chatChanged"] for s in story["scenes"])
+        response = await browser.call(
+            "PATCH",
+            "/api/message/patch",
+            json={
+                "id": ids[0],
+                "conversationId": conversation,
+                "version": 1,
+                "content": "*I run.*",
+            },
+        )
+        assert response.status_code == 200, response.text
+        story = await browser.story(conversation)
+        assert [s["chatChanged"] for s in story["scenes"]] == [True, False], story
+
+
+async def test_model_refuses():
+    """A refusal is shown at its scene, the others are written; it can be tried again."""
+    no = "I'm sorry, but I can't write this."
+    async with Browser(ADMIN) as browser:
+        conversation, _ = await browser.chat()
+        rewrites(CUT, NOTES, no, TWO)
+        await browser.story(
+            conversation, "POST", json={"modelId": writer(), "voices": True}
+        )
+        story = await browser.settled(conversation)
+        first, second = story["scenes"]
+        assert first["error"] == "refused" and first["errorDetail"] == no, first
+        assert first["script"] is None and second["script"] == TWO, story
+        # Voices without a look only if there is nothing to look at
+        assert second["status"] == "written" and not base.speech.requests, second
+        assert story["error"] is None, story
+
+        rewrites(ONE)
+        await browser.story(conversation, "POST", "/run", json={})
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["written"] * 2 and not story["scenes"][0]["error"]
+
+        # Not even the cut: the story says so and begins again when asked
+        other, _ = await browser.chat()
+        rewrites(no)
+        await browser.story(other, "POST", json={"modelId": writer()})
+        story = await browser.settled(other)
+        assert story["error"] == "refused" and story["errorDetail"] == no, story
+        rewrites(CUT, "I won't.", NOTES, ONE, TWO)
+        await browser.story(other, "POST", "/run", json={})
+        story = await browser.settled(other)
+        assert story["error"] == "refused" and len(story["scenes"]) == 2, story
+        await browser.story(other, "POST", "/run", json={})
+        assert statuses(await browser.settled(other)) == ["written"] * 2
+
+        # The model's server is down
+        from backend.llm.tests.fake_openai_server import HTTPError
+
+        broken, _ = await browser.chat()
+        rewrites(*[lambda body: HTTPError(400, {"error": {"message": "broken"}})] * 3)
+        await browser.story(broken, "POST", json={"modelId": writer()})
+        story = await browser.settled(broken)
+        assert story["error"] == "failed" and "broken" in story["errorDetail"], story
+
+        # A chat that doesn't fit the model
+        base.model.reset()
+        long, _ = await browser.chat()
+        answer(long, "Word. " * 20000)
+        await browser.story(long, "POST", json={"modelId": writer("Small")})
+        story = await browser.settled(long)
+        assert story["error"] == "too_long" and not base.model.requests, story
+
+
+REFUSED = (
+    400,
+    {"status": "content_refused", "message": "This text violates our terms"},
+)
+
+
+async def test_voices_refuse():
+    """A refused part isn't sent again until it says something else, or is left out."""
+    script = lines(9)
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        story = await browser.change(conversation, story["scenes"][0], script=script)
+        base.speech.failures.append(REFUSED)
+        scenes = [story["scenes"][0]["id"]]
+        story = await browser.voiced(conversation, scenes=scenes)
+        first = story["scenes"][0]
+        assert parts(first) == ["refused", "ready", "ready"], (
+            first,
+            base.speech.requests,
+        )
+        assert first["status"] == "written" and story["error"] is None, story
+        assert first["lines"][0]["start"] is None and first["lines"][3]["start"] == 0
+        assert len(base.speech.requests) == 3
+        story = await browser.voiced(conversation, scenes=scenes)
+        assert len(base.speech.requests) == 3, "sent again"
+
+        key = first["parts"][0]["key"]
+        story = await browser.change(conversation, first, leaveOut=key)
+        assert statuses(story)[0] == "voiced" and story["scenes"][0]["duration"] > 3
+        story = await browser.change(conversation, first, takeBack=key)
+        assert parts(story["scenes"][0])[0] == "refused"
+        # Reworded, only that part is sent
+        story = await browser.change(
+            conversation, first, script=script.replace("Line 0", "Dear reader")
+        )
+        assert parts(story["scenes"][0]) == ["none", "ready", "ready"], story
+        story = await browser.voiced(conversation, scenes=scenes)
+        assert statuses(story)[0] == "voiced" and len(base.speech.requests) == 4
+        assert spoken(3)[0].startswith("Dear reader"), spoken(3)
+
+        # Many refusals: it stops, to protect the account
+        many = lines(23, "Other")
+        story = await browser.change(conversation, first, script=many)
+        assert len(story["scenes"][0]["parts"]) == 6
+        base.speech.requests.clear()
+        base.speech.failures.extend([REFUSED] * 6)
+        story = await browser.voiced(conversation, scenes=scenes)
+        assert story["error"] == "refused_often", story
+        assert parts(story["scenes"][0]) == ["refused"] * 3 + ["none"] * 3, story
+        assert len(base.speech.requests) == 3
+
+        # No credits: it stops at once, and goes on later
+        base.speech.failures.clear()
+        base.speech.failures.append(
+            (401, {"status": "quota_exceeded", "message": "No"})
+        )
+        story = await browser.voiced(conversation, scenes=scenes)
+        assert story["error"] == "quota", story
+        assert parts(story["scenes"][0]) == ["refused"] * 3 + ["failed", "none", "none"]
+        story = await browser.voiced(conversation, scenes=scenes)
+        assert parts(story["scenes"][0]) == ["refused"] * 3 + ["ready"] * 3, story
+
+
+async def test_new_messages():
+    """The chat goes on: the last scene gets longer, a new one follows, the others stay."""
+    async with Browser(ADMIN) as browser:
+        conversation, ids, _ = await browser.written()
+        story = await browser.voiced(conversation)
+        first, second = story["scenes"]
+        assert story["newMessages"] == 0
+        question(conversation, "*I light it.*")
+        answer(conversation, "**Mara:** Better.\n\n*The next morning they sail.*")
+        story = await browser.story(conversation)
+        assert story["newMessages"] == 2 and statuses(story) == ["voiced"] * 2, story
+
+        more = NOTES + "\nArc: they leave."
+        two, three = TWO + "\nMara: Better.", "Narrator: The next morning, at sea."
+        rewrites(
+            "2.2 | 6.1 | The Lamp | The top room | The lamp burns again.\n"
+            "6.2 | 6.2 | At Sea | A boat, morning | They leave.",
+            more,
+            two,
+            three,
+        )
+        base.model.requests.clear()
+        base.speech.requests.clear()
+        await browser.story(conversation, "POST", "/run", json={"what": "new_messages"})
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["voiced", "written", "written"], story
+        assert story["notes"] == more and story["newMessages"] == 0, story
+        assert [s["title"] for s in story["scenes"]] == [
+            "On the Stairs",
+            "The Lamp",
+            "At Sea",
+        ]
+        assert story["scenes"][1]["id"] == second["id"], story
+        assert (
+            story["scenes"][1]["lastMessage"] == 6
+            and story["scenes"][2]["script"] == three
+        )
+        assert "New are the paragraphs from [5.1] on" in asked(0), asked(0)
+        assert not base.speech.requests
+
+        # Nothing that belongs to the story: nothing changes, and it isn't asked for again
+        question(conversation, "(Thanks, that was fun!)")
+        rewrites("none")
+        await browser.story(conversation, "POST", "/run", json={"what": "new_messages"})
+        story = await browser.settled(conversation)
+        assert len(story["scenes"]) == 3 and story["newMessages"] == 0, story
+        assert story["leftOut"] == "7" and story["error"] is None, story
+
+
+def calls(name: str, arguments: dict):
+    """The model calls a tool."""
+    from backend.llm.tests.fake_openai_server import chunk, tool_call_delta, usage_chunk
+
+    return lambda body: iter(
+        [
+            chunk(
+                tool_calls=[
+                    tool_call_delta(
+                        0, id="c1", name=name, arguments=json.dumps(arguments)
+                    )
+                ]
+            ),
+            chunk(finish_reason="tool_calls"),
+            usage_chunk(5, 5),
+        ]
+    )
+
+
+async def test_builder():
+    """The chat with the builder: its own prompt and tools, which change the same story."""
+    async with Browser(ADMIN) as browser:
+        conversation, ids, story = await browser.written()
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        again = await browser.story(conversation, "POST", "/builder")
+        assert again["conversationId"] == builder != conversation
+        listed = (await browser.call("GET", "/api/conversations")).text
+        assert conversation in listed and builder not in listed, listed
+
+        async def ask(text: str, *script) -> tuple[list[str], str]:
+            """The tools' results and the answer."""
+            base.model.requests.clear()
+            base.speech.requests.clear()
+            rewrites(*script, "Done.")
+            response = await browser.call(
+                "POST",
+                "/api/message/send",
+                json={
+                    "conversationId": builder,
+                    "roleName": "user",
+                    "type": "text",
+                    "content": text,
+                },
+            )
+            assert response.status_code in (200, 201), response.text
+            response = await browser.call(
+                "POST",
+                "/api/message/stream-generate",
+                json={"conversationId": builder, "modelId": writer()},
+            )
+            assert response.status_code == 200 and "event: done" in response.text, (
+                response.text
+            )
+            last = base.model.requests[-1]["messages"]
+            return [m["content"] for m in last if m["role"] == "tool"], response.text
+
+        results, _ = await ask("What is there?", calls("story_read", {}))
+        assert "Title: The Lamp" in results[-1] and NOTES in results[-1], results
+        assert (
+            "1. On the Stairs (Lighthouse, night), messages 1 to 2: written, no voices yet"
+            in results[-1]
+        ), results
+        request = base.model.requests[0]
+        prompt = request["messages"][0]["content"]
+        assert "You are the builder of a story" in prompt and "[2.2] *Later" in prompt
+        assert "Tell stories" not in prompt and "{{" not in prompt, prompt[-300:]
+        assert {t["function"]["name"] for t in request["tools"]} == {
+            "story_read",
+            "story_write",
+            "story_edit",
+            "story_change",
+            "story_voice",
+        }, request["tools"]
+
+        results, _ = await ask("Read the first", calls("story_read", {"scenes": [1]}))
+        assert "2| Mara: [dry] Ninety steps." in results[-1], results
+
+        edits = [{"old": "[dry] Ninety", "new": "[amused] Ninety"}]
+        results, _ = await ask(
+            "Amused", calls("story_edit", {"scene": 1, "edits": edits})
+        )
+        assert results[-1].startswith("Changed."), results
+        story = await browser.story(conversation)
+        assert "[amused] Ninety steps" in story["scenes"][0]["script"], story
+        # Once more: the text isn't there any more
+        results, _ = await ask(
+            "Again", calls("story_edit", {"scene": 1, "edits": edits})
+        )
+        assert "there 0 times" in results[-1] and "Nothing was changed" in results[-1]
+
+        # The writer is asked in between
+        results, _ = await ask(
+            "Shorter",
+            calls("story_write", {"scenes": [2], "instruction": "Half as long"}),
+            TWO + "\nNarrator: The end.",
+        )
+        assert "2. The Lamp" in results[-1] and "written, no voices yet" in results[-1]
+        assert "with this change: Half as long" in asked(1), asked(1)[-900:]
+        story = await browser.story(conversation)
+        assert story["scenes"][1]["script"].endswith("The end."), story
+
+        # Voices, one part refused, reworded and spoken again
+        base.speech.failures.append(REFUSED)
+        results, _ = await ask("Speak it", calls("story_voice", {"scenes": [1]}))
+        assert "The voice service refused lines 1 to 3" in results[-1], results
+        results, _ = await ask("Show", calls("story_read", {"scenes": [1]}))
+        assert "1 (refused)| Narrator:" in results[-1], results
+        edits = [{"old": "Only ninety?", "new": "Just ninety?"}]
+        results, _ = await ask(
+            "Fix it",
+            calls("story_edit", {"scene": 1, "edits": edits}),
+            calls("story_voice", {"scenes": [1]}),
+        )
+        assert "written, with its voices, 0:02" in results[-1], results
+
+        # Both scenes as one: the last bounds are new, so it is written
+        scenes = [
+            {
+                "first": "1.1",
+                "last": "4.1",
+                "title": "One Night",
+                "place": "Lighthouse",
+                "happens": "All",
+            }
+        ]
+        results, _ = await ask(
+            "Merge them",
+            calls("story_change", {"scenes": scenes, "title": "Night"}),
+            ONE + "\n" + TWO,
+        )
+        assert "The story has 1 scenes now." in results[-1], results
+        story = await browser.story(conversation)
+        assert story["title"] == "Night" and len(story["scenes"]) == 1, story
+        assert story["scenes"][0]["script"] == ONE + "\n" + TWO, story
+        assert files(conversation) == [], files(conversation)
+        # The same bounds again keep the text
+        scenes[0]["title"] = "A Night"
+        results, _ = await ask("Rename it", calls("story_change", {"scenes": scenes}))
+        story = await browser.story(conversation)
+        assert story["scenes"][0]["title"] == "A Night", story
+        assert story["scenes"][0]["script"] == ONE + "\n" + TWO, story
+        bad = [{**scenes[0], "first": "9.1"}]
+        results, _ = await ask("Wrong", calls("story_change", {"scenes": bad}))
+        assert "have to be paragraphs of the chat" in results[-1], results
+
+        # It isn't one of the user's chats: the past chats don't have it
+        from backend.services import past_chats
+
+        assert "story_of" in Path(past_chats.__file__).read_text()
+        # The story goes, and the builder's chat with it
+        response = await browser.call("DELETE", f"/api/story/{conversation}")
+        assert response.status_code == 204, response.text
+        assert await browser.story(conversation) is None
+        assert base.db.get_conversation_by_id(builder) is None
+        assert base.db.get_conversation_by_id(conversation) is not None
+
+
+async def test_stop_restart_delete():
+    from backend.services.story import runs
+
+    async with Browser(ADMIN) as browser:
+        conversation, _, _ = await browser.written()
+        # Stopped while the voices are made: nothing goes on by itself
+        base.speech.hold.clear()
+        await browser.story(conversation, "POST", "/run", json={"what": "voices"})
+        for _ in range(200):
+            story = await browser.story(conversation)
+            if base.speech.requests:
+                break
+            await asyncio.sleep(0.02)
+        assert story["step"] == "voices" and "voicing" in statuses(story), story
+        story = await browser.story(conversation, "POST", "/stop")
+        base.speech.hold.set()
+        assert not story["running"] and statuses(story) == ["written"] * 2, story
+        assert story["error"] is None and runs.current(conversation) is None
+
+        # The server went away in the middle: the story says so, and goes on when asked
+        base.db.update_story(conversation, running=True)
+        for scene in story["scenes"]:
+            base.db.update_story_scene(conversation, scene["id"], voice=True)
+        story = await browser.story(conversation)
+        assert story["error"] == "interrupted" and not story["running"], story
+        await browser.story(conversation, "POST", "/run", json={})
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["voiced"] * 2 and not story["error"], story
+
+        # Without a voice service there is still a text
+        from backend import config
+
+        key, config.ELEVENLABS_API_KEY = config.ELEVENLABS_API_KEY, ""
+        openai = os.environ.pop("OPENAI_API_KEY")
+        try:
+            other, _, story = await browser.written()
+            assert statuses(story) == ["written"] * 2 and not story["hasVoices"], story
+            response = await browser.call(
+                "POST", f"/api/story/{other}/run", json={"what": "voices"}
+            )
+            assert response.status_code == 400, response.text
+            assert response.json()["detail"] == "unavailable", response.text
+        finally:
+            config.ELEVENLABS_API_KEY = key
+            os.environ["OPENAI_API_KEY"] = openai
+        # Now there is one: the parts are found out when the voices are made
+        story = await browser.voiced(other)
+        assert statuses(story) == ["voiced"] * 2, story
+
+        # A message in the middle of a scene goes, then all of them
+        assert len(files(conversation)) == 2
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        response = await browser.call("DELETE", f"/api/conversation/{conversation}")
+        assert response.status_code == 200, response.text
+        assert files(conversation) == [] and base.db.get_story(conversation) is None
+        assert base.db.get_conversation_by_id(builder) is None
+
+
+async def test_who():
+    async with Browser(ADMIN) as browser, Browser(OTHER) as other, Browser("") as guest:
+        conversation, _, story = await browser.written()
+        scene = story["scenes"][0]["id"]
+        for method, path, body in [
+            ("GET", "", None),
+            ("POST", "", {}),
+            ("PATCH", "", {"title": "x"}),
+            ("DELETE", "", None),
+            ("POST", "/run", {}),
+            ("POST", "/stop", None),
+            ("POST", "/builder", None),
+            ("GET", "/credits", None),
+            ("GET", f"/scene/{scene}/source", None),
+            ("GET", f"/scene/{scene}/audio", None),
+            ("PATCH", f"/scene/{scene}", {"script": "Mara: x"}),
+        ]:
+            for who in (other, guest):
+                response = await who.call(
+                    method, f"/api/story/{conversation}{path}", json=body
+                )
+                assert response.status_code == 403, (method, path, response.text)
+        own = await guest.conversation()
+        response = await guest.call("POST", f"/api/story/{own}", json={})
+        assert response.status_code == 403, response.text
+
+        # A scene of somebody else's story
+        mine = await other.conversation()
+        question(mine, "Hello there")
+        rewrites(
+            "Title: T\nPlayer: -\n1.1 | 1.1 | A | B | C",
+            NOTES,
+            "Narrator: Hello there.",
+        )
+        await other.story(mine, "POST", json={"modelId": writer()})
+        await other.settled(mine)
+        response = await other.call(
+            "PATCH", f"/api/story/{mine}/scene/{scene}", json={"script": "Mara: x"}
+        )
+        assert response.status_code == 404, response.text
+        assert (await browser.story(conversation, path="/credits"))["left"] == 8500
+        assert (await other.story(mine, path="/credits"))["left"] is None
+
+
+TESTS = [
+    test_cut,
+    test_parts,
+    test_story,
+    test_edits,
+    test_model_refuses,
+    test_voices_refuse,
+    test_new_messages,
+    test_builder,
+    test_stop_restart_delete,
+    test_who,
+]
+
+
+def main() -> int:
+    env_file = base.dotenv_values(base.find_dotenv())
+    name = os.environ.get("POSTGRES_DB") or env_file.get("POSTGRES_DB") or "llm_chat"
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--database",
+        default=f"{name}_story_test",
+        help="Test database, created if needed (default: <POSTGRES_DB>_story_test)",
+    )
+    args = parser.parse_args()
+    if "test" not in args.database:
+        print(
+            f"Refusing to run against '{args.database}': the name must contain 'test'"
+        )
+        return 2
+    base.configure(args.database)
+
+    from backend import config
+
+    logging.disable(logging.CRITICAL)
+    from backend.database.db_init import create_database_if_not_exists, migrate_schema
+
+    log = logging.getLogger("story-test")
+    create_database_if_not_exists(
+        config.POSTGRES_HOST,
+        config.POSTGRES_PORT,
+        config.POSTGRES_USER,
+        config.POSTGRES_PASSWORD,
+        args.database,
+        log,
+    )
+    from backend.catalog import service
+    from backend.database import db
+    from backend.llm.tests.fake_openai_server import FakeOpenAIServer
+    from backend.main import app
+    from backend.models.catalog import ModelCreate, ProviderBase
+    from backend.services.speech import providers
+    from backend.services.tools import story_tools
+
+    base.app, base.db = app, db
+    migrate_schema(db.engine, log)
+    db.init_tables()
+
+    base.MP3 = subprocess.run(
+        "ffmpeg -loglevel error -f lavfi -i sine=440:duration=1 -b:a 128k -f mp3 -".split(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    base.speech = base.FakeSpeechServer()
+    config.ELEVENLABS_BASE_URL = base.speech.url
+    providers.ElevenLabs.RETRY_DELAYS = (0.01, 0.01)
+    story_tools.POLL_SECONDS = 0.02
+
+    failures = 0
+    with FakeOpenAIServer() as fake:
+        base.model = fake
+        for test in TESTS:
+            base.clean()
+            service.upsert_provider(
+                ProviderBase(
+                    name=base.PROVIDER,
+                    kind="openai_compatible",
+                    baseUrl=fake.base_url,
+                    privacyTier="local",
+                )
+            )
+            provider = next(
+                p for p in service.list_providers() if p.name == base.PROVIDER
+            )
+            for number, (shown, window) in enumerate(
+                {"Writer": 200000, "Small": 16000}.items()
+            ):
+                service.create_model(
+                    ModelCreate(
+                        providerId=provider.id,
+                        displayName=shown,
+                        modelId=shown.lower(),
+                        contextWindow=window,
+                        sortOrder=1000 - number,
+                    )
+                )
+            fake.reset()
+            base.speech.reset()
+            try:
+                if asyncio.iscoroutinefunction(test):
+                    asyncio.run(test())
+                else:
+                    test()
+                print(f"PASS  {test.__name__}")
+            except Exception:
+                failures += 1
+                print(f"FAIL  {test.__name__}")
+                traceback.print_exc()
+            finally:
+                base.speech.hold.set()
+    base.clean()
+    db.close_all()
+    print(f"\n{len(TESTS) - failures}/{len(TESTS)} passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

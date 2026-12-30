@@ -30,7 +30,8 @@ import {
 import { IApiConversationCreate, IApiConversationUpdate, IConversationFile } from '../data/models/api.model';
 import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/models/conversation.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
-import { IConversationSpeech, IListenState, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
+import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
+import { IStory, IStorySceneChange, IStorySource, IStoryStart } from '../data/models/story.model';
 import {
   IKBFile,
   IKBMemory,
@@ -769,26 +770,77 @@ export class ApiService {
     );
   }
 
-  /** A whole chat read aloud, from a message on (0: the first one); credits also asks for what is left. */
-  async getListenState(conversationId: string, first: number, credits = false): Promise<IListenState> {
+  /** A conversation's story (docs/stories.md): null without one, 'same' if it is still this version. */
+  async getStory(conversationId: string, version = ''): Promise<IStory | null | 'same'> {
+    const response = await lastValueFrom(
+      this.http.get<IStory | null>(this.storyUrl(conversationId, version ? `?version=${version}` : ''),
+        { ...this.getHttpOptions(), observe: 'response' })
+    );
+    return response.status === 204 ? 'same' : response.body;
+  }
+
+  async createStory(conversationId: string, start: IStoryStart): Promise<IStory> {
+    return lastValueFrom(this.http.post<IStory>(this.storyUrl(conversationId), start, this.getHttpOptions()));
+  }
+
+  async changeStory(conversationId: string, change: { title?: string; notes?: string; modelId?: number | null }): Promise<IStory> {
+    return lastValueFrom(this.http.patch<IStory>(this.storyUrl(conversationId), change, this.getHttpOptions()));
+  }
+
+  async deleteStory(conversationId: string): Promise<void> {
+    await lastValueFrom(this.http.delete<void>(this.storyUrl(conversationId), this.getHttpOptions()));
+  }
+
+  /** Go on with what is still to do, make the voices (of these scenes, or all), or add the chat's new messages. */
+  async runStory(conversationId: string, what: 'go_on' | 'voices' | 'new_messages', scenes?: number[]): Promise<IStory> {
     return lastValueFrom(
-      this.http.get<IListenState>(`${this.baseUrl}/api/conversation/${conversationId}/listen?first=${first}&credits=${credits}`,
-        this.getHttpOptions())
+      this.http.post<IStory>(this.storyUrl(conversationId, '/run'), { what, scenes }, this.getHttpOptions())
     );
   }
 
-  /** Make the messages' speech that is missing; the server answers at once and goes on on its own. */
-  async startListening(conversationId: string, first: number): Promise<IListenState> {
+  async stopStory(conversationId: string): Promise<IStory> {
+    return lastValueFrom(this.http.post<IStory>(this.storyUrl(conversationId, '/stop'), {}, this.getHttpOptions()));
+  }
+
+  async changeStoryScene(conversationId: string, sceneId: number, change: IStorySceneChange): Promise<IStory> {
     return lastValueFrom(
-      this.http.post<IListenState>(`${this.baseUrl}/api/conversation/${conversationId}/listen`, { first }, this.getHttpOptions())
+      this.http.patch<IStory>(this.storyUrl(conversationId, `/scene/${sceneId}`), change, this.getHttpOptions())
     );
   }
 
-  /** Make no more of it. */
-  async stopListening(conversationId: string): Promise<void> {
-    await lastValueFrom(
-      this.http.delete<void>(`${this.baseUrl}/api/conversation/${conversationId}/listen`, this.getHttpOptions())
+  /** The messages a scene is from. */
+  async getStorySource(conversationId: string, sceneId: number): Promise<IStorySource[]> {
+    return lastValueFrom(
+      this.http.get<IStorySource[]>(this.storyUrl(conversationId, `/scene/${sceneId}/source`), this.getHttpOptions())
     );
+  }
+
+  /** What is ready of a scene (MP3); audio tells one from the next (IStoryScene.audio). */
+  async getStoryAudio(conversationId: string, sceneId: number, audio: string): Promise<Blob> {
+    return lastValueFrom(
+      this.http.get(this.storyUrl(conversationId, `/scene/${sceneId}/audio?v=${audio}`),
+        { ...this.getHttpOptions(), responseType: 'blob' })
+    );
+  }
+
+  /** What is left on the voice service's account; null if that isn't known or for others than admins. */
+  async getStoryCredits(conversationId: string): Promise<number | null> {
+    const { left } = await lastValueFrom(
+      this.http.get<{ left?: number | null }>(this.storyUrl(conversationId, '/credits'), this.getHttpOptions())
+    );
+    return left ?? null;
+  }
+
+  /** The id of the chat with the story's builder. */
+  async getStoryBuilder(conversationId: string): Promise<string> {
+    const builder = await lastValueFrom(
+      this.http.post<{ conversationId: string }>(this.storyUrl(conversationId, '/builder'), {}, this.getHttpOptions())
+    );
+    return builder.conversationId;
+  }
+
+  private storyUrl(conversationId: string, path = ''): string {
+    return `${this.baseUrl}/api/story/${conversationId}${path}`;
   }
 
   /** The default prompts that rewrite a message before it is read aloud. */

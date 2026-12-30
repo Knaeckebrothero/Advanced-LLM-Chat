@@ -11,20 +11,20 @@ from functools import partial
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from backend.api.messages import ask_after_message
 from backend.database import db
 from backend.security.auth import (
     get_current_user,
-    is_admin,
     require_admin,
     verify_conversation_ownership,
 )
 from backend.security.guest_limits import count_guest_request
 from backend.security.logging import crud_logger
 from backend.services.hidden_content import family_mode
-from backend.services.speech import listen, providers, runs
+from backend.services.speech import providers, runs
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import DEFAULT_PROMPTS, FORMATS
 
@@ -48,7 +48,6 @@ class SpeechState(BaseModel):
     duration: Optional[float] = None  # Seconds
     error: Optional[str] = None  # Why it failed: SpeechError.code
     madeAt: int  # Changes with the audio
-    forChat: bool = False  # Being made because the whole chat is read
 
 
 class ConversationSpeech(BaseModel):
@@ -68,40 +67,6 @@ class SpeechScript(BaseModel):
     mode: str  # single, roleplay
     lines: list[ScriptLine]
     voices: dict[str, str]  # The name of each speaker's voice
-
-
-class ListenSection(BaseModel):
-    """A message of a chat that is read as a whole."""
-
-    messageId: int
-    byUser: bool
-    status: str  # none, or as SpeechState.status
-    leftOut: bool  # It has no speech and won't get one, see error
-    error: Optional[str] = None
-    duration: Optional[float] = None
-    madeAt: int = 0
-
-
-class ListenMissing(BaseModel):
-    """What the sections that aren't ready take, about."""
-
-    messages: int
-    seconds: int  # Of audio
-    credits: Optional[int] = None  # Of the voice service, if it counts in them
-
-
-class ListenState(BaseModel):
-    """A chat read as a whole, from a message on."""
-
-    making: bool
-    error: Optional[str] = None  # Why the making stopped before the end
-    sections: list[ListenSection]
-    missing: ListenMissing
-    creditsLeft: Optional[int] = None  # Only for admins, and only if asked for
-
-
-class ListenStart(BaseModel):
-    first: int = 0  # The message to begin with, 0: the first one
 
 
 class SpeechStart(BaseModel):
@@ -207,19 +172,18 @@ async def get_speech_audio(
     """The finished speech of a message, an MP3."""
     _check_owner(conversation_id, current_user)
     speech = db.get_message_speech(message_id)
+    path = runs.audio_path(conversation_id, message_id)
     if (
         not speech
         or speech["conversation_id"] != conversation_id
         or speech["status"] != "ready"
-        or not runs.audio_path(conversation_id, message_id).is_file()
+        or not path.is_file()
     ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="No speech for this message"
         )
-    return Response(
-        content=await runs.read_audio(conversation_id, message_id),
-        media_type="audio/mpeg",
-        headers={"Cache-Control": "private, no-cache"},
+    return FileResponse(
+        path, media_type="audio/mpeg", headers={"Cache-Control": "private, no-cache"}
     )
 
 
@@ -255,64 +219,6 @@ async def delete_speech(
     _check_owner(conversation_id, current_user)
     runs.forget(conversation_id, message_id)
     crud_logger.info(f"Speech of message {message_id} deleted")
-
-
-def _check_listener(conversation_id: str, user: dict) -> None:
-    _check_owner(conversation_id, user)
-    # A whole chat is far more than the guests' limit of speeches
-    if user.get("is_guest"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not available to guests"
-        )
-
-
-@router.get("/conversation/{conversation_id}/listen", response_model=ListenState)
-async def get_listen_state(
-    conversation_id: str,
-    first: int = 0,
-    credits: bool = False,
-    current_user: dict = Depends(get_current_user),
-):
-    """The sections of a chat that is read as a whole; `credits` also asks for what is left."""
-    _check_listener(conversation_id, current_user)
-    state = listen.state(conversation_id, first)
-    if credits and state["missing"]["credits"] and is_admin(current_user):
-        state["creditsLeft"] = await listen.credits_left(conversation_id)
-    return state
-
-
-@router.post("/conversation/{conversation_id}/listen", response_model=ListenState)
-async def start_listening(
-    conversation_id: str,
-    body: ListenStart = Body(default=ListenStart()),
-    current_user: dict = Depends(get_current_user),
-    hide: bool = Depends(family_mode),
-):
-    """Make the sections that are missing, from a message on, and return at once."""
-    _check_listener(conversation_id, current_user)
-    try:
-        listen.start(
-            conversation_id,
-            body.first,
-            current_user,
-            lambda message: partial(
-                ask_after_message, current_user, conversation_id, message, hide
-            ),
-        )
-    except SpeechError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.code)
-    return listen.state(conversation_id, body.first)
-
-
-@router.delete(
-    "/conversation/{conversation_id}/listen", status_code=status.HTTP_204_NO_CONTENT
-)
-async def stop_listening(
-    conversation_id: str, current_user: dict = Depends(get_current_user)
-):
-    """Make no more sections. The ready ones stay."""
-    _check_listener(conversation_id, current_user)
-    listen.stop(conversation_id)
 
 
 @router.get("/speech/prompts", response_model=SpeechPrompts)

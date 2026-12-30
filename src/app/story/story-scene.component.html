@@ -1,0 +1,141 @@
+<article class="scene" [class.scene--open]="open" [class.scene--problem]="scene.error || refused.length">
+  <h3 class="scene-heading">
+    <button type="button" class="scene-row" (click)="toggle()" [disabled]="!canOpen" [attr.aria-expanded]="open">
+      <span class="scene-number">{{ scene.number }}</span>
+      <span class="scene-name">
+        <strong>{{ scene.title }}</strong>
+        <span class="scene-place">{{ scene.place }}@if (scene.firstMessage) { · {{ (scene.firstMessage === scene.lastMessage ? 'story.message' : 'story.messages') | translate: { messages } }}}</span>
+      </span>
+      <span class="scene-status" [class.scene-status--ready]="!status">
+        @if (playing) {
+          <mat-icon aria-hidden="true">graphic_eq</mat-icon>
+        }
+        {{ status ? ('story.status.' + status | translate) : time(scene.duration!) }}
+      </span>
+    </button>
+  </h3>
+
+  @if (open) {
+    <div class="scene-body">
+      @if (scene.error) {
+        <div class="scene-problem" role="alert">
+          <p><strong>{{ errorKey(scene.error) | translate }}</strong></p>
+          @if (scene.errorDetail) {
+            <blockquote>{{ scene.errorDetail }}</blockquote>
+          }
+          <div class="scene-actions">
+            <button mat-stroked-button type="button" [disabled]="busy" (click)="retry.emit()">{{ 'story.retry' | translate }}</button>
+            <button mat-stroked-button type="button" (click)="edit()">{{ (scene.script ? 'story.edit' : 'story.writeMyself') | translate }}</button>
+            <button mat-stroked-button type="button" (click)="ask.emit('askNotWritten')">{{ 'story.askBuilder' | translate }}</button>
+          </div>
+        </div>
+      }
+      @if (refused.length && !editing) {
+        <div class="scene-problem" role="alert">
+          <p>
+            <strong>{{ (refused.length === 1 ? 'story.refusedPart' : 'story.refusedParts') | translate: { count: refused.length, parts: scene.parts.length } }}</strong>
+            {{ 'story.refusedHint' | translate }}
+          </p>
+          <div class="scene-actions">
+            <button mat-stroked-button type="button" (click)="edit()">{{ 'story.editLines' | translate }}</button>
+            <button mat-stroked-button type="button" (click)="ask.emit('askRefused')">{{ 'story.askBuilder' | translate }}</button>
+            @if (refused.length === 1) {
+              <button mat-stroked-button type="button" [disabled]="busy" (click)="changed.emit({ leaveOut: refused[0].key })">{{ 'story.leaveOut' | translate }}</button>
+            }
+          </div>
+        </div>
+      }
+      @if (scene.gone) {
+        <p class="scene-note">{{ 'story.errors.gone' | translate }}</p>
+      } @else if (scene.chatChanged) {
+        <p class="scene-note">{{ 'story.chatChanged' | translate }}</p>
+      }
+
+      <div class="scene-views" role="group" [attr.aria-label]="'story.show' | translate">
+        <button type="button" [attr.aria-pressed]="view === 'text'" (click)="showView('text')">{{ 'story.text' | translate }}</button>
+        <button type="button" [attr.aria-pressed]="view === 'source'" (click)="showView('source')">{{ 'story.source' | translate }}</button>
+      </div>
+
+      @if (view === 'source') {
+        @if (source) {
+          @for (message of source; track message.messageId) {
+            <div class="scene-message">
+              <strong>{{ (message.byUser ? 'story.yourMessage' : 'story.message') | translate: { messages: message.number } }}@if (!message.whole) {, {{ 'story.partly' | translate }}}</strong>
+              <p>{{ message.text }}</p>
+            </div>
+          } @empty {
+            <p class="scene-note">{{ 'story.errors.gone' | translate }}</p>
+          }
+        } @else {
+          <p class="scene-note" role="status">{{ (sourceFailed ? 'speech.scriptFailed' : 'speech.scriptLoading') | translate }}</p>
+        }
+      } @else if (editing) {
+        <label class="scene-edit">
+          <span>{{ 'story.script' | translate }}</span>
+          <textarea rows="14" [(ngModel)]="draft" spellcheck="true"></textarea>
+          <small>{{ 'story.scriptHint' | translate }}</small>
+        </label>
+        <div class="scene-actions">
+          <button mat-flat-button color="primary" type="button" [disabled]="busy || !draft.trim()" (click)="save()">{{ 'story.save' | translate }}</button>
+          <button mat-stroked-button type="button" (click)="editing = false">{{ 'catalog.common.cancel' | translate }}</button>
+        </div>
+      } @else {
+        @if (groups.length) {
+          <div class="scene-lines">
+            @for (group of groups; track $index) {
+              <div [class.scene-refused]="group.part?.status === 'refused'" [class.scene-left-out]="group.part?.status === 'left_out'">
+                @for (entry of group.lines; track entry.index) {
+                  <p [class]="'speaker-' + entry.line.color" [class.is-narrator]="!entry.line.color"
+                    [class.is-now]="entry.index === line" [class.jumps]="entry.line.start !== null" (click)="play(entry.line)">
+                    @if (entry.line.named) {
+                      <strong>{{ entry.line.speaker }}</strong>
+                    }
+                    @for (part of entry.line.parts; track $index) {
+                      @if (part.tag) { <em>{{ part.text }}</em> } @else { <span>{{ part.text }}</span> }
+                    }
+                  </p>
+                }
+                @if (group.part?.status === 'left_out') {
+                  <button type="button" class="scene-link" [disabled]="busy" (click)="changed.emit({ takeBack: group.part!.key })">{{ 'story.takeBack' | translate }}</button>
+                }
+              </div>
+            }
+          </div>
+        } @else if (!scene.error) {
+          <p class="scene-note" role="status">{{ 'story.status.writing' | translate }}</p>
+        }
+        @if (asking) {
+          <form class="scene-wish" (ngSubmit)="rewrite()">
+            <label>
+              <span>{{ 'story.wish' | translate }}</span>
+              <input type="text" name="wish" [(ngModel)]="wish" [placeholder]="'story.wishExample' | translate" autocomplete="off">
+            </label>
+            <button mat-flat-button color="primary" type="submit" [disabled]="busy">{{ 'story.rewrite' | translate }}</button>
+          </form>
+        }
+        @if (scene.script) {
+          <div class="scene-actions">
+            @if (playing) {
+              <button mat-flat-button color="primary" type="button" (click)="pause.emit()">
+                <mat-icon>pause</mat-icon>{{ 'speech.pause' | translate }}
+              </button>
+            } @else if (scene.duration && scene.status !== 'voicing') {
+              <button mat-flat-button color="primary" type="button" (click)="listen.emit(0)">
+                <mat-icon>play_arrow</mat-icon>{{ 'story.listen' | translate }}
+              </button>
+            }
+            <button mat-stroked-button type="button" (click)="edit()">{{ 'story.edit' | translate }}</button>
+            @if (scene.status !== 'waiting' && scene.status !== 'writing') {
+              <button mat-stroked-button type="button" [attr.aria-expanded]="asking" (click)="toggleWish()">{{ 'story.rewriteMore' | translate }}</button>
+            } @else {
+              <span class="scene-note" role="status">{{ 'story.beingRewritten' | translate }}</span>
+            }
+            @if (scene.canUndo) {
+              <button mat-button type="button" [disabled]="busy" (click)="changed.emit({ undo: true })" [title]="'story.undoHint' | translate">{{ 'story.undo' | translate }}</button>
+            }
+          </div>
+        }
+      }
+    </div>
+  }
+</article>

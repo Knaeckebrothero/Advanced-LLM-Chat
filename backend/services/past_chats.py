@@ -232,9 +232,13 @@ def _around(line: str, position: int, width: int = LINE_CHARS) -> str:
     )
 
 
-def _hidden(scope: Scope) -> str:
-    """The condition that leaves out hidden conversations (c), if the scope hides them."""
-    return f" AND NOT {hidden_content.CONVERSATION_SQL}" if scope.family_mode else ""
+def _left_out(scope: Scope) -> str:
+    """
+    The condition that leaves out the chats with the builders of stories (docs/stories.md), and
+    hidden conversations (c), if the scope hides them.
+    """
+    hidden = f" AND NOT {hidden_content.CONVERSATION_SQL}" if scope.family_mode else ""
+    return f" AND c.story_of IS NULL{hidden}"
 
 
 def _scope(scope: Scope) -> str:
@@ -242,7 +246,7 @@ def _scope(scope: Scope) -> str:
     return f"""
     FROM messages m
     JOIN conversations c ON c.id = m."conversationId"
-    WHERE c."userId" = :user_id AND m.memory_vault = :vault{_hidden(scope)}
+    WHERE c."userId" = :user_id AND m.memory_vault = :vault{_left_out(scope)}
 """
 
 
@@ -262,7 +266,7 @@ def _conversation_info(conn, scope: Scope, ids: list[str]) -> dict[str, dict]:
         FROM messages m
         JOIN conversations c ON c.id = m."conversationId"
         LEFT JOIN personas p ON p.id = c.persona_id
-        WHERE c."userId" = :user_id AND m.memory_vault = :vault AND c.id = ANY(:ids){_hidden(scope)}
+        WHERE c."userId" = :user_id AND m.memory_vault = :vault AND c.id = ANY(:ids){_left_out(scope)}
         GROUP BY c.id, p.name
     """),
         {"user_id": scope.user_id, "vault": scope.vault, "ids": ids},
@@ -458,7 +462,7 @@ def list_chats(
             FROM messages m
             JOIN conversations c ON c.id = m."conversationId"
             LEFT JOIN personas p ON p.id = c.persona_id
-            WHERE c."userId" = :user_id AND m.memory_vault = :vault{_hidden(scope)}
+            WHERE c."userId" = :user_id AND m.memory_vault = :vault{_left_out(scope)}
             GROUP BY c.id, p.name
             HAVING {in_period}
             ORDER BY max(m.id) DESC

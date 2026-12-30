@@ -202,7 +202,7 @@ class SpeechCastMember(BaseModel):
 
 
 class SpeechUser(BaseModel):
-    """The user's part when a whole chat is read (docs/read_aloud.md): their character and its voice."""
+    """The user's character in the story of a chat (docs/stories.md), and its voice."""
 
     name: Optional[str] = Field(None, max_length=60)  # In roleplay; None = not known
     voice: Optional[str] = Field(None, max_length=200)  # None = one is picked
@@ -225,7 +225,7 @@ class PersonaSpeech(BaseModel):
     voice: Optional[str] = Field(None, max_length=200)  # In roleplay the narrator's
     cast: List[SpeechCastMember] = Field([], max_length=30)
     otherVoices: SpeechVoices = SpeechVoices()
-    user: Optional[SpeechUser] = None  # Who reads the user's own messages
+    user: Optional[SpeechUser] = None  # The user's character in a story
 
 
 class PersonaBase(BaseModel):

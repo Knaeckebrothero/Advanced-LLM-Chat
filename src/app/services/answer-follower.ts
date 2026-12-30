@@ -35,8 +35,8 @@ interface Following {
 /** What a follower needs from the app. */
 export interface AnswerFollowerDeps {
   streamingService: StreamingService;
-  messageRepository: MessageRepository;
-  conversationRepository: ConversationRepository;
+  messageRepository: Pick<MessageRepository, 'save' | 'removeLocally'>;
+  conversationRepository: Pick<ConversationRepository, 'recordMessage' | 'syncConversation'>;
   apiService: ApiService;
   notificationService: NotificationService;
   translate: TranslateService;

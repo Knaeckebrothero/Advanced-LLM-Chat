@@ -23,8 +23,6 @@ log = logging.getLogger(__name__)
 
 Mode = Literal["single", "roleplay"]
 NARRATOR = "Narrator"
-# Who speaks the user's messages, if the agent's settings have no name for the user's character
-USER = "You"
 
 DEFAULT_PROMPTS: dict[str, str] = {
     "single": """You prepare a message for a text-to-speech system: turn it into natural prose that sounds good when read aloud.
@@ -74,15 +72,6 @@ _SCENE = """
 
 You know those messages, so you know what the text itself doesn't say: where everybody is, who could hear them, what has just happened between them, and how each of them speaks. Let it be heard in how the lines are said. What holds for the whole scene holds for every line: if they have to be quiet, everybody whispers, [whispering, amused], until that changes."""
 
-# For a message of the user in a roleplay (docs/read_aloud.md, "A whole chat"): the user writes "I",
-# and the narrator tells it like the rest of the story
-_PLAYER = """This text was written by the user, who plays {who}. For it, this comes before the rules above:
-
-- The words {name} says are {name}'s own lines: write {name}: before them. Words without quotes or asterisks are spoken, unless they clearly tell something.
-- What {name} does or feels, usually written with "I" and between asterisks, is read by the Narrator, told in the third person and the present tense: {example} Whoever is meant with "you" gets a name or "her", "him", "them", as the scene before it says. Change nothing else about it.
-- Leave out what isn't part of the story: wishes for how it goes on, questions or corrections for the storyteller. If nothing is left, answer with the single word NOTHING."""
-_BEFORE = """The user's message has two parts. Only what is between <message> and </message> is the text. What is between <before> and </before> came right before it: it tells you who and what is meant, and nothing of it belongs into the script."""
-
 # An audio tag: [whispers], [soft laugh]
 TAG = re.compile(r"\[[^\[\]\n]{1,80}\]")
 # "Name: text", also "**Name:** text" and "Name (female): text"
@@ -95,9 +84,6 @@ _SPEAKER = re.compile(
     r"^\*\*(?P<name>[^*:\n]{1,60}):?\*\*:?\s*(?P<text>.*)$", re.DOTALL
 )
 _ACTION = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
-
-# How much of the message before the user's a model without the chat gets
-BEFORE_CHARS = 2000
 
 # The agent's characters, each with how it speaks (None: nothing said about it)
 Cast = Mapping[str, Optional[str]]
@@ -117,38 +103,12 @@ class Line:
         return asdict(self)
 
 
-@dataclass(frozen=True)
-class Player:
-    """The user in a roleplay, for a message they wrote themselves."""
-
-    name: Optional[str] = None  # Their character's, None: not known
-    before: str = ""  # The message before theirs, for a model that doesn't get the chat
-
-    @property
-    def speaker(self) -> str:
-        return self.name or USER
-
-    def rules(self) -> str:
-        if self.name:
-            who = self.name
-            example = f'"*I nod and take your hand.*" becomes "Narrator: {self.name} nods and takes her hand."'
-        else:
-            who = f"a character of their own, called {USER} here"
-            example = (
-                '"*I nod and take your hand.*" becomes "Narrator: Peter nods and takes her hand." if the scene '
-                'says that the character is called Peter, else "Narrator: You nod and take her hand."'
-            )
-        return _PLAYER.format(who=who, name=self.speaker, example=example)
-
-
 def without_tags(text: str) -> str:
     """The words of a line, without its audio tags."""
     return re.sub(r"\s{2,}", " ", TAG.sub(" ", text)).strip()
 
 
-def _prompt(
-    mode: Mode, rules: Optional[str], cast: Cast, player: Optional[Player] = None
-) -> str:
+def _prompt(mode: Mode, rules: Optional[str], cast: Cast) -> str:
     """The user's rules (or the default ones), the agent's cast and the format."""
     parts = [(rules or "").strip() or DEFAULT_PROMPTS[mode]]
     if mode == "roleplay" and cast:
@@ -163,49 +123,23 @@ def _prompt(
             + "\n".join(lines)
             + "\nUse these names exactly as they are written."
         )
-    if mode == "roleplay" and player:
-        parts.append(player.rules())
     parts.append(FORMATS[mode])
     return "\n\n".join(parts)
 
 
-def system_prompt(
-    mode: Mode,
-    rules: Optional[str],
-    cast: Cast = {},
-    player: Optional[Player] = None,
-) -> str:
-    """The prompt for a model that gets nothing but the message (see alone_request())."""
-    what = _BEFORE if _has_before(mode, player) else ALONE[mode]
-    return f"{_prompt(mode, rules, cast, player)}\n{what}"
+def system_prompt(mode: Mode, rules: Optional[str], cast: Cast = {}) -> str:
+    """The prompt for a model that gets nothing but the message."""
+    return f"{_prompt(mode, rules, cast)}\n{ALONE[mode]}"
 
 
-def _has_before(mode: Mode, player: Optional[Player]) -> bool:
-    return mode == "roleplay" and player is not None and bool(player.before)
-
-
-def alone_request(text: str, mode: Mode, player: Optional[Player] = None) -> str:
-    """The message for a model that doesn't have the chat; the user's with the end of the one before."""
-    if not _has_before(mode, player):
-        return text
-    before = player.before[-BEFORE_CHARS:]
-    return f"<before>\n{before}\n</before>\n\n<message>\n{text.strip()}\n</message>"
-
-
-def chat_request(
-    text: str,
-    mode: Mode,
-    rules: Optional[str],
-    cast: Cast = {},
-    player: Optional[Player] = None,
-) -> str:
+def chat_request(text: str, mode: Mode, rules: Optional[str], cast: Cast = {}) -> str:
     """
     The same as a message to the chat's model, which has the conversation up to the text. The text
     is in it once more: without it, models also wrote lines of earlier answers into the script.
     """
     return IN_CHAT.format(
         scene=_SCENE if mode == "roleplay" else "",
-        prompt=_prompt(mode, rules, cast, player),
+        prompt=_prompt(mode, rules, cast),
         text=text.strip(),
     )
 
@@ -274,12 +208,8 @@ def plain_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip(" ,\n")
 
 
-def split_scene(text: str, speaks: str = NARRATOR) -> list[Line]:
-    """
-    A scene as lines without a model: **Name:** speaks, *actions* are the narrator's.
-
-    :param speaks: Who says what no **Name:** stands before: the narrator, or the user's character.
-    """
+def split_scene(text: str) -> list[Line]:
+    """A scene as lines without a model: **Name:** speaks, *actions* and the rest are the narrator's."""
     lines: list[Line] = []
 
     def add(speaker: str, part: str) -> None:
@@ -292,7 +222,7 @@ def split_scene(text: str, speaks: str = NARRATOR) -> list[Line]:
     for paragraph in re.split(r"\n\s*\n|\n(?=\*\*[^*\n]{1,60}:)", text):
         paragraph = paragraph.strip()
         turn = _SPEAKER.match(paragraph)
-        speaker = turn["name"].strip() if turn else speaks
+        speaker = turn["name"].strip() if turn else NARRATOR
         rest = turn["text"] if turn else paragraph
         if speaker == NARRATOR:
             add(NARRATOR, rest)
@@ -324,20 +254,6 @@ def is_the_scene(text: str, lines: list[Line]) -> bool:
     return len(kept) >= 0.5 * len(words)
 
 
-def _stems(text: str) -> set[str]:
-    """The words of a text by their first three letters: "nod" and "nods" are the same one."""
-    return {word[:3] for word in re.findall(r"\w{3,}", text.casefold())}
-
-
-def is_the_players(text: str, lines: list[Line], name: str) -> bool:
-    """
-    The same for a message of the user, by how much of the script is from the message: it may
-    leave out a lot (notes to the storyteller), and "I nod" becomes "Alex nods".
-    """
-    words = _stems(" ".join(without_tags(line.text) for line in lines)) - _stems(name)
-    return len(words & _stems(text)) >= 0.4 * len(words)
-
-
 def needs_rewrite(text: str) -> bool:
     """Whether a text has something a voice can't read as it is: Markdown, tables, links."""
     return bool(
@@ -352,7 +268,6 @@ async def write_script(
     rules: Optional[str] = None,
     cast: Cast = {},
     ask_chat: Optional[Callable[[str], Awaitable[str]]] = None,
-    player: Optional[Player] = None,
 ) -> list[Line]:
     """
     The lines to read for a message.
@@ -362,23 +277,15 @@ async def write_script(
     :param cast: The names of the characters who have a voice, with how they speak.
     :param ask_chat: Sends a request to the chat's model after the conversation up to the message.
         It is asked first, and config steps in if it can't.
-    :param player: The message is the user's own.
     :return: At least one line, unless the message has nothing to read.
     """
     own_rules = bool((rules or "").strip())
 
-    def is_right(lines: list[Line]) -> bool:
-        if mode == "single" or own_rules:  # Those may well ask for less than the scene
-            return True
-        if player:
-            return is_the_players(text, lines, player.speaker)
-        return is_the_scene(text, lines)
-
     async def ask_alone(_: str) -> str:
         result, _usage = await complete(
             config,
-            [{"role": "user", "content": alone_request(text, mode, player)}],
-            system_prompt=system_prompt(mode, rules, cast, player),
+            [{"role": "user", "content": text}],
+            system_prompt=system_prompt(mode, rules, cast),
         )
         return result
 
@@ -396,15 +303,13 @@ async def write_script(
         if ask is None:
             continue
         try:
-            request = chat_request(text, mode, rules, cast, player)
-            result = (await ask(request) or "").strip()
-            if player and mode == "roleplay" and result.strip("*. ") == "NOTHING":
-                return []
+            result = (await ask(chat_request(text, mode, rules, cast)) or "").strip()
             if mode == "roleplay":
                 lines = parse_script(result, cast)
             else:
                 lines = [Line(NARRATOR, result)] if result else []
-            if lines and is_right(lines):
+            # The user's own prompt may well ask for less than the scene
+            if lines and (mode == "single" or own_rules or is_the_scene(text, lines)):
                 return lines
             log.warning(f"The rewrite for speech ({mode}) by {who} isn't the message's")
         except Exception as e:
@@ -412,6 +317,6 @@ async def write_script(
                 f"The rewrite for speech ({mode}) by {who} failed: {e}", exc_info=True
             )
     if mode == "roleplay":
-        return split_scene(text, player.speaker if player else NARRATOR)
+        return split_scene(text)
     plain = plain_text(text)
     return [Line(NARRATOR, plain)] if plain else []

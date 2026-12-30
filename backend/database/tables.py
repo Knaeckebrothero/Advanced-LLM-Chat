@@ -82,6 +82,8 @@ conversations = Table(
     Column(
         "side_chat", Boolean, nullable=False, server_default="false"
     ),  # Until made a conversation of its own
+    # The chat with the builder of a conversation's story (docs/stories.md): that conversation
+    Column("story_of", Text, ForeignKey("conversations.id", ondelete="CASCADE")),
 )
 
 # Messages table
@@ -489,6 +491,61 @@ message_speech = Table(
     Column("error", Text),  # Why it failed, a code the app translates
     Column("created_at", DateTime, server_default=func.now()),
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
+)
+
+# A conversation retold as an audio play (docs/stories.md, backend/services/story/), one per conversation
+stories = Table(
+    "stories",
+    metadata,
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("title", Text, nullable=False, server_default=""),
+    Column("style", Text, nullable=False, server_default="free"),  # free, close
+    Column("model_id", Integer),  # None = the conversation's model
+    Column("player", Text),  # The name of the user's character
+    Column("notes", Text),  # What every scene's writer has to know
+    Column("cut_until", BigInteger),  # The newest message when the chat was cut
+    Column("extend", Boolean, nullable=False, server_default="false"),
+    Column("voices_too", Boolean, nullable=False, server_default="false"),
+    Column("running", Boolean, nullable=False, server_default="false"),
+    Column("error", Text),
+    Column("error_detail", Text),
+    Column("created_at", DateTime, server_default=func.now()),
+    Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
+)
+
+story_scenes = Table(
+    "story_scenes",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("stories.conversation_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("position", Integer, nullable=False),
+    Column("title", Text, nullable=False, server_default=""),
+    Column("place", Text, nullable=False, server_default=""),
+    Column("happens", Text, nullable=False, server_default=""),
+    # From a paragraph of a message to another one, both with it
+    Column("first_message", BigInteger, nullable=False),
+    Column("first_paragraph", Integer, nullable=False),
+    Column("last_message", BigInteger, nullable=False),
+    Column("last_paragraph", Integer, nullable=False),
+    Column("script", Text),
+    Column("earlier", JSONB),  # {"script", "parts"} before the last rewrite
+    Column("source_hash", Text),
+    Column("todo", Boolean, nullable=False, server_default="true"),
+    Column("instruction", Text),
+    Column("error", Text),
+    Column("error_detail", Text),
+    Column("voice", Boolean, nullable=False, server_default="false"),
+    Column("parts", JSONB),  # backend/services/story/voices.py
 )
 
 # Skills (docs/skills.md): texts that tell an agent how to do one kind of work, written by admins,

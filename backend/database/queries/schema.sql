@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS conversations (
     -- Side chats (docs/side_chats.md): the conversation it was forked from, and the message (a position, no FK)
     parent_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
     fork_message_id BIGINT,
-    side_chat BOOLEAN NOT NULL DEFAULT FALSE  -- a side chat, until it is made a conversation of its own
+    side_chat BOOLEAN NOT NULL DEFAULT FALSE, -- a side chat, until it is made a conversation of its own
+    -- The chat with the builder of a conversation's story (docs/stories.md): the conversation the story is from
+    story_of TEXT REFERENCES conversations(id) ON DELETE CASCADE
 );
 
 -- name: create_messages_table
@@ -421,6 +423,50 @@ CREATE TABLE IF NOT EXISTS message_speech (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_message_speech_conversation ON message_speech(conversation_id);
+
+-- name: create_stories_tables
+-- A conversation retold as an audio play (docs/stories.md): one story per conversation, made by a task of its own
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS story_of TEXT REFERENCES conversations(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_story_of ON conversations(story_of) WHERE story_of IS NOT NULL;
+CREATE TABLE IF NOT EXISTS stories (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    style TEXT NOT NULL DEFAULT 'free',  -- 'free' (retold) | 'close' (spoken words stay)
+    model_id INTEGER,                    -- llm_models.id that writes it, NULL = the conversation's model
+    player TEXT,                         -- the name of the user's character, NULL = not known
+    notes TEXT,                          -- what every scene's writer has to know, NULL = not written yet
+    cut_until BIGINT,                    -- the newest message that was there when the chat was cut, NULL = not cut yet
+    extend BOOLEAN NOT NULL DEFAULT FALSE,     -- the messages since cut_until are to be added
+    voices_too BOOLEAN NOT NULL DEFAULT FALSE, -- the voices follow without a look at the text
+    running BOOLEAN NOT NULL DEFAULT FALSE,    -- it is being made (without a task: the server was restarted)
+    error TEXT,                          -- why it stopped, a code the app translates
+    error_detail TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS story_scenes (
+    id SERIAL PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    place TEXT NOT NULL DEFAULT '',      -- where and when it plays
+    happens TEXT NOT NULL DEFAULT '',    -- in a sentence
+    -- The part of the chat it tells: from a paragraph of a message to another one, both with it (no FKs: messages can go)
+    first_message BIGINT NOT NULL,
+    first_paragraph INTEGER NOT NULL,
+    last_message BIGINT NOT NULL,
+    last_paragraph INTEGER NOT NULL,
+    script TEXT,                         -- the lines, NULL = not written yet
+    earlier JSONB,                       -- the script and parts before the last rewrite, to go back to
+    source_hash TEXT,                    -- of the chat's text when it was written, to see that the chat was changed
+    todo BOOLEAN NOT NULL DEFAULT TRUE,  -- to be written, or written anew
+    instruction TEXT,                    -- what to change when it is written anew
+    error TEXT,                          -- why it wasn't written, a code the app translates
+    error_detail TEXT,                   -- e.g. what the model said instead
+    voice BOOLEAN NOT NULL DEFAULT FALSE,-- its voices are to be made
+    parts JSONB                          -- what is sent to the voice service at once, each with its state
+);
+CREATE INDEX IF NOT EXISTS idx_story_scenes_conversation ON story_scenes(conversation_id, position);
 
 -- name: add_model_price_columns
 -- Databases from before the price of cache reads and the providers' own costs (the CREATE TABLEs above have them)

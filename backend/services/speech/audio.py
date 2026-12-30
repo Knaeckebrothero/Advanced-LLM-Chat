@@ -5,7 +5,8 @@ files can be put one after the other (docs/read_aloud.md).
 The parts are decoded and encoded once: copied as files, the joined one has wrong timestamps and
 players show a wrong length, since each file begins with a frame that says how long it is.
 standard() takes that frame out. What is left has the same number of bytes for every second, so
-speeches joined byte by byte are one right MP3: that is how the app plays a whole chat.
+speeches joined byte by byte are one right MP3: that is how the app plays a story
+(docs/stories.md).
 """
 
 import asyncio
@@ -141,6 +142,17 @@ async def standard(data: bytes) -> bytes:
 def length(data: bytes) -> float:
     """The seconds of a speech in the format above."""
     return round(len(data) / BYTES_PER_SECOND, 1)
+
+
+_silences: dict[float, bytes] = {}
+
+
+async def silence(seconds: float) -> bytes:
+    """Silence in the format above."""
+    if seconds not in _silences:
+        pcm = bytes(2 * int(RATE * seconds))
+        _silences[seconds] = await standard((await join([pcm], pcm_rate=RATE))[0])
+    return _silences[seconds]
 
 
 async def _seconds(path: Path) -> Optional[float]:
