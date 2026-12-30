@@ -175,8 +175,6 @@
   },
   "message": {
     "readOutLoud": "Read out loud",
-    "generatingAudio": "Generating audio...",
-    "ttsError": "Failed to generate audio",
     "edit": "Edit",
     "save": "Save",
     "saveAndResend": "Save and answer again",
@@ -1028,5 +1026,72 @@
     "resizeHint": "Drag to change the width, double-click for the default",
     "transcribing": "Transcribing the voice message…",
     "placeholder": "Ask on the side…"
+  },
+  "speech": {
+    "rewriting": "Preparing the text…",
+    "speaking": "Making the audio…",
+    "speakingPart": "Making the audio, part {{part}} of {{parts}}…",
+    "canClose": "You can close the app, it goes on.",
+    "stop": "Stop",
+    "retry": "Try again",
+    "again": "Make it again",
+    "close": "Close",
+    "play": "Play",
+    "pause": "Pause",
+    "position": "Position",
+    "errors": {
+      "failed": "The audio couldn't be made.",
+      "load": "The audio couldn't be loaded.",
+      "offline": "The server is not reachable.",
+      "limit": "You have reached your limit. Please try again later.",
+      "interrupted": "The server was restarted while it made the audio.",
+      "unavailable": "Reading aloud isn't set up on this server.",
+      "empty": "There is nothing to read aloud in this message.",
+      "too_long": "This message is too long to be read aloud.",
+      "quota": "The voice service has no credits left.",
+      "key": "The voice service refused the server's key.",
+      "voice": "One of the agent's voices isn't available any more.",
+      "refused": "The voice service refused to read this message."
+    },
+    "modes": {
+      "single": "One voice",
+      "roleplay": "Roleplay"
+    },
+    "agent": {
+      "section": "Read aloud",
+      "singleHint": "One voice reads the whole message.",
+      "roleplayHint": "Every character speaks with its own voice, and a narrator reads the actions.",
+      "loadFailed": "The voices couldn't be loaded: {{error}}",
+      "noProviders": "Reading aloud isn't set up on this server. It needs a key for ElevenLabs or OpenAI, or the address of a speech server.",
+      "provider": "Voice service",
+      "serverDefault": "The server's default",
+      "notSetUp": "not set up",
+      "voice": "Voice",
+      "narrator": "Narrator's voice",
+      "default": "Default",
+      "automatic": "Automatic",
+      "sample": "Play a sample",
+      "sampleFailed": "The sample couldn't be played: {{error}}",
+      "noActing": "{{name}} reads every character with its own voice but doesn't act out laughs, sighs or whispers. ElevenLabs does.",
+      "cast": "Characters",
+      "castHint": "Write the names as they appear in the chat.",
+      "character": "Name",
+      "addCharacter": "Add character",
+      "removeCharacter": "Remove character",
+      "others": "Voices for everyone else",
+      "othersHint": "Characters that aren't listed get one of these voices and keep it. Without a choice, any voice of the service.",
+      "female": "Female voices",
+      "male": "Male voices"
+    },
+    "settings": {
+      "title": "Read aloud",
+      "hint": "A model rewrites a message with these rules before it is spoken. Change them, for example to describe tables differently or to hear only a short summary.",
+      "reset": "Back to the default",
+      "format": "What the server adds",
+      "model": "Model for reading aloud",
+      "auxiliary": "Auxiliary model",
+      "auxiliaryHint": "The model that also writes the chats' titles",
+      "modelHint": "Rewrites a message before it is spoken."
+    }
   }
 }

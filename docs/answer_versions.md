@@ -36,7 +36,7 @@
 
 **Deleting the version shown** (`db.delete_answer_alternative()`) shows the next version, or the previous one if it was the last, and closes the gap. The files its tools made stay in the conversation, since they are linked to the message id (`docs/files.md`).
 
-**Speech:** cached speech is per message id (`tts_handler`), so a switch, a new version, an edit and a deletion delete it (`delete_message_tts_cache()`).
+**Speech:** the speech of a message (`docs/read_aloud.md`) is kept per message id, so a switch, a new version, an edit and a deletion stop its making and delete it (`speech_runs.forget()`).
 
 ## API
 

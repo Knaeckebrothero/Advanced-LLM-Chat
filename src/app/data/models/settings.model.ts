@@ -13,6 +13,11 @@ export interface IAppSettings {
   editingMode?: 'guided' | 'manual';  // How messages are edited
   memoryModelId?: number | null;  // Model that reviews conversations for the memory (null = the conversation's)
   defaultPersonaId?: number | null;  // Agent new conversations start with (null = none)
+  // Read aloud (docs/read_aloud.md): the user's rules to rewrite a message by (null = the default
+  // ones) and the model that rewrites (null = the auxiliary model)
+  speechPromptSingle?: string | null;
+  speechPromptRoleplay?: string | null;
+  speechModelId?: number | null;
 }
 
 export interface IAppSettingsWithMeta extends IAppSettings {

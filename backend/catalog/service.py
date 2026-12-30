@@ -153,6 +153,7 @@ PERSONA_FIELDS = {
     "hidden": "hidden",
     "public": "public",
     "avatar": "avatar",
+    "speech": "speech",
 }
 # tools: NULL = every enabled tool, so null in an update selects all tools again; mcp_servers, skills: NULL = none
 PERSONA_NULLABLE = {
@@ -162,6 +163,7 @@ PERSONA_NULLABLE = {
     "mcp_servers",
     "skills",
     "avatar",
+    "speech",
 }
 
 # Columns that must not be empty strings
@@ -420,6 +422,7 @@ def persona_out(row: dict) -> PersonaOut:
         hidden=bool(row.get("hidden")),
         public=bool(row.get("public")),
         avatar=row.get("avatar"),
+        speech=row.get("speech"),
     )
 
 

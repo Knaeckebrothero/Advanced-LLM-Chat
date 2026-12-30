@@ -188,6 +188,48 @@
         <p class="setting-hint">{{ 'hide.autoHideHint' | translate }}</p>
       </div>
 
+      <!-- Read aloud: how a message is rewritten before it is spoken, for one voice and for roleplay -->
+      <ng-container *ngIf="hasMemory && speechPrompts as prompts">
+        <div class="setting-option">
+          <label id="speech-label" for="speech-prompt">{{ 'speech.settings.title' | translate }}</label>
+          <div class="options-group" role="group" aria-labelledby="speech-label">
+            <button *ngFor="let option of speechModes" type="button" class="option-button"
+                    [class.active]="speechMode === option.value" [attr.aria-pressed]="speechMode === option.value"
+                    (click)="speechMode = option.value">
+              <mat-icon aria-hidden="true">{{ option.icon }}</mat-icon>
+              <span>{{ option.label | translate }}</span>
+            </button>
+          </div>
+          <p class="setting-hint">{{ 'speech.settings.hint' | translate }}</p>
+          <textarea id="speech-prompt" class="setting-textarea speech-prompt" rows="8" maxlength="8000" #speechPrompt
+                    [value]="ownSpeechPrompt(settings) ?? prompts[speechMode].rules"
+                    (change)="updateSpeechPrompt(speechPrompt.value)"></textarea>
+          <button type="button" class="text-button" *ngIf="ownSpeechPrompt(settings) !== null"
+                  (click)="updateSpeechPrompt(null); speechPrompt.value = prompts[speechMode].rules">
+            <mat-icon aria-hidden="true">restart_alt</mat-icon>{{ 'speech.settings.reset' | translate }}
+          </button>
+          <details class="speech-format">
+            <summary>{{ 'speech.settings.format' | translate }}</summary>
+            <p>{{ prompts[speechMode].format }}</p>
+          </details>
+        </div>
+        <ng-container *ngIf="(models$ | async) as models">
+          <div class="setting-option" *ngIf="models.length > 0">
+            <label id="speech-model-label">{{ 'speech.settings.model' | translate }}</label>
+            <app-model-select
+              class="default-model-select"
+              variant="field"
+              [models]="models"
+              [selectedId]="selectedSpeechModel(settings, models)"
+              [automaticLabel]="'speech.settings.auxiliary' | translate"
+              [automaticHint]="'speech.settings.auxiliaryHint' | translate"
+              (selectedChange)="updateSpeechModel($event)">
+            </app-model-select>
+            <p class="setting-hint">{{ 'speech.settings.modelHint' | translate }}</p>
+          </div>
+        </ng-container>
+      </ng-container>
+
       <!-- Conversations: files exported from a conversation's menu (guests' conversations are not kept) -->
       <div class="setting-option">
         <label>{{ 'conversations.title' | translate }}</label>

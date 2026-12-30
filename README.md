@@ -35,7 +35,7 @@ The project started in 2023 as a personal project to learn how to build AI syste
 **Files and voice**
 - Image, PDF and document attachments; a separate vision model can describe images for text-only models
 - Voice messages transcribed with Whisper (API or local model)
-- Text-to-speech playback of answers
+- Answers read aloud (`docs/read_aloud.md`): one voice per agent, or a voice for every character of a roleplay, through ElevenLabs, OpenAI or a server of your own; made on the server, so the app can be closed meanwhile
 
 **App**
 - Offline-first: conversations are stored in IndexedDB and synced with the backend
@@ -130,9 +130,10 @@ All settings are environment variables; `.env.example` lists every option with a
 | `POSTGRES_*` | PostgreSQL connection (required) |
 | `TAVILY_API_KEY` | Enables the web search tool |
 | `NEO4J_ENABLED` | Enables the knowledge graph tools (default `false`) |
-| `REASONING_LEVEL`, `AUXILIARY_REASONING_LEVEL` | Reasoning effort of the model for answers and for titles / speech preprocessing |
+| `REASONING_LEVEL`, `AUXILIARY_REASONING_LEVEL` | Reasoning effort of the model for answers and for titles / the text to read aloud |
 | `VISION_*` | Separate vision model that describes images and PDF pages for text-only models |
-| `USE_LOCAL_WHISPER`, `WHISPER_*`, `TTS_*` | Speech-to-text and text-to-speech |
+| `USE_LOCAL_WHISPER`, `WHISPER_*` | Speech-to-text |
+| `ELEVENLABS_API_KEY`, `OPENAI_SPEECH_MODEL`, `TTS_*`, `SPEECH_*` | Reading answers aloud (`docs/read_aloud.md`) |
 | `CORS_ORIGINS`, `SSL_CERTFILE`, `SSL_KEYFILE` | Deployment behind your own domain and certificates |
 
 ## Knowledge Graph (optional)
@@ -182,7 +183,7 @@ backend/
 ├── services/
 │   ├── conversation_history.py  # history in the OpenAI message format
 │   ├── tools/            # file, web search and knowledge graph tool implementations
-│   └── ...               # vision, audio, TTS, title generation
+│   └── ...               # vision, audio, reading aloud (speech/), title generation
 └── security/         # authentication, CSRF, logging
 ```
 

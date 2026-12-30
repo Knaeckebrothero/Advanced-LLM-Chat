@@ -67,6 +67,7 @@ from backend.database.tables import (
     message_memory_notes,
     message_tool_records,
     message_alternatives,
+    message_speech,
     sessions,
     guest_usage,
     user_settings,
@@ -2485,6 +2486,88 @@ class Database:
                 log.debug(f"Message not found for deletion: {message_id}")
             return deleted
 
+    # The speech of messages (docs/read_aloud.md, backend/services/speech/runs.py)
+
+    def get_message_speech(self, message_id: int) -> Optional[dict]:
+        """The speech of a message: status, script, provider, duration, error; None without one."""
+        with self.connection() as conn:
+            return self._row_to_dict(
+                conn.execute(
+                    select(message_speech).where(
+                        message_speech.c.message_id == message_id
+                    )
+                ).fetchone()
+            )
+
+    def get_conversation_speech(self, conversation_id: str) -> List[dict]:
+        """The speech of every message of a conversation that has one, without the scripts."""
+        columns = [c for c in message_speech.c if c.name != "script"]
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(*columns)
+                .where(message_speech.c.conversation_id == conversation_id)
+                .order_by(message_speech.c.message_id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
+    def save_message_speech(
+        self,
+        message_id: int,
+        conversation_id: str,
+        status: str,
+        provider: str,
+        script: dict = None,
+    ) -> None:
+        """Begin the speech of a message, in place of an earlier one."""
+        values = dict(
+            conversation_id=conversation_id,
+            status=status,
+            provider=provider,
+            script=_jsonb(script),
+            duration=None,
+            error=None,
+            updated_at=func.now(),
+        )
+        with self.connection() as conn:
+            conn.execute(
+                pg_insert(message_speech)
+                .values(message_id=message_id, **values)
+                .on_conflict_do_update(index_elements=["message_id"], set_=values)
+            )
+
+    def update_message_speech(self, message_id: int, **values) -> bool:
+        """
+        Change columns of a message's speech.
+
+        Returns:
+            False if it is gone (the message was deleted).
+        """
+        with self.connection() as conn:
+            result = conn.execute(
+                update(message_speech)
+                .where(message_speech.c.message_id == message_id)
+                .values(**values)
+            )
+            return result.rowcount > 0
+
+    def delete_message_speech(
+        self, conversation_id: str, message_id: int = None, following: bool = False
+    ) -> None:
+        """
+        Delete the speech of a message, with `following` also of the later ones; without a
+        message, of the whole conversation.
+        """
+        stmt = delete(message_speech).where(
+            message_speech.c.conversation_id == conversation_id
+        )
+        if message_id is not None:
+            column = message_speech.c.message_id
+            stmt = stmt.where(
+                column >= message_id if following else column == message_id
+            )
+        with self.connection() as conn:
+            conn.execute(stmt)
+
     def delete_messages_by_conversation(self, conversation_id: str) -> int:
         """
         Delete all messages in a conversation.
@@ -3241,7 +3324,7 @@ class Database:
 
         # The files go once the rows are committed, so a failed transaction keeps them
         from backend.services.file_utils import delete_stored_file
-        from backend.services.tts_handler import delete_conversation_tts_cache
+        from backend.services.speech import runs as speech_runs
 
         for file_id in file_ids:
             try:
@@ -3249,7 +3332,7 @@ class Database:
             except OSError as e:
                 log.warning(f"Could not delete file {file_id} of an expired guest: {e}")
         for conversation_id in conversation_ids:
-            delete_conversation_tts_cache(conversation_id)
+            speech_runs.forget(conversation_id)
         log.info(
             f"Deleted {len(stale_ids)} expired guest users with their conversations "
             f"and {len(file_ids)} uploaded files"
@@ -3411,6 +3494,9 @@ class Database:
         memory_model_id=UNSET,
         auto_hide_prompt=UNSET,
         default_persona_id=UNSET,
+        speech_prompt_single=UNSET,
+        speech_prompt_roleplay=UNSET,
+        speech_model_id=UNSET,
     ) -> dict:
         """
         Create or update user settings.
@@ -3431,6 +3517,11 @@ class Database:
                 UNSET keeps it.
             default_persona_id: Agent new conversations start with; None clears it (no agent),
                 UNSET keeps it.
+            speech_prompt_single: Rewrites a message before one voice reads it aloud; None
+                follows the default, UNSET keeps it.
+            speech_prompt_roleplay: The same for roleplay.
+            speech_model_id: Catalog model that rewrites; None clears it (the auxiliary
+                model), UNSET keeps it.
 
         Returns:
             The user settings dictionary.
@@ -3449,6 +3540,9 @@ class Database:
             ("memory_model_id", memory_model_id),
             ("auto_hide_prompt", auto_hide_prompt),
             ("default_persona_id", default_persona_id),
+            ("speech_prompt_single", speech_prompt_single),
+            ("speech_prompt_roleplay", speech_prompt_roleplay),
+            ("speech_model_id", speech_model_id),
         ):
             if value is not UNSET:
                 values[column] = value

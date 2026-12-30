@@ -57,11 +57,12 @@ backend:
   # seeds the model catalog (providers are updated, existing models and agents are kept)
   migrate: true
   # Further settings as environment variables (see .env.example), e.g. ADMIN_EMAILS, LOG_LEVEL,
-  # MODEL_ROUTER_API, NEO4J_ENABLED, WHISPER_BASE_URL, GUEST_SESSION_TIMEOUT_HOURS, and what guests
+  # MODEL_ROUTER_API, NEO4J_ENABLED, WHISPER_BASE_URL, TTS_BASE_URL and SPEECH_PROVIDER (reading
+  # aloud, docs/read_aloud.md), GUEST_SESSION_TIMEOUT_HOURS, and what guests
   # may use per client address (GUEST_MAX_ANSWERS, GUEST_MAX_UPLOADS, ...: docs/authentication.md)
   env: {}
   # Secret settings (API keys such as CORTECS_API_KEY, ANTHROPIC_API_KEY, MODEL_ROUTER_KEY,
-  # TAVILY_API_KEY, OIDC_CLIENT_SECRET): the name of an existing Secret whose keys become
+  # TAVILY_API_KEY, ELEVENLABS_API_KEY, OIDC_CLIENT_SECRET): the name of an existing Secret whose keys become
   # environment variables, e.g. one made by External Secrets ...
   existingSecret: ""
   # ... or the values, for a Secret the chart creates
@@ -77,7 +78,7 @@ backend:
   # MCP servers (docs/mcp.md) are on by default; set MCP_* in env to change that, e.g.
   # MCP_USER_SERVERS: "false" (only the admins' servers) or MCP_STDIO_ENABLED: "true" (admins may run
   # commands in the backend container; the image has no Node or uv, so build one that does)
-  # Uploaded files, the TTS cache and logs
+  # Uploaded files, speech and logs
   persistence:
     enabled: true
     existingClaim: ""

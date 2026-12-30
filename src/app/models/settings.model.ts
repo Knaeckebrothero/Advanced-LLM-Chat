@@ -31,4 +31,9 @@ export interface AppSettings {
   memoryModelId?: number | null;  // Model of the memory review, with tool support (null = the conversation's model)
   autoHidePrompt?: string | null; // What agents hide on their own, in the user's words (family mode); "" = nothing
   defaultPersonaId?: number | null; // Agent new conversations start with (null = none)
+  // Read aloud (docs/read_aloud.md): the user's rules to rewrite a message by (null = the default
+  // ones) and the model that rewrites (null = the auxiliary model)
+  speechPromptSingle?: string | null;
+  speechPromptRoleplay?: string | null;
+  speechModelId?: number | null;
 }

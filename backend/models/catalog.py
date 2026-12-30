@@ -192,6 +192,31 @@ class PersonaVariable(BaseModel):
     default: Optional[str] = None
 
 
+class SpeechCastMember(BaseModel):
+    """A character of a roleplay agent and its voice."""
+
+    name: str = Field(min_length=1, max_length=60)
+    voice: Optional[str] = Field(None, max_length=200)  # None = one is picked for it
+
+
+class SpeechVoices(BaseModel):
+    """Voices for the characters outside the cast; empty = any of the provider's."""
+
+    female: List[str] = Field([], max_length=20)
+    male: List[str] = Field([], max_length=20)
+
+
+class PersonaSpeech(BaseModel):
+    """How an agent's messages are read aloud (docs/read_aloud.md)."""
+
+    mode: Literal["single", "roleplay"] = "single"
+    # None = the server's provider and voice (SPEECH_PROVIDER, SPEECH_VOICE)
+    provider: Optional[Literal["elevenlabs", "openai", "local"]] = None
+    voice: Optional[str] = Field(None, max_length=200)  # In roleplay the narrator's
+    cast: List[SpeechCastMember] = Field([], max_length=30)
+    otherVoices: SpeechVoices = SpeechVoices()
+
+
 class PersonaBase(BaseModel):
     name: str
     description: Optional[str] = None
@@ -221,6 +246,7 @@ class PersonaBase(BaseModel):
     # Its image, a data URL. Sent: any image (at most 10 MB), kept as a WebP of at most 256 pixels
     # (file_store.agent_image()); None = none, the pages show an icon
     avatar: Optional[str] = None
+    speech: Optional[PersonaSpeech] = None  # None = one voice, the server's
 
 
 class PersonaCreate(PersonaBase):
@@ -247,6 +273,7 @@ class PersonaUpdate(BaseModel):
     hidden: Optional[bool] = None
     public: Optional[bool] = None
     avatar: Optional[str] = None  # Send null to take the image away
+    speech: Optional[PersonaSpeech] = None  # Send null for one voice, the server's
 
 
 class PersonaOut(PersonaBase):

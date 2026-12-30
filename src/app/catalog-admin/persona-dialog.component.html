@@ -214,6 +214,9 @@
       </div>
     }
 
+    <!-- Read aloud: one voice, or a voice per character (docs/read_aloud.md) -->
+    <app-persona-speech [speech]="initialSpeech" (speechChange)="setSpeech($event)"></app-persona-speech>
+
     <!-- Visibility -->
     <h3 class="form-section">{{ 'catalog.admin.personas.visibilitySection' | translate }}</h3>
     <div class="toggle-grid">

@@ -1,0 +1,64 @@
+:host {
+  display: block;
+}
+
+.voice-heading {
+  margin: 8px 0 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+mat-form-field {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+// A voice with the button that plays its sample
+.voice-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: start;
+
+  button {
+    margin-top: 4px;
+  }
+}
+
+.cast-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  gap: 4px 8px;
+  align-items: start;
+
+  button {
+    margin-top: 4px;
+  }
+
+  // Without a provider only the names
+  &.cast-row--named {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  // Phones: the name above its voice, and a line between the characters
+  @media (max-width: 600px) {
+    &:not(.cast-row--named) {
+      grid-template-columns: minmax(0, 1fr) auto;
+
+      .cast-remove {
+        grid-column: 2;
+        grid-row: 1;
+      }
+    }
+
+    & + .cast-row {
+      padding-top: 12px;
+      border-top: 1px dashed var(--theme-border);
+    }
+  }
+}
+
+.voice-description {
+  font-size: 0.75rem;
+  color: var(--theme-text-secondary);
+}
