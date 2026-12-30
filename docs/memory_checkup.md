@@ -1,6 +1,6 @@
 # Weekly check-up of the knowledge base
 
-Feature doc, written on 2026-11-27 before building. It is a first draft: the decisions at the end are still open, and "check-up" is a working name. Once a week a model goes over a whole knowledge base (the notes and the memory) and writes what it would change: what to merge, rewrite, shorten, correct or link. Its proposals arrive as a conversation with the agent of that knowledge base. The user answers there ("1 and 3 yes, 2 no, 4 but shorter"), and the agent applies what the user agreed to with the tools it already has. Once built, this doc becomes the reference, like `docs/knowledge_base.md`.
+Feature doc, written on 2026-11-27 before building. It is a first draft: the decisions at the end are still open, and "check-up" is a working name. Once a week a model goes over a whole knowledge base (the notes and the memory) and writes what it would change: what to merge, rewrite, shorten, correct or link. Its proposals arrive as a conversation with the agent of that knowledge base. The user answers there ("1 and 3 yes, 2 no, 4 but shorter"), and the agent applies what the user agreed to with the tools it already has. Once built, this doc becomes the reference, like `docs/knowledge_base.md`. Since 2026-12-30 it is meant as the routine visit of the clinic (`docs/agent_clinic.md`), to be built on that.
 
 ## Why
 
