@@ -641,6 +641,16 @@ async def test_errors_and_again():
             (401, {"code": "invalid_api_key"}, "key"),
             (404, {"code": "voice_not_found"}, "voice"),
             (400, {"code": "content_policy_violation"}, "refused"),
+            (
+                403,
+                {
+                    "type": "authorization_error",
+                    "code": "forbidden",
+                    "message": "The text you are trying to use may violate our Terms of Service and has been blocked.",
+                },
+                "refused",
+            ),
+            (403, {"code": "forbidden", "message": "Not allowed for this key"}, "key"),
             (400, {"code": "invalid_parameters"}, "failed"),
         ):
             message = answer(conversation, "**Hello**")
