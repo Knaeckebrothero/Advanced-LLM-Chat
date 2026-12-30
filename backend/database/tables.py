@@ -546,6 +546,9 @@ story_scenes = Table(
     Column("error_detail", Text),
     Column("voice", Boolean, nullable=False, server_default="false"),
     Column("parts", JSONB),  # backend/services/story/voices.py
+    # It goes straight on from the scene before, so it has no introduction and no pause before it.
+    # NULL = not known: stories from before 2026-12-31
+    Column("goes_on", Boolean),
     # Its start and the end of the scene before were written without each other: which of them are
     # still to be fitted ("both", "end" of the one before, "start" of this one), NULL = they fit
     Column("seam", Text),

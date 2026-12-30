@@ -465,9 +465,11 @@ CREATE TABLE IF NOT EXISTS story_scenes (
     error_detail TEXT,                   -- e.g. what the model said instead
     voice BOOLEAN NOT NULL DEFAULT FALSE,-- its voices are to be made
     parts JSONB,                         -- what is sent to the voice service at once, each with its state
+    goes_on BOOLEAN,                     -- straight on from the scene before: no introduction, no pause (NULL = not known)
     seam TEXT                            -- to be fitted to the scene before: 'both', only its 'end', only this 'start', NULL = nothing
 );
 ALTER TABLE story_scenes ADD COLUMN IF NOT EXISTS seam TEXT;
+ALTER TABLE story_scenes ADD COLUMN IF NOT EXISTS goes_on BOOLEAN;
 CREATE INDEX IF NOT EXISTS idx_story_scenes_conversation ON story_scenes(conversation_id, position);
 
 -- name: add_model_price_columns

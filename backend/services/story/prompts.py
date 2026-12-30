@@ -6,7 +6,7 @@ cache has the chat from the second request on, and every writer knows all of the
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Mapping, Optional
 
 from backend.services.speech.script import NARRATOR, parse_script, without_tags
@@ -32,9 +32,13 @@ _CUT_RULES = """- A new scene begins where the place changes, where time passes,
 - Don't cut a chat that plays in one situation: it is one scene."""
 
 _SCENE_LINE = (
-    "first paragraph | last paragraph | title | place and time | what happens, in one short sentence\n"
+    "first paragraph | last paragraph | title | place and time | goes on or new | what happens, in one short sentence\n"
     "The title has one to four words and gives nothing away. Place and time are short, such as "
-    '"Market stall, Saturday morning" or "Her kitchen, minutes later".'
+    '"Market stall, Saturday morning" or "Her kitchen, minutes later".\n'
+    'Write "goes on" if the scene goes straight on from the one before: the same people, and nothing is '
+    "skipped in between, even if they walk into the next room. For a listener that is one scene. Write "
+    '"new" if time has passed, or if it plays somewhere else and the way there isn\'t told. The first '
+    'scene is "new".'
 )
 
 CUT = f"""Cut the chat into scenes.
@@ -89,7 +93,7 @@ The notes for all writers:
 {task}
 
 {rules}
-- Begin with where and when it is, leading over from the scene before. End on its last strong moment.
+{edges}
 - Leave out what isn't part of the story, such as wishes to the storyteller.
 - Begin a character's line with a tag that says how it is said, such as [teasing] or [nervous, too fast], and put a new one where the tone changes. A sound the scene names (a laugh, a sigh) becomes a tag. Tags are in English and only about the voice, never something silent like [grinning]. The Narrator reads without tags, except where the mood turns.
 - How loud somebody speaks has to fit the place: in a street, a shop or a café they talk normally. The voice actors take [low], [quietly], [softly] and [close to his ear] as a whisper, so write those only where somebody really whispers. Else say it by the mood: [teasing], [amused], [warmly].
@@ -126,15 +130,33 @@ Scene {number}, {place}:
 Scene {following}, {next_place}:
 {after}
 
-- The listener hears [START] right after [END], with a short pause between them. They should know at once where and when it goes on, and hear nothing twice: a place, a gesture, an image or a thought that both tell stays only where it works better.
+{meeting}
+- Nothing is told twice: a place, a gesture, an image or a thought that both passages tell stays only where it works better.
 - Put right what doesn't fit: the time, clothes, who is where, what they hold, the mood they are in.
-- Let the start pick up something of the end where that comes naturally, such as a sound, an object, a look or a word. Where time passes, a clean cut is better. No summary, no outlook, and don't explain the transition.
+- No summary, no outlook, and don't explain the transition.
 - The rest of both scenes stays as it is, so what you write has to fit it as well. Nothing new happens, and nothing that matters gets lost.
 - Change only what the transition needs. Good lines stay word for word{spoken}. What fits already stays as it is.
 - Each passage stays about as long as it was, with the same names, and with tags as in the scripts.
 
 Answer with the new {passages} and nothing else, one line per turn:
 {answer}"""
+
+# How a scene begins, by whether it goes straight on from the one before (story_scenes.goes_on)
+_BEGINS = {
+    True: "- It goes straight on from the scene before. For the listener both are one scene, so it has no introduction: don't say where or when it is, who is there, what they wear or what has just happened. Begin with the next thing somebody does or says.",
+    False: "- Something was skipped since the scene before. Begin with where and when it is, in a sentence or two that lead over from there.",
+    None: "- If it goes straight on from the scene before, it has no introduction: begin with the next thing somebody does or says. Only if time has passed or the place is another one, begin with where and when it is.",
+}
+_BEGINS_STORY = "- It is the first scene of the story: begin with where and when it is."
+_ENDS = "- End on its last strong moment."
+_ENDS_OPEN = "- The next scene goes straight on from its end, so don't round it off: no closing sentence, no outlook."
+
+# The same where two scenes are joined
+_MEET = {
+    True: "- For the listener this is one scene: nothing is skipped, and [START] follows [END] without a pause. So [START] has no introduction. Take out what says where or when it is, who is there, what they look like or wear, and what has just happened, and begin with the next thing somebody does or says. [END] doesn't round anything off.",
+    False: "- Something was skipped between them, and the listener hears a short pause. [START] says where and when it goes on, in a sentence or two, and may pick up something of [END] where that comes naturally, such as a sound, an object, a look or a word.",
+    None: "- The listener hears [START] right after [END]. If the story goes straight on, [START] has no introduction: take out what says where or when it is, who is there and what has just happened, and begin with the next thing somebody does or says. Only if time has passed or the place is another one, say where and when it goes on, in a sentence or two.",
+}
 
 _AGAIN = """
 This scene was written before:
@@ -154,9 +176,11 @@ class SceneCut:
     title: str
     place: str
     happens: str
+    goes_on: Optional[bool] = None  # Straight on from the scene before; None: not said
 
     def columns(self) -> dict:
         return {
+            **({} if self.goes_on is None else {"goes_on": self.goes_on}),
             "first_message": self.first[0],
             "first_paragraph": self.first[1],
             "last_message": self.last[0],
@@ -189,9 +213,7 @@ def in_order(scenes: list[SceneCut], transcript: Transcript) -> list[SceneCut]:
                 continue  # All of it is in the scene before
             first = following.place
         if first <= scene.last:
-            result.append(
-                SceneCut(first, scene.last, scene.title, scene.place, scene.happens)
-            )
+            result.append(replace(scene, first=first))
     return result
 
 
@@ -210,6 +232,9 @@ def read_cut(answer: str, transcript: Transcript) -> Cut:
         parts = [part.strip() for part in line.strip().strip("|").split("|")]
         if len(parts) < 5:
             continue
+        goes_on = None
+        if len(parts) > 5 and re.fullmatch(r"\W*(goes on|new)\W*", parts[4].lower()):
+            goes_on = "new" not in parts.pop(4).lower()
         first, last = transcript.find(parts[0]), transcript.find_end(parts[1])
         if first and last and first.place <= last.place:
             scenes.append(
@@ -219,6 +244,7 @@ def read_cut(answer: str, transcript: Transcript) -> Cut:
                     _clean(parts[2], 80),
                     _clean(parts[3], 120),
                     " ".join(" ".join(parts[4:]).split())[:300],
+                    goes_on,
                 )
             )
     return Cut(title, player, in_order(scenes, transcript))
@@ -275,6 +301,10 @@ def write_request(
         f"- {name}: {manner}" if manner else f"- {name}"
         for name, manner in cast.items()
     )
+    edges = [
+        _BEGINS[scene["goes_on"]] if before else _BEGINS_STORY,
+        _ENDS_OPEN if after and after["goes_on"] else _ENDS,
+    ]
     around = []
     if before:
         around.append(f"The scene before: {before['place']}. {before['happens']}")
@@ -294,6 +324,7 @@ def write_request(
         place=scene["place"] or "somewhere",
         happens=scene["happens"],
         notes=notes.strip(),
+        edges="\n".join(edges),
         around="\n" + "\n".join(around) + "\n" if around else "",
         task=task,
         rules=rules.format(player=player),
@@ -360,6 +391,7 @@ def join_request(
         next_place=scene["place"] or "somewhere",
         before="\n".join([*first, "[END]", *end]),
         after="\n".join(["[START]", *start, "[REST]", *rest]),
+        meeting=_MEET[scene["goes_on"]],
         spoken=(
             ", and what is spoken stays as it is, all of it"
             if style == "close"
@@ -394,7 +426,7 @@ def read_join(
         if (
             not new
             or not _TURN.match(new[0])
-            or not 0.3 * was <= size <= 2.5 * was + 200
+            or not 0.2 * was <= size <= 2.5 * was + 200
         ):
             return None
         result[name] = new

@@ -222,7 +222,19 @@ def test_cut():
         ((10, 1), (20, 2), "The Start"),
         ((20, 3), (40, 1), "The End"),
     ], cut.scenes
+    assert [s.goes_on for s in cut.scenes] == [None, None], cut.scenes
     assert not read_cut("I'm sorry, I can't help with that.", chat).scenes
+    # Whether a scene goes straight on from the one before
+    cut = read_cut(
+        "1.1 | 1.2 | A | Inside | New | One.\n2.1 | 2.3 | B | Inside | *goes on* | Two.\n"
+        "4.1 | 4.1 | C | Inside | later on | Three.",
+        chat,
+    )
+    assert [(s.goes_on, s.happens) for s in cut.scenes] == [
+        (False, "One."),
+        (True, "Two."),
+        (None, "later on Three."),
+    ], cut.scenes
 
     source = "Word " * 1000
     assert is_a_script("Narrator: " + "A long night. " * 60, source, {})
@@ -639,6 +651,97 @@ async def test_join():
         assert f"It begins with:\n{c[0]} Fitted.\n{around}\n" in asked(0), asked(0)
         assert "It ended with:\n" + a[5] in asked(0), asked(0)
         assert runs.current(conversation) is None
+
+
+async def test_goes_on():
+    """A scene that goes straight on has no introduction, no pause before it, and the same tone."""
+    from backend.services.story import voices
+
+    cut = (
+        "Title: T\nPlayer: Alex\n1.1 | 1.1 | A | Here | new | One.\n"
+        "2.1 | 2.2 | B | Here | goes on | Two.\n3.1 | 4.1 | C | Home | new | Three."
+    )
+    async with Browser(ADMIN) as browser:
+        conversation, _ = await browser.chat()
+        scripts = [lines(3, word) for word in "ABC"]
+        base.model.requests.clear()
+        rewrites(cut, NOTES, *told(*scripts))
+        await browser.story(conversation, "POST", json={"modelId": writer()})
+        story = await browser.settled(conversation)
+        assert [s["goesOn"] for s in story["scenes"]] == [False, True, False], story
+        assert story["scenes"][1]["happens"] == "Two.", story
+
+        def request(start: str) -> str:
+            found = [
+                content_of(r).split("\n=====\n")[-1].strip()
+                for r in base.model.requests
+            ]
+            return next(r for r in found if r.startswith(start))
+
+        one, two, three = (request(f"Write scene {n}") for n in (1, 2, 3))
+        assert (
+            "the first scene of the story" in one and "don't round it off" in one
+        ), one
+        assert "so it has no introduction" in two and "last strong moment" in two, two
+        assert "Something was skipped since" in three, three
+        assert "without a pause" in request("Join scene 1"), request("Join scene 1")
+        assert "hears a short pause" in request("Join scene 2"), request("Join scene 2")
+
+        # The second scene is spoken after the first, with it as the reference, and nothing between
+        base.speech.requests.clear()
+        story = await browser.voiced(conversation)
+        first, second, third = story["scenes"]
+        said = {}
+        for number, (_, body, _) in enumerate(base.speech.requests, 1):
+            word = body["inputs"][0]["text"][0]
+            said[word] = (number, body.get("previous_request_ids"))
+        assert said["B"][1] == [f"r{said['A'][0]}"], said
+        assert said["A"][1] is None and said["C"][1] is None, said
+        sizes = []
+        for scene in story["scenes"]:
+            path = f"/api/story/{conversation}/scene/{scene['id']}/audio"
+            sizes.append(len((await browser.call("GET", path)).content))
+        assert abs(sizes[1] - sizes[0] - voices.PAUSE * 16000) < 3000, sizes
+        assert first["duration"] == round(second["duration"] - voices.PAUSE, 1), story
+
+        # The builder makes one that begins anew go on: only where they meet is written again
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        scenes = [
+            {"first": a, "last": b, "title": t, "place": "Here", "happens": "-", **more}
+            for a, b, t, more in (
+                ("1.1", "1.1", "A", {}),
+                ("2.1", "2.2", "B", {}),
+                ("3.1", "4.1", "C", {"goesOn": True}),
+            )
+        ]
+        base.model.requests.clear()
+        rewrites(calls("story_change", {"scenes": scenes}), *told(""), "Done.")
+        await browser.call(
+            "POST",
+            "/api/message/send",
+            json={
+                "conversationId": builder,
+                "roleName": "user",
+                "type": "text",
+                "content": "Go",
+            },
+        )
+        response = await browser.call(
+            "POST",
+            "/api/message/stream-generate",
+            json={"conversationId": builder, "modelId": writer()},
+        )
+        assert "were fitted to each other" in response.text, response.text
+        assert len(base.model.requests) == 3 and "Join scene 2 and scene 3" in asked(1)
+        after = await browser.settled(conversation)
+        assert [s["goesOn"] for s in after["scenes"]] == [False, True, True], after
+        assert statuses(after) == ["voiced"] * 3 and after["unjoined"] == 0, after
+        # Without the pause it is another audio
+        assert after["scenes"][1]["audio"] != second["audio"], after
+        assert after["scenes"][0]["audio"] == first["audio"], after
+        assert after["scenes"][2]["script"] == third["script"], after
 
 
 async def test_model_refuses():
@@ -1078,6 +1181,7 @@ TESTS = [
     test_story,
     test_edits,
     test_join,
+    test_goes_on,
     test_model_refuses,
     test_voices_refuse,
     test_new_messages,
