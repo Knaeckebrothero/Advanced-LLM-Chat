@@ -13,10 +13,22 @@ export interface ISpeech {
   status: 'rewriting' | 'speaking' | 'ready' | 'failed';
   part: number;   // Parts that are spoken, of `parts`
   parts: number;
+  elapsed: number;  // Seconds since it was started, while it is being made
   provider?: string | null;
   duration?: number | null;  // Seconds
   error?: string | null;     // Why it failed: a key under speech.errors
   madeAt: number;  // Changes with the audio
+}
+
+/** What is read: the message as the model rewrote it. */
+export interface ISpeechScript {
+  mode: SpeechMode;
+  lines: {
+    speaker: string;
+    text: string;           // With its audio tags: [whispers] Come in.
+    start?: number | null;  // The second of the audio it begins at, if known
+  }[];
+  voices: Record<string, string>;  // The name of each speaker's voice
 }
 
 export interface IConversationSpeech {

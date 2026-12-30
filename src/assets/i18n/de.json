@@ -1039,6 +1039,16 @@
     "play": "Abspielen",
     "pause": "Pause",
     "position": "Position",
+    "stepText": "Text",
+    "stepAudio": "Ton",
+    "back": "10 Sekunden zurück",
+    "forward": "10 Sekunden vor",
+    "rate": "Tempo",
+    "script": "Was vorgelesen wird",
+    "scriptLoading": "Wird geladen…",
+    "scriptFailed": "Der Text konnte nicht geladen werden.",
+    "voices": "Stimmen",
+    "narrator": "Erzähler",
     "errors": {
       "failed": "Das Audio konnte nicht erstellt werden.",
       "load": "Das Audio konnte nicht geladen werden.",
@@ -1081,7 +1091,9 @@
       "others": "Stimmen für alle anderen",
       "othersHint": "Figuren, die nicht in der Liste stehen, bekommen eine dieser Stimmen und behalten sie. Ohne Auswahl irgendeine Stimme des Dienstes.",
       "female": "Weibliche Stimmen",
-      "male": "Männliche Stimmen"
+      "male": "Männliche Stimmen",
+      "stopSample": "Hörprobe anhalten",
+      "sampleLoading": "Hörprobe wird geladen"
     },
     "settings": {
       "title": "Vorlesen",

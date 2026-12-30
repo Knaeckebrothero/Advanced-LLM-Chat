@@ -40,6 +40,7 @@ class SpeechState(BaseModel):
     status: str  # rewriting, speaking, ready, failed
     part: int = 0  # Parts that are spoken, of `parts`
     parts: int = 0
+    elapsed: int = 0  # Seconds since it was started, while it is being made
     provider: Optional[str] = None
     duration: Optional[float] = None  # Seconds
     error: Optional[str] = None  # Why it failed: SpeechError.code
@@ -49,6 +50,20 @@ class SpeechState(BaseModel):
 class ConversationSpeech(BaseModel):
     available: bool  # Whether the server can read aloud at all
     speech: list[SpeechState]
+
+
+class ScriptLine(BaseModel):
+    speaker: str
+    text: str  # With its audio tags: [whispers] Come in.
+    start: Optional[float] = None  # The second of the audio it begins at, if known
+
+
+class SpeechScript(BaseModel):
+    """What is read: the message as the model rewrote it."""
+
+    mode: str  # single, roleplay
+    lines: list[ScriptLine]
+    voices: dict[str, str]  # The name of each speaker's voice
 
 
 class SpeechStart(BaseModel):
@@ -160,6 +175,25 @@ async def get_speech_audio(
     return FileResponse(
         path, media_type="audio/mpeg", headers={"Cache-Control": "private, no-cache"}
     )
+
+
+@router.get(
+    "/message/speech/{conversation_id}/{message_id}/script",
+    response_model=SpeechScript,
+)
+async def get_speech_script(
+    conversation_id: str,
+    message_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    """What is read, as soon as the message is rewritten; the lines' starts once it is ready."""
+    _check_owner(conversation_id, current_user)
+    script = runs.script(conversation_id, message_id)
+    if script is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No script for this message"
+        )
+    return script
 
 
 @router.delete(
