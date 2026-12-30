@@ -29,6 +29,7 @@
     "fileTooLarge": "Nicht angehängt, größer als {{size}} MB: {{names}}",
     "dropFiles": "Dateien ablegen, um sie anzuhängen",
     "sendsAfterUpload": "Wird gesendet, sobald die Dateien hochgeladen sind",
+    "sendsAfterAnswer": "Wird gesendet, wenn die Antwort fertig ist",
     "stop": "Antwort abbrechen",
     "generate": "Antwort generieren",
     "generateMore": "Weitere Antwort generieren (der Agent schreibt weiter)",

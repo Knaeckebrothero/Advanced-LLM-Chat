@@ -8,6 +8,9 @@ anthropic_chat.py does for Claude. A model uses it when its catalog entry says a
 on Chat Completions and take them here.
 
 Specifics, as tested with gpt-6.3-astra and gpt-6-astra on 2026-12-16:
+- The system prompt goes as the first message of the input, with the role developer, and not as
+  `instructions`: since GPT-6.2 OpenAI puts those behind the input, where its cache never has
+  them (2026-12-30: 0 of 5,020 tokens read in the second turn, against all of them this way).
 - Nothing is stored at the provider: every request sends store false and the whole history.
 - Effort: config.reasoning_effort becomes reasoning.effort (GPT-6.3 Astra: low to max).
 - Thinking: models that reason get reasoning.summary "auto"; the summaries become the
@@ -271,14 +274,15 @@ def _request(
     options: dict,
     with_reasoning: bool = True,
 ) -> dict:
+    items = prepare_input(config, messages, with_reasoning=with_reasoning)
+    if system_prompt:
+        items.insert(0, {"role": "developer", "content": system_prompt})
     kwargs: dict[str, Any] = {
         "model": config.model_id,
-        "input": prepare_input(config, messages, with_reasoning=with_reasoning),
+        "input": items,
         "store": False,
         **options,
     }
-    if system_prompt:
-        kwargs["instructions"] = system_prompt
     return apply_extra_body(config, kwargs)
 
 

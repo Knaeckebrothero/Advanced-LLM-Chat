@@ -3,7 +3,7 @@ Offline tests of the agent loop on the Responses API (openai_responses.py), agai
 
     python -m backend.llm.tests.test_responses_loop
 
-Covers: the request (input items, instructions, store false, reasoning effort and summaries,
+Covers: the request (input items, the system prompt as the first of them, store false, reasoning effort and summaries,
 encrypted reasoning, flat tools with strict false, tool_choice none on the last call), Thinking
 steps from reasoning summaries, tool calls and their results, the reasoning items sent back as
 they came within an answer and in later turns through the tool record (the next turn's request
@@ -82,6 +82,8 @@ TOOLS = ToolRegistry(
 )
 
 QUESTION = {"role": "user", "content": "Find alpha"}
+# Not as instructions: OpenAI's cache doesn't have those
+SYSTEM = {"role": "developer", "content": "You are a test."}
 REASONING_1 = reasoning_item("Plan: look up alpha.", encrypted="enc-one", id="rs_1")
 CALL_1 = function_call_item("call_1", "lookup", '{"key": "alpha"}')
 REASONING_2 = reasoning_item("", encrypted="enc-two", id="rs_2")
@@ -165,8 +167,8 @@ async def test_tool_loop_with_reasoning(server):
 
     assert all(path.endswith("/responses") for path in server.paths), server.paths
     first = server.requests[0]
-    assert "messages" not in first and first["input"] == [QUESTION], first
-    assert first["instructions"] == "You are a test."
+    assert "messages" not in first and "instructions" not in first, first
+    assert first["input"] == [SYSTEM, QUESTION], first
     assert first["store"] is False and first["stream"] is True
     assert first["reasoning"] == {"effort": "xhigh", "summary": "auto"}, first[
         "reasoning"
@@ -279,6 +281,7 @@ async def test_reasoning_only_to_its_model(server):
             item for item in body["input"] if item.get("type") == "reasoning"
         ], body["input"]
         assert body["input"] == [
+            SYSTEM,
             QUESTION,
             {
                 "type": "function_call",
@@ -345,6 +348,7 @@ async def test_changed_text_replaces_the_kept_message(server):
 
     def after_cut(body):
         assert body["input"] == [
+            SYSTEM,
             QUESTION,
             kept(REASONING_2),
             {"role": "assistant", "content": cut["content"]},
@@ -436,13 +440,13 @@ async def test_images(server):
     )
 
     def first(body):
-        assert body["input"][0] == {
+        assert body["input"][1] == {
             "role": "user",
             "content": [
                 {"type": "input_text", "text": "What is this?"},
                 {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
             ],
-        }, body["input"][0]
+        }, body["input"][1]
         return responses_stream(function_call_item("call_9", "show", "{}"))
 
     def second(body):
@@ -592,9 +596,8 @@ async def test_complete(server):
             body
         )
         assert body["reasoning"] == {"effort": "low"} and body["store"] is False, body
-        assert (
-            body["instructions"] == "Title it." and body["max_output_tokens"] == 50
-        ), body
+        assert body["input"][0] == {"role": "developer", "content": "Title it."}, body
+        assert body["max_output_tokens"] == 50, body
         return response_object(
             reasoning_item(""),
             message_item("A Title"),

@@ -351,6 +351,14 @@ a.file-preview-item {
   padding: 8px 0;
 }
 
+.queued-note {
+  position: relative;
+  z-index: 1;
+  margin: 0 2px 4px;
+  font-size: 13px;
+  color: var(--theme-text-secondary);
+}
+
 .message-textarea {
   width: 100%;
   border: none;

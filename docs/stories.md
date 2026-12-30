@@ -25,7 +25,7 @@ One story per conversation (tables `stories` and `story_scenes`). One task per s
 2. **Notes:** what every scene's writer has to know, since each scene is written on its own: people, what happened before, threads, arc, tone.
 3. **Text:** all scenes that are `todo` at once (six at a time), each with the notes and what happens in the scenes around it.
 4. **Transitions:** where two scenes meet that were written without each other, one request writes the end of the first and the start of the second together (below).
-5. **Voices:** of the scenes that want them (`voice`), three scenes at once, as many requests as ElevenLabs' Starter plan takes (its answers say so: `maximum-concurrent-requests`). A scene's parts, and scenes that go straight on, are made one after the other, each with the ones before as a reference for the tone (`previous_request_ids`).
+5. **Voices:** of the scenes that want them (`voice`), two scenes at once, as many requests as `ElevenLabs.PARALLEL` lets through (the Starter plan takes three, its answers say so: `maximum-concurrent-requests`). A scene's parts, and scenes that go straight on, are made one after the other, each with the ones before as a reference for the tone (`previous_request_ids`).
 
 So everything else only changes the story and starts the task: an edit, a rewrite, a retry, and going on after a restart are the same. The app can be closed. A story that is `running` without a task was interrupted by a restart, and **Go on** continues it.
 
@@ -46,7 +46,7 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 - **A changed line only makes its own part again.** The others keep their audio.
 - **A refused part is never sent a second time,** since a service can count refusals against the account. The text has to change first, or the part is left out (**Leave them out**). The scene plays without it meanwhile.
 - **After three refused parts in one run it stops** (`refused_often`). **Make the voices** goes on with the others. It stops at once for what would fail everywhere: `key`, `quota`, `voice`, `unavailable`.
-- **What it takes** is shown before: minutes, credits (0.22 per character of the script, measured with the tags), and for admins how many are left.
+- **What it takes** is shown before: minutes, credits (0.40 per character of the script with its tags, the list price of `eleven_v4`, measured again on 2026-12-30; it said 0.22 before), and for admins how many are left.
 
 ## The builder
 
@@ -57,10 +57,14 @@ An agent in a chat beside the story. The chat is a conversation of its own (`con
 | `story_read` | The scenes with their state and problems, or scripts line by line with the refused lines marked |
 | `story_write` | Have scenes written anew by another model call, with an instruction |
 | `story_edit` | Change single lines by replacing text |
-| `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete |
+| `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete. Every scene that loses its text that way has to be named in `remove`, or nothing is changed: there is no way back, and a scene that was forgotten in the list was lost with its voices |
 | `story_voice` | Make the voices, only when the user asks for it |
 
 They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
+
+**Stop** in this chat also ends the voices its answer asked for (`runs.unwant_voices()`): what the service is speaking right now is kept, since it is paid for, and nothing more is sent. Voices the user started on the page go on, and so does the writing of scenes.
+
+**A message sent while it answers** waits in the field and goes out when the answer is done, or right after Stop ([background_answers.md](background_answers.md)). So does "ask the builder" on a scene. Closed, the builder stays on the page unseen, so a message goes out from there too.
 
 Its composer has the side chats' picker. The model is the story's at first, and changing it doesn't change the one that writes the scenes (the page's menu does). Without an agent it is only the builder. An agent the user picks keeps its prompt, tools, skills and memory, as in any chat, and gets the builder's tools and, as the last section of its prompt, what a builder does (`_answer_parts()`): it knows the people and places, but is told not to play the story and to save nothing of it unless asked.
 
@@ -110,7 +114,7 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 |---|---|---|
 | Invented chat, 16 messages, 2 scenes, Kimi K3.1 Pro | about 3 min for the text, 24 s for the voices (2:20 min of audio) | about 460 |
 | The text of a long chat, 9 scenes, Kimi K3.1 Pro | one after the other about 5 min; at once 70 s, and the transitions about half a minute | |
-| Its voices | 31 parts, 58 min of audio, none refused | 0.22 per character of the script |
+| Its voices | 31 parts, 58 min of audio, none refused | 0.22 per character of the script, as measured then |
 
 ## Tests
 
@@ -118,7 +122,7 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 
 ## Not built
 
-- What the agent beside the story should be able to do next (hear the audio, have a line spoken again, change voices, go back safely): designed in [story_agent.md](story_agent.md), with the decisions that are open.
+- What the agent beside the story should be able to do next (hear the audio, have a line spoken again, change voices, go back safely): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

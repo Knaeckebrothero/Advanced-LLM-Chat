@@ -91,6 +91,7 @@
         [externalFiles]="pendingFiles"
         [isMobile]="isMobile"
         [isStreaming]="(isStreaming$ | async) ?? false"
+        [busy]="sending || transcribing || ((isStreaming$ | async) ?? false)"
         [canShowChatFiles]="!view.isNew"
         (chatFilesRequested)="showFiles(view.panel.sideId, view.title)"
         (messageSent)="onMessageSent($event)"

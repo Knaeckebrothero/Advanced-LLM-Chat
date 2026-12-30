@@ -10,6 +10,8 @@ import { FilePreview, FileType, UploadStatus } from '../../data/objects/file-pre
 import { DeviceCapabilitiesService } from '../services/device-capabilities.service';
 import { VoiceRecordingService } from './voice-recording.service';
 import { FileHandlingService } from '../services/file-handling.service';
+import { ApiService } from '../../services/api.service';
+import { TranslateModule } from '@ngx-translate/core';
 import { of } from 'rxjs';
 
 
@@ -54,12 +56,14 @@ describe('ChatUiInputfieldComponent', () => {
         MatButtonModule,
         MatMenuModule,
         MatTooltipModule,
-        BrowserAnimationsModule
+        BrowserAnimationsModule,
+        TranslateModule.forRoot()
       ],
       providers: [
         { provide: DeviceCapabilitiesService, useValue: deviceCapabilitiesServiceMock },
         { provide: VoiceRecordingService, useValue: voiceRecordingServiceMock },
-        { provide: FileHandlingService, useValue: fileHandlingServiceMock }
+        { provide: FileHandlingService, useValue: fileHandlingServiceMock },
+        { provide: ApiService, useValue: {} }
       ]
     })
       .compileComponents();
@@ -80,6 +84,66 @@ describe('ChatUiInputfieldComponent', () => {
 
     expect(component.messageSent.emit).toHaveBeenCalledWith('Test message');
     expect(component.messageText).toBe('');
+  });
+
+  describe('while the chat is busy', () => {
+    const tick = () => new Promise(resolve => setTimeout(resolve));
+    const type = (text: string) => { component.messageText = text; component.onTextareaInput(); };
+
+    beforeEach(() => {
+      spyOn(component.messageSent, 'emit');
+      component.busy = true;
+      component.isStreaming = true;
+      type('And the ending?');
+      component.sendMessage();
+    });
+
+    it('keeps a message in the field and sends it once', async () => {
+      expect(component.messageSent.emit).not.toHaveBeenCalled();
+      expect(component.messageText).toBe('And the ending?');
+      expect(component.sendLabel).toBe('composer.sendsAfterAnswer');
+      component.busy = false;
+      await tick();
+      component.busy = true;
+      component.busy = false;
+      await tick();
+      expect(component.messageSent.emit).toHaveBeenCalledOnceWith('And the ending?');
+      expect(component.messageText).toBe('');
+    });
+
+    it('takes it back when the user goes on typing', async () => {
+      type('And the ending? Per');
+      component.busy = false;
+      await tick();
+      expect(component.messageSent.emit).not.toHaveBeenCalled();
+      expect(component.messageText).toBe('And the ending? Per');
+    });
+
+    it('still waits if the chat is busy again at once', async () => {
+      component.busy = false;
+      component.busy = true;
+      await tick();
+      expect(component.messageSent.emit).not.toHaveBeenCalled();
+      expect(component.sendQueued).toBeTrue();
+    });
+
+    it('adds what the page asks to what waits', async () => {
+      component.queue('Scene 2 is too long.');
+      component.busy = false;
+      await tick();
+      expect(component.messageSent.emit).toHaveBeenCalledOnceWith('And the ending?\n\nScene 2 is too long.');
+    });
+
+    it('offers Stop beside a message that waits, and nothing waits without one', () => {
+      const stop = () => fixture.nativeElement.querySelector('.stop-button');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      expect(stop()).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('.queued-note')).not.toBeNull();
+      type('');
+      component.sendMessage();
+      expect(component.sendQueued).toBeFalse();
+    });
   });
 
   it('should show send button when there is content', () => {
