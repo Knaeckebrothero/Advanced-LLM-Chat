@@ -63,10 +63,12 @@ class AppSettings(BaseModel):
     autoHidePrompt: Optional[str] = Field(None, max_length=4000)
     # Read aloud (docs/read_aloud.md): the rules a message is rewritten by, for one voice and for
     # roleplay, null = the default ones (GET /api/speech/prompts); and the model that rewrites,
-    # null = the auxiliary model. In an update, left out keeps them
+    # null = the auxiliary model. With speechChatModel the chat's own model does it first, which gets
+    # the whole conversation. In an update, left out keeps them
     speechPromptSingle: Optional[str] = Field(None, max_length=8000)
     speechPromptRoleplay: Optional[str] = Field(None, max_length=8000)
     speechModelId: Optional[int] = None
+    speechChatModel: Optional[bool] = None  # null = no
 
 
 class AppSettingsResponse(AppSettings):

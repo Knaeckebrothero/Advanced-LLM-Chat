@@ -62,11 +62,18 @@ export interface ISpeechVoices {
   providers: ISpeechProvider[];
 }
 
+/** A character of a roleplay agent. */
+export interface ISpeechCastMember {
+  name: string;
+  voice?: string | null;   // null = one is picked for it
+  manner?: string | null;  // How it speaks, for the model that directs the voices
+}
+
 /** How an agent's messages are read aloud; null = one voice, the server's. */
 export interface IPersonaSpeech {
   mode: SpeechMode;
   provider?: SpeechProviderId | null;  // null = the server's
   voice?: string | null;               // In roleplay the narrator's
-  cast: { name: string; voice?: string | null }[];
+  cast: ISpeechCastMember[];
   otherVoices: Record<VoiceKind, string[]>;  // For characters outside the cast
 }

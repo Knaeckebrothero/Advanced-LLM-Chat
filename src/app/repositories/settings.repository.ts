@@ -67,6 +67,7 @@ export class SettingsRepository {
           speechPromptSingle: remoteSettings.speechPromptSingle ?? null,
           speechPromptRoleplay: remoteSettings.speechPromptRoleplay ?? null,
           speechModelId: remoteSettings.speechModelId ?? null,
+          speechChatModel: remoteSettings.speechChatModel ?? null,
         };
         const storableSettings = { ...merged, id: SETTINGS_KEY };
         await db.put('settings', storableSettings);

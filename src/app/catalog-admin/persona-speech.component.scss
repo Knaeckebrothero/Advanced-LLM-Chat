@@ -35,6 +35,11 @@ mat-form-field {
     margin-top: 4px;
   }
 
+  // How the character speaks, below its name and voice
+  .cast-manner {
+    grid-column: 1 / -1;
+  }
+
   // Without a provider only the names
   &.cast-row--named {
     grid-template-columns: minmax(0, 1fr) auto;

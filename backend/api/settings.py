@@ -33,6 +33,7 @@ SPEECH_FIELDS = {
     "speechPromptSingle": "speech_prompt_single",
     "speechPromptRoleplay": "speech_prompt_roleplay",
     "speechModelId": "speech_model_id",
+    "speechChatModel": "speech_chat_model",
 }
 
 

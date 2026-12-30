@@ -61,7 +61,7 @@ THINKING_TITLE = "Thinking"
 
 
 class IncompleteAnswer(RuntimeError):
-    """A complete() call stopped before the answer was finished: cut off at the output limit, or refused."""
+    """A single call stopped before the answer was finished: cut off at the output limit, refused, or at a tool."""
 
     def __init__(self, stop_reason: str):
         super().__init__(f"The model stopped early ({stop_reason})")
@@ -433,6 +433,46 @@ async def run_agent(
         ),
     )
     yield ("usage", total)
+
+
+async def ask_in_chat(
+    config: ModelConfig,
+    messages: list[dict],
+    *,
+    system_prompt: str,
+    tools: Optional[ToolRegistry] = None,
+    client: Any = None,
+) -> tuple[str, Usage]:
+    """
+    One model call that is sent the way run_agent() sends an answer's (the same system prompt,
+    tool definitions and settings), so that a provider that has the conversation in its cache
+    reads it from there. For a request about a conversation that isn't a part of it: nothing is
+    streamed, and tools are not run.
+
+    Returns:
+        The answer text (reasoning removed) and the usage.
+
+    Raises:
+        IncompleteAnswer: The model hit the output limit, refused, or called a tool.
+    """
+    client = client or get_client(config)
+    registry = tools if tools and config.supports_tools else None
+    turn: Optional[ModelTurn] = None
+    sent = limit_images(messages, image_limit(config), reads_files(registry))
+    async for kind, data in _stream_turn(
+        client, config, sent, system_prompt=system_prompt, tools=registry
+    ):
+        if kind == "turn":
+            turn = data
+    if turn is None:
+        raise RuntimeError("The model stream ended without a response")
+    log.info(
+        f"Asked {config.model_id} in a chat: input={turn.usage.input_tokens} "
+        f"({turn.usage.cached_input_tokens} cached), output={turn.usage.output_tokens} tokens"
+    )
+    if turn.tool_calls or turn.stop_reason in (STOP_MAX_TOKENS, STOP_REFUSAL):
+        raise IncompleteAnswer(turn.stop_reason)
+    return turn.text.strip(), turn.usage
 
 
 async def complete(

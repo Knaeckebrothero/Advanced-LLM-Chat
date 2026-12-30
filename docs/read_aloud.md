@@ -5,7 +5,7 @@ A message can be read aloud: the button under it makes the speech on the server 
 - **The app can be closed** while speech is made, as with answers. Quality comes before speed: the model that rewrites the message keeps its thinking, and the audio plays once it is complete.
 - **Two modes**, picked per agent:
   1. **One voice** (the default) reads the whole message.
-  2. **Roleplay:** every character has a voice, with acting (laughs, whispers, sighs), and a narrator reads the actions.
+  2. **Roleplay:** every character has a voice and acts (teasing, whispering, a laugh), and a narrator reads the actions.
 - **A model rewrites the message first** in both modes. Users change its rules in their settings, one prompt per mode, e.g. to hear only a short summary.
 
 ## How it works
@@ -36,14 +36,32 @@ Roleplay works with all three. Without ElevenLabs each voice is a request of its
 
 ### The rewrite
 
-A prompt has two parts. **The rules** are the user's (`user_settings.speech_prompt_single`, `speech_prompt_roleplay`; NULL = the default ones in `script.py`). **The format** is added by the server and shown under the field in the settings, so an edited prompt can't break the parser. In roleplay mode the server also names the agent's cast.
+A prompt has two parts. **The rules** are the user's (`user_settings.speech_prompt_single`, `speech_prompt_roleplay`; NULL = the default ones in `script.py`). **The format** is added by the server and shown under the field in the settings, so an edited prompt can't break the parser. In roleplay mode the server also names the agent's cast, with how each character speaks if the agent's settings say so (`manner`).
 
-- The model is the auxiliary model, or the one picked in the settings (`speech_model_id`).
+- The model is the auxiliary model, or the one picked in the settings (`speech_model_id`). With **The chat's model** in the settings (`speech_chat_model`) that one is asked first, see below.
 - One voice: a short text without Markdown is read as it is, unless the user changed the rules.
 - The rewrite failed, or `TTS_PREPROCESS_ENABLED=false`: one voice reads the text without its Markdown, and roleplay splits the message at its `**Name:**` and `*action*` marks.
-- A script much shorter than its scene is not the scene but a model that refused: it isn't read, the message is split at its marks instead. Only with the default rules, since a user's own may ask for a summary.
+- A script with less than half of the scene's words is not the scene but a model that refused, or that went on with the story: it isn't read. The next one is asked, and at last the message is split at its marks. Only with the default rules, since a user's own may ask for a summary.
+- An `*action*` that a model left in a character's line is read by the narrator.
 - A line with only tags is sent with ` ...`, since ElevenLabs refuses it otherwise.
 - The script is kept: another try after a failed voice request only makes the audio. **Make it again** writes a new one.
+
+### Directing the voices
+
+The default roleplay rules (since the evening of 2026-12-30) make the model a director: nearly every line of a character begins with a tag for how it is said, taken from the actions around it, `[whispering, warm and teasing]`. The first rules allowed only what can be heard, so in a scene of seven lines two had a tag, and "her shoulders shake with a laugh she doesn't let out" could become a loud laugh.
+
+- ElevenLabs acts out such tags and doesn't read them aloud (checked by transcribing the audio). Its guide asks for tags that describe the voice.
+- "Every action word for word, drop none" is there because GLM-5.3 and 5.4 left out up to a third of a scene without it. With it, 19 runs with five models kept 94 to 100% of the words.
+
+### The chat's model
+
+A message alone doesn't say that everybody has to whisper, or that a joke hides something. With **The chat's model** the model of the conversation rewrites, and gets the whole conversation:
+
+- `ask_after_message()` (`backend/api/messages.py`) builds the request of the answer after that message: the same system prompt, tool definitions and history, then the rules as a message in the user's place. So the provider reads the conversation from its cache, if the last answer isn't too long ago. `ask_in_chat()` (`backend/llm/agent_loop.py`) sends it. No tool is run, and nothing of it becomes a part of the conversation.
+- The history ends with the message that is read, also when others follow it.
+- **The message is in the request once more**, between `<message>` marks. With "the message right before this one", 5 of 12 scripts also had a line of an earlier answer.
+- It fails, refuses, calls a tool or goes on with the story: the picked model (or the auxiliary one) rewrites the message alone, as without the setting.
+- The default is off, since a long chat that isn't in the cache costs its whole input once more. Guests always have the auxiliary model.
 
 The script is stored with the voices' names and the second each line starts at, which the app uses to follow the audio. ElevenLabs returns the starts of a dialogue's lines, for the other services they are where the pieces were joined. Lines that were read together have one start; a text read by one voice has none but its beginning.
 
@@ -71,8 +89,8 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 ## Database
 
 - **`message_speech`:** one row per message with speech (deleted with it): status, script, provider, duration, error. The audio is `FILES_DIR/speech_{conversation}_{message}.mp3`.
-- **`personas.speech`** (JSONB, NULL = one voice, the server's default): `mode`, `provider`, `voice` (in roleplay the narrator's), `cast` (`[{name, voice}]`), `otherVoices` (`{female, male}`). Also in the catalog file.
-- **`user_settings`:** `speech_prompt_single`, `speech_prompt_roleplay`, `speech_model_id`.
+- **`personas.speech`** (JSONB, NULL = one voice, the server's default): `mode`, `provider`, `voice` (in roleplay the narrator's), `cast` (`[{name, voice, manner}]`, `manner` = how the character speaks), `otherVoices` (`{female, male}`). Also in the catalog file.
+- **`user_settings`:** `speech_prompt_single`, `speech_prompt_roleplay`, `speech_model_id`, `speech_chat_model`.
 
 ## Settings of the server
 
@@ -92,8 +110,9 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 - **`SpeechService`** knows the speech of the open conversation. It asks when a conversation opens and when the app comes back, and every 3 seconds while speech is made. Which players are open is kept in the browser, so they are there again after a restart.
 - **`SpeechPlayerComponent`** under the message shows the two steps with the time so far, then the player: position, 10 seconds back and forward, speed (kept in the browser), **Make it again**. The audio starts by itself only if the app stayed open. It is loaded before the tap, since iOS plays only inside one.
 - **What is read**, below the player: the script with a color per speaker, the voices' names and the audio tags. It marks the line that is being read and scrolls its own box, never the chat; a tap on a line plays from there. Whether it is open is kept in the browser.
-- **Agent dialog, "Read aloud"** (`PersonaSpeechComponent`): mode, service, voice, and in roleplay mode the characters and the voices for everyone else. Every voice in a list has a button for its sample, so voices can be compared without picking them.
-- **Settings, "Read aloud":** the rules per mode, with a way back to the default, and the model.
+- **Agent dialog, "Read aloud"** (`PersonaSpeechComponent`): mode, service, voice, and in roleplay mode the characters with how they speak, and the voices for everyone else. Every voice in a list has a button for its sample, so voices can be compared without picking them.
+- **Settings, "Read aloud":** the rules per mode, with a way back to the default, and the model: always the same, or the chat's.
+- **Agents page, "Models":** admins pick the auxiliary model above the list of models. It marks one model and takes the mark from the others.
 
 ## Measured (2026-12-30, invented scenes)
 
@@ -103,7 +122,7 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 | Roleplay, 4,090 characters, 48 lines, 233 s of audio | 202 s, with two other rewrites running beside it | 780 |
 | One voice (OpenAI), a table as one sentence, 8 s of audio | 33 s | |
 
-Most of the time goes to the rewrite, which here ran on a small server at home. A faster model can be picked in the settings: the same two scenes of about 1,100 characters took Kimi K3.1 Pro 10 to 14 s and the server at home 66 to 94 s.
+Most of the time goes to the rewrite, which here ran on a small server at home. With the chat's model, in an invented chat of 22,000 tokens a few seconds after its answer, the script was there after 3 to 4 s and the audio (44 to 50 s) after 16 to 20 s. Kimi K3 read 96% of the request from the cache, GLM-5.3 nothing the first time and 99% in four requests after that. A faster model can be picked in the settings: the same two scenes of about 1,100 characters took Kimi K3.1 Pro 10 to 14 s and the server at home 66 to 94 s.
 
 ## Choosing voices (ElevenLabs, 2026-12-30)
 
@@ -121,6 +140,7 @@ Most of the time goes to the rewrite, which here ran on a small server at home. 
 ## Not built
 
 - **Better automatic voices.** A character outside the cast can get any voice of the service that is female or male, also a robot's or one made for another language. Until then: pick the voices for everyone else in the agent's settings. An idea: leave out voices of other languages (`language` in the labels) and those that are described as robotic.
+- **A whole chat as an audio play** (the owner's idea of 2026-12-30, for later): "Listen to this chat" in the conversation's menu, or from a message on. The plan: each exchange (the user's message and its answer) is a section with its own script and audio, played one after the other, so listening starts early, an edit only makes its section again, and a refused section doesn't stop the rest. Decided: the narrator reads the user's actions in the third person ("Alex nods" for "*I nod*"), the user's words get a voice of their own in the agent's settings, and notes to the model outside the story are left out. Open: what to do with refused sections; it has to give up after a few, since repeated refusals can count against the account. An hour of audio is about 65,000 characters and 12,000 ElevenLabs credits.
 - Going on without a refused line. Now one refused line fails the whole message.
 - Audio that starts before it is complete.
 - Playback that goes on in another chat, and lock screen controls.

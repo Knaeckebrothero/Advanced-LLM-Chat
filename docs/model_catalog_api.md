@@ -77,7 +77,7 @@ Built on the official `openai` and `anthropic` SDKs. LangChain and LangGraph are
 
 - `resolver.py`:
   - `resolve_model(user, model_id=None, conversation=None) -> ModelConfig`. Order: `model_id`, then the conversation's `model_id`, then the user's `default_model_id`, then the enabled model with the highest `sort_order`, then `model_from_env()`. Raises `ModelNotAvailable` when nothing is left, and `ModelNotAllowed` when an explicitly requested model is disabled or not available to the user.
-  - `resolve_auxiliary_model() -> ModelConfig | None`: the enabled model with `is_auxiliary` and the highest `sort_order`, else `model_from_env()`.
+  - `resolve_auxiliary_model() -> ModelConfig | None`: the enabled model with `is_auxiliary` and the highest `sort_order`, else `model_from_env()`. Admins pick it above the models on the Agents page, which marks only one.
   - `get_model_config(model_id) -> ModelConfig`: no permission check (smoke test, admin test button).
   - `render_persona_prompt(persona_id, values, *, user_name, language) -> str | None`.
   - `persona_prompt_for_conversation(user, conversation)` and `persona_tool_groups(user, conversation) -> list[str] | None`: the rendered prompt and the tool groups of the conversation's persona, for the runtime (`None` without a usable persona; for the tools also when the persona has no selection).

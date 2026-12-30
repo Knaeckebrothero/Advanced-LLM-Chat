@@ -3497,6 +3497,7 @@ class Database:
         speech_prompt_single=UNSET,
         speech_prompt_roleplay=UNSET,
         speech_model_id=UNSET,
+        speech_chat_model=UNSET,
     ) -> dict:
         """
         Create or update user settings.
@@ -3522,6 +3523,7 @@ class Database:
             speech_prompt_roleplay: The same for roleplay.
             speech_model_id: Catalog model that rewrites; None clears it (the auxiliary
                 model), UNSET keeps it.
+            speech_chat_model: Whether the chat's own model rewrites first; UNSET keeps it.
 
         Returns:
             The user settings dictionary.
@@ -3543,6 +3545,7 @@ class Database:
             ("speech_prompt_single", speech_prompt_single),
             ("speech_prompt_roleplay", speech_prompt_roleplay),
             ("speech_model_id", speech_model_id),
+            ("speech_chat_model", speech_chat_model),
         ):
             if value is not UNSET:
                 values[column] = value

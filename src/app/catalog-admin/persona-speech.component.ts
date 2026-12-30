@@ -41,7 +41,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
     this.mode = speech?.mode ?? 'single';
     this.provider = speech?.provider ?? null;
     this.voice = speech?.voice ?? null;
-    this.cast = (speech?.cast ?? []).map(member => ({ name: member.name, voice: member.voice ?? null }));
+    this.cast = (speech?.cast ?? []).map(({ name, voice, manner }) => ({ name, voice: voice ?? null, manner: manner ?? '' }));
     this.others = {
       female: [...speech?.otherVoices?.female ?? []],
       male: [...speech?.otherVoices?.male ?? []]
@@ -53,7 +53,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   mode: SpeechMode = 'single';
   provider: SpeechProviderId | null = null;
   voice: string | null = null;
-  cast: { name: string; voice: string | null }[] = [];
+  cast: { name: string; voice: string | null; manner: string }[] = [];
   others: Record<VoiceKind, string[]> = { female: [], male: [] };
 
   voices: ISpeechVoices | null = null;
@@ -123,7 +123,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
 
   setMode(mode: SpeechMode): void {
     this.mode = mode;
-    if (mode === 'roleplay' && this.cast.length === 0) this.cast.push({ name: '', voice: null });
+    if (mode === 'roleplay' && this.cast.length === 0) this.addCharacter();
     this.emit();
   }
 
@@ -142,7 +142,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   }
 
   addCharacter(): void {
-    this.cast.push({ name: '', voice: null });
+    this.cast.push({ name: '', voice: null, manner: '' });
   }
 
   removeCharacter(index: number): void {
@@ -150,7 +150,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
     this.emit();
   }
 
-  setCharacter(index: number, change: { name?: string; voice?: string | null }): void {
+  setCharacter(index: number, change: { name?: string; voice?: string | null; manner?: string }): void {
     Object.assign(this.cast[index], change);
     this.emit();
   }
@@ -161,7 +161,8 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   }
 
   private emit(): void {
-    const cast = this.cast.map(({ name, voice }) => ({ name: name.trim(), voice })).filter(member => member.name);
+    const cast = this.cast.map(({ name, voice, manner }) => ({ name: name.trim(), voice, manner: manner.trim() || null }))
+      .filter(member => member.name);
     const isDefault = this.mode === 'single' && !this.provider && cast.length === 0;
     this.speechChange.emit(isDefault ? null : {
       mode: this.mode, provider: this.provider, voice: this.voice, cast, otherVoices: this.others

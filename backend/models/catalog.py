@@ -197,6 +197,8 @@ class SpeechCastMember(BaseModel):
 
     name: str = Field(min_length=1, max_length=60)
     voice: Optional[str] = Field(None, max_length=200)  # None = one is picked for it
+    # How it speaks ("slow and warm, teasing"), for the model that directs the voices
+    manner: Optional[str] = Field(None, max_length=300)
 
 
 class SpeechVoices(BaseModel):
