@@ -13,6 +13,8 @@ It replaced a first version that read a chat message by message. That sounded li
 - **All scenes at once, then joined.** At first they were written one after the other, each with the last four lines of the one before. That took minutes for little: the owner's idea was to write them at the same time and then write the end of each and the start of the next together. It also reads better, since the model sees both sides: scenes on their own all begin by saying the place and time again.
 - **An introduction only where something was skipped.** At first every scene began with where and when it is, so one night in one room had five of them. A long scene is only cut for the writing and the voices, and the listener shouldn't notice.
 - **The narrator tells the user's actions** in the third person, and their character has a voice of its own ("Your character" in the agent's settings).
+- **The page is like a chat:** the scenes are its content, right on the background, and the builder is a side chat like any other, which says nothing before the user does.
+- **Listening is the last step** and not a player that opens over the page: the whole audio with its text, the scenes and a download.
 - **How loud somebody speaks has to fit the place.** In the first sample a character whispered at a market, so the writer's rules now say when a whisper is one.
 
 ## How it is made
@@ -112,10 +114,10 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 
 ## Tests
 
-`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. The browser's side: `story.component.spec.ts` and `listen.service.spec.ts`.
+`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. The browser's side: `story.component.spec.ts`, `story-listen.component.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
 
 ## Not built
 
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
-- Exporting the story as one audio file.
+- Marks for the scenes inside the downloaded file (chapters), and its title as a tag.
