@@ -913,6 +913,15 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     return this.speechService.isRunning(this.speech);
   }
 
+  /** There is audio of the message, made on this device or another one: a tap plays it. */
+  get speechReady(): boolean {
+    return this.speech?.status === 'ready';
+  }
+
+  get speechLabel(): string {
+    return this.speechReady && !this.speechShown ? 'message.audioReady' : 'message.readOutLoud';
+  }
+
   toggleReadOutLoud(): void {
     void this.speechService.toggle(this.message);
   }

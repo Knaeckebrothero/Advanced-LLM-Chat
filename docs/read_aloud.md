@@ -112,6 +112,7 @@ Guests: `GUEST_MAX_SPEECH` new speeches per `GUEST_LIMIT_HOURS`, of messages of 
 ## Browser
 
 - **`SpeechService`** knows the speech of the open conversation. It asks when a conversation opens and when the app comes back, and every 3 seconds while speech is made. Which players are open is kept in the browser, so they are there again after a restart.
+- **The button under a message is lit once there is audio**, and then shown without hovering. The list comes from the server, so audio made on another device lights it too (within a minute, or when the app comes back), and a tap plays it without making it again. The player itself opens only on the device that asked for it.
 - **`SpeechPlayerComponent`** under the message shows the two steps with the time so far, then the player: position, 10 seconds back and forward, speed (kept in the browser), **Make it again**. The audio starts by itself only if the app stayed open. It is loaded before the tap, since iOS plays only inside one.
 - **What is read**, below the player: the script with a color per speaker, the voices' names and the audio tags. It marks the line that is being read and scrolls its own box, never the chat; a tap on a line plays from there. Whether it is open is kept in the browser.
 - **Agent dialog, "Read aloud"** (`PersonaSpeechComponent`): mode, service, voice, and in roleplay mode the characters with how they speak, and the voices for everyone else. Every voice in a list has a button for its sample, so voices can be compared without picking them.

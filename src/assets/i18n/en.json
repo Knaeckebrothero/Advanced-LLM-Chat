@@ -195,6 +195,7 @@
   },
   "message": {
     "readOutLoud": "Read out loud",
+    "audioReady": "Listen (the audio is ready)",
     "edit": "Edit",
     "save": "Save",
     "saveAndResend": "Save and answer again",
