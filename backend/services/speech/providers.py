@@ -266,10 +266,13 @@ class ElevenLabs(Provider):
             return SpeechError("busy", text)
         if "voice" in code:
             return SpeechError("voice", text)
+        # A text it won't read is a 403 "forbidden" as well, only the message tells it from a wrong key
+        if re.search(r"content|policy|safety|moderat|terms", code) or re.search(
+            r"violat|terms of service", str(detail.get("message")), re.IGNORECASE
+        ):
+            return SpeechError("refused", text)
         if response.status_code in (401, 403):
             return SpeechError("key", text)
-        if re.search(r"content|policy|safety|moderat|terms", code):
-            return SpeechError("refused", text)
         return SpeechError("failed", text)
 
     def _client(self) -> httpx.AsyncClient:
