@@ -1,0 +1,281 @@
+// The search over all chats: the input stays, the list scrolls under it
+
+:host {
+  display: block;
+  height: 100%;
+}
+
+.chat-search {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: var(--theme-text);
+}
+
+// ============================================
+// INPUT
+// ============================================
+.chat-search-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 8px 8px 8px 18px;
+  border-bottom: 1px solid var(--theme-border);
+
+  > mat-icon {
+    flex-shrink: 0;
+    margin-right: 8px;
+    font-size: 22px;
+    width: 22px;
+    height: 22px;
+    color: var(--theme-text-secondary);
+  }
+}
+
+.chat-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  outline: 0;  // The input has the focus all the time
+  background: none;
+  color: var(--theme-text);
+  font: inherit;
+  font-size: 1rem;  // Smaller, and iOS zooms in on it
+
+  &::placeholder {
+    color: var(--theme-text-secondary);
+    opacity: 1;
+  }
+}
+
+.chat-search-clear,
+.chat-search-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--theme-text-secondary);
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+
+  mat-icon {
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+  }
+
+  &:hover {
+    background-color: var(--theme-row-hover);
+    color: var(--theme-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: -2px;
+  }
+}
+
+// On the line under the input, so nothing moves when it comes and goes
+.chat-search-progress {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 2px;
+  --mdc-linear-progress-track-height: 2px;
+  --mdc-linear-progress-active-indicator-height: 2px;
+}
+
+// ============================================
+// LIST
+// ============================================
+.chat-search-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 8px calc(12px + env(safe-area-inset-bottom));
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-border) transparent;
+}
+
+.chat-search-label {
+  padding: 6px 12px 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+}
+
+.chat-search-group.has-hits {
+  margin-bottom: 8px;
+}
+
+.chat-search-chat,
+.chat-search-hit,
+.chat-search-more {
+  display: flex;
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--theme-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  scroll-margin: 8px;
+
+  &:hover {
+    background-color: var(--theme-row-hover);
+  }
+
+  // What Enter opens
+  &.chosen {
+    background-color: var(--theme-row-selected);
+  }
+}
+
+.chat-search-chat {
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.chat-search-chat-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.chat-search-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.chat-search-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-search-hidden {
+  flex-shrink: 0;
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  color: var(--theme-text-secondary);
+}
+
+.chat-search-details {
+  overflow: hidden;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--theme-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// The messages found stand under the chat's name, beside its picture
+.chat-search-hit {
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px 6px 52px;
+}
+
+.chat-search-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.chat-search-more {
+  padding: 6px 12px 6px 52px;
+  color: var(--theme-text-accent);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+mark {
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--theme-primary) 30%, transparent);
+  color: inherit;
+}
+
+// ============================================
+// NOTES
+// ============================================
+.chat-search-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 12px 8px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--theme-text-secondary);
+
+  mat-icon {
+    flex-shrink: 0;
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.chat-search-retry {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--theme-text-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--theme-row-hover);
+  }
+}
+
+.chat-search-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 48px 24px;
+  color: var(--theme-text-secondary);
+  font-size: 0.875rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+
+  mat-icon {
+    margin-bottom: 8px;
+    font-size: 32px;
+    width: 32px;
+    height: 32px;
+  }
+
+  .chat-search-empty-title {
+    color: var(--theme-text);
+    font-size: 1rem;
+    font-weight: 500;
+  }
+}

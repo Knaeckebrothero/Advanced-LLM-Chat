@@ -193,6 +193,30 @@ $row-selected: var(--theme-row-selected);
 }
 
 // ============================================
+// SEARCH CHATS
+// ============================================
+// Its keyboard shortcut shows on hover, where there is a keyboard
+.search-button {
+  flex-shrink: 0;
+
+  kbd {
+    margin-left: auto;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--theme-text-secondary);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  @media (hover: hover) {
+    &:hover kbd,
+    &:focus-visible kbd {
+      opacity: 1;
+    }
+  }
+}
+
+// ============================================
 // CONVERSATIONS
 // ============================================
 .conversation-list {

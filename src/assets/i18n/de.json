@@ -18,6 +18,25 @@
     "close": "Seitenleiste schließen",
     "logoutConfirm": "Möchtest du dich abmelden?"
   },
+  "chatSearch": {
+    "title": "Chats durchsuchen",
+    "placeholder": "Alle Chats durchsuchen",
+    "clear": "Suche leeren",
+    "close": "Suche schließen",
+    "searching": "Suche läuft",
+    "results": "Gefundene Chats und Nachrichten",
+    "recent": "Letzte Chats",
+    "user": "Du",
+    "system": "Systemnachricht",
+    "more": "{{count}} weitere Treffer anzeigen",
+    "moreOne": "1 weiteren Treffer anzeigen",
+    "moreChats": "Nur die Chats mit den neuesten Treffern sind aufgelistet. Mit einem weiteren Wort findest du ältere.",
+    "nothing": "Nichts gefunden für „{{query}}“",
+    "nothingHint": "Eine Nachricht muss jedes Wort enthalten. Setze Wörter, die zusammenstehen, in Anführungszeichen.",
+    "onDevice": "Der Server ist nicht erreichbar: Nur was dieses Gerät hat, wurde durchsucht.",
+    "failed": "Die Nachrichten konnten nicht durchsucht werden.",
+    "messageGone": "Die Nachricht gibt es nicht mehr."
+  },
   "Type your message...": "Schreib deine Nachricht…",
   "composer": {
     "message": "Nachricht",

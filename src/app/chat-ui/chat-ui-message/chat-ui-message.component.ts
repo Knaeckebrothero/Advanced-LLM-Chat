@@ -51,6 +51,11 @@ const CAPTION_CHARS = 200;
 // The messages read in full, while the app runs (a message's component can be made anew)
 const unfoldedMessages = new Set<Message['id']>();
 
+/** Show a long message of the user in full, as "Read more" does. */
+export function unfoldMessage(id: Message['id']): void {
+  unfoldedMessages.add(id);
+}
+
 @Component({
   selector: 'app-chat-ui-message',
   templateUrl: './chat-ui-message.component.html',

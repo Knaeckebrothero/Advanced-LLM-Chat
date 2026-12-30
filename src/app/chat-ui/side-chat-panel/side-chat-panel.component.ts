@@ -13,6 +13,9 @@ import { transcriptOf, voiceMessageOf } from '../composer-files';
 import { ChatUiInputfieldComponent } from '../chat-ui-inputfield/chat-ui-inputfield.component';
 import { FilePreview } from '../../data/objects/file-preview';
 import { UIStateService } from '../../services/ui-state.service';
+import { IMessageToShow } from '../../data/models/chat-search.model';
+import { unfoldMessage } from '../chat-ui-message/chat-ui-message.component';
+import { FOUND_FLASH, FOUND_MARKS, FOUND_SETTLES, clearFoundMarks, showFound } from '../found-message';
 import { ConversationFilesDialogService } from '../../components/conversation-files/conversation-files-dialog.service';
 
 /** A side chat in the panel's list. */
@@ -62,6 +65,7 @@ const FLASH_MS = 1600;
 })
 export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
   @ViewChild(ChatUiInputfieldComponent) private composer?: ChatUiInputfieldComponent;
+  @ViewChild('body') private body?: ElementRef<HTMLElement>;
 
   userName = 'user';
   aiName = 'Assistant';
@@ -93,6 +97,9 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
   private messages: Message[] = [];
   private subscriptions = new Subscription();
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
+  // The message a search opened (docs/chat_search.md) stands out for a moment
+  flashedMessageId: number | null = null;
+  private stopShowing?: () => void;
 
   constructor(
     public sideChats: SideChatService,
@@ -125,12 +132,54 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
         setTimeout(() => this.composer?.focusInput());
       }
     }));
+    // A search opened one of its messages: shown once the panel has it
+    this.subscriptions.add(combineLatest([
+      this.chatState.messageToShow$, this.sideChats.panel$, this.sideChats.messages$
+    ]).subscribe(([message, panel, messages]) => {
+      if (!message || panel?.view !== 'chat' || panel.sideId !== message.conversationId) return;
+      if (messages.some(other => other.id === message.messageId)) setTimeout(() => this.showMessage(message));
+    }));
   }
 
   ngOnDestroy(): void {
     this.changeDraft(null);
     this.subscriptions.unsubscribe();
     if (this.flashTimer) clearTimeout(this.flashTimer);
+    this.stopShowing?.();
+  }
+
+  /** Show the message a search opened, its words marked; again while it is still being laid out. */
+  private showMessage(message: IMessageToShow): void {
+    const body = this.body?.nativeElement;
+    const element = body?.querySelector<HTMLElement>(`app-chat-ui-message[data-message-id="${message.messageId}"]`);
+    if (!body || !element || this.chatState.messageToShow$.getValue() !== message) return;
+    this.stopShowing?.();
+    this.chatState.messageToShow$.next(null);
+    this.flashedMessageId = message.messageId;
+
+    const show = () => showFound(body, element, message.terms, () => {
+      unfoldMessage(message.messageId);
+      this.cdr.detectChanges();
+    });
+    show();
+    const observer = new ResizeObserver(show);
+    observer.observe(element.parentElement!);
+    const settled = () => observer.disconnect();
+    const readerEvents = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+    readerEvents.forEach(name => body.addEventListener(name, settled, { passive: true, once: true }));
+    const timers = [
+      setTimeout(settled, FOUND_SETTLES),
+      setTimeout(() => this.flashedMessageId = null, FOUND_FLASH),
+      setTimeout(() => this.stopShowing?.(), FOUND_MARKS)
+    ];
+    this.stopShowing = () => {
+      settled();
+      readerEvents.forEach(name => body.removeEventListener(name, settled));
+      timers.forEach(timer => clearTimeout(timer));
+      clearFoundMarks();
+      this.flashedMessageId = null;
+      this.stopShowing = undefined;
+    };
   }
 
   private buildView(panel: SidePanelState, sides: Conversation[], open: Conversation | null,

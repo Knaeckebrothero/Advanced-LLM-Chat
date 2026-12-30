@@ -21,7 +21,7 @@ A side chat is a conversation on the side of another one: you fork it from a mes
 - **Becoming a real conversation copies** the main conversation's messages up to that message into it.
 - **They don't go with their message:** deleting the message they were forked from keeps them.
 - **Deleting a conversation that has side chats asks:** keep them as conversations, or delete it with all its side chats.
-- **A search in the sidebar** is a feature of its own, built after this one.
+- **A search in the sidebar** is a feature of its own, built after this one (2026-12-30, `docs/chat_search.md`).
 
 ## How it is stored
 
@@ -103,7 +103,6 @@ Until the side chat becomes a conversation, the parent is read live: an edit or 
 - **Editing a side chat's messages** (and inserting, sending again).
 - **"Side chat in <conversation>" in All files:** a side chat's files are listed under its own title.
 - **A conversation's export with its side chats.**
-- **The search in the sidebar** (decided: a feature of its own, next).
 
 ## Tests
 

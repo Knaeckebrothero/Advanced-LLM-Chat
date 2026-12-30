@@ -1,0 +1,97 @@
+<div class="chat-search">
+  <div class="chat-search-bar">
+    <mat-icon aria-hidden="true">search</mat-icon>
+    <input #input class="chat-search-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+           enterkeyhint="search" role="combobox" aria-autocomplete="list" aria-controls="chat-search-list"
+           [attr.aria-expanded]="rows.length > 0" [attr.aria-activedescendant]="chosen"
+           [maxLength]="maxLength" [placeholder]="'chatSearch.placeholder' | translate"
+           [attr.aria-label]="'chatSearch.placeholder' | translate"
+           (input)="onInput(input.value)" (keydown)="onKeydown($event)">
+    @if (query) {
+      <button type="button" class="chat-search-clear" (click)="clear()"
+              [attr.aria-label]="'chatSearch.clear' | translate" [title]="'chatSearch.clear' | translate">
+        <mat-icon>backspace</mat-icon>
+      </button>
+    }
+    <button type="button" class="chat-search-close" (click)="close()"
+            [attr.aria-label]="'chatSearch.close' | translate" [title]="'chatSearch.close' | translate">
+      <mat-icon>close</mat-icon>
+    </button>
+    @if (state === 'searching') {
+      <mat-progress-bar class="chat-search-progress" mode="indeterminate"
+                        [attr.aria-label]="'chatSearch.searching' | translate"></mat-progress-bar>
+    }
+  </div>
+
+  <div #list class="chat-search-list" (touchmove)="hideKeyboard()">
+    @if (answer?.onDevice && searchesMessages) {
+      <p class="chat-search-note" role="status">
+        <mat-icon aria-hidden="true">cloud_off</mat-icon>{{ 'chatSearch.onDevice' | translate }}
+      </p>
+    }
+    @if (state === 'failed') {
+      <p class="chat-search-note" role="alert">
+        <mat-icon aria-hidden="true">error_outline</mat-icon>{{ 'chatSearch.failed' | translate }}
+        <button type="button" class="chat-search-retry" (click)="searchMessages()">{{ 'filePreview.retry' | translate }}</button>
+      </p>
+    }
+    @if (!query.trim() && rows.length) {
+      <div class="chat-search-label">{{ 'chatSearch.recent' | translate }}</div>
+    }
+
+    <div id="chat-search-list" role="listbox" [attr.aria-label]="'chatSearch.results' | translate">
+      @for (row of rows; track row.id) {
+        <div class="chat-search-group" role="group" [class.has-hits]="row.hits.length">
+          <!-- The input keeps the keyboard, the rows are chosen with the arrow keys -->
+          <button type="button" class="chat-search-chat" role="option" tabindex="-1" [id]="row.id"
+                  [class.chosen]="chosen === row.id" [attr.aria-selected]="chosen === row.id" (click)="openChat(row)">
+            <app-agent-avatar [src]="row.avatar" [size]="28" shape="round"
+                              [icon]="row.sideChat ? 'forum' : 'chat_bubble_outline'"></app-agent-avatar>
+            <span class="chat-search-chat-text">
+              <span class="chat-search-name">
+                @if (row.hidden) {
+                  <mat-icon class="chat-search-hidden" aria-hidden="true">visibility_off</mat-icon>
+                }
+                <span class="chat-search-name-text">
+                  @for (part of row.name; track $index) {
+                    @if (part.match) {<mark>{{ part.text }}</mark>} @else {<span>{{ part.text }}</span>}
+                  }
+                </span>
+              </span>
+              <span class="chat-search-details">{{ row.details }}</span>
+            </span>
+          </button>
+          @for (hit of row.hits; track hit.id) {
+            <button type="button" class="chat-search-hit" role="option" tabindex="-1" [id]="hit.id"
+                    [class.chosen]="chosen === hit.id" [attr.aria-selected]="chosen === hit.id" (click)="openHit(row, hit)">
+              <span class="chat-search-snippet">
+                @for (part of hit.parts; track $index) {
+                  @if (part.match) {<mark>{{ part.text }}</mark>} @else {<span>{{ part.text }}</span>}
+                }
+              </span>
+              <span class="chat-search-details">{{ hit.who }} · {{ hit.date }}</span>
+            </button>
+          }
+          @if (hasMore(row)) {
+            <button type="button" class="chat-search-more" role="option" tabindex="-1" [id]="row.moreId"
+                    [class.chosen]="chosen === row.moreId" [attr.aria-selected]="chosen === row.moreId"
+                    (click)="showAllOf(row)">
+              {{ (row.more === 1 ? 'chatSearch.moreOne' : 'chatSearch.more') | translate: { count: row.more } }}
+            </button>
+          }
+        </div>
+      }
+    </div>
+
+    @if (nothingFound) {
+      <div class="chat-search-empty" role="status">
+        <mat-icon aria-hidden="true">search_off</mat-icon>
+        <span class="chat-search-empty-title">{{ 'chatSearch.nothing' | translate: { query: query.trim() } }}</span>
+        <span>{{ 'chatSearch.nothingHint' | translate }}</span>
+      </div>
+    }
+    @if (answer?.more && rows.length && state === 'idle') {
+      <p class="chat-search-note">{{ 'chatSearch.moreChats' | translate }}</p>
+    }
+  </div>
+</div>

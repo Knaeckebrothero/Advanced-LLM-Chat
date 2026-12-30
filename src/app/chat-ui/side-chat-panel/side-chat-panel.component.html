@@ -61,7 +61,7 @@
       </button>
     </header>
 
-    <div class="side-panel__body">
+    <div class="side-panel__body" #body>
       <!-- Where it was forked from: shows that message in the chat -->
       <button type="button" class="fork-card" (click)="showFork(view.forkId)" [title]="'sideChat.showFork' | translate">
         <span class="fork-card__label">
@@ -76,6 +76,7 @@
 
       <div class="side-panel__messages" *ngIf="messages$ | async as messages">
         <app-chat-ui-message *ngFor="let message of messages; let i = index; trackBy: trackById"
+          [attr.data-message-id]="message.id" [class.found-message]="flashedMessageId === message.id"
           [message]="message" [isLastAiMessage]="isLastAiMessage(message, i, messages)"></app-chat-ui-message>
       </div>
       <app-chat-ui-message *ngIf="streamingMessage$ | async as streamingMessage" class="streaming-message"
