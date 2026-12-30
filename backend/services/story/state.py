@@ -45,6 +45,7 @@ def _scene(
     transcript: Transcript,
     cast: dict,
     run: Optional[runs.StoryRun],
+    following: Optional[dict],
 ) -> dict:
     first, last = bounds(scene)
     inside = transcript.between(first, last)
@@ -58,12 +59,16 @@ def _scene(
             starts.setdefault(int(line), round(offset + start, 2))
         offset += part["duration"] or 0
     lines = parse_script(scene["script"] or "", cast)
+    pause = voices.pause_after(following)
+    # What the audio is made of
+    sound = [part["key"] for part in parts if part["status"] == "ready"]
     return {
         "id": scene["id"],
         "number": number,
         "title": scene["title"],
         "place": scene["place"],
         "happens": scene["happens"],
+        "goesOn": bool(scene["goes_on"]) and number > 1,
         "firstMessage": messages[0].number if messages else None,
         "lastMessage": messages[-1].number if messages else None,
         "status": _status(scene, run),
@@ -90,11 +95,11 @@ def _scene(
             for part in parts
         ],
         # With the pause after it, as it is played
-        "duration": round(offset + voices.PAUSE, 1) if offset else None,
+        "duration": round(offset + pause, 1) if offset else None,
         "characters": len(scene["script"] or ""),
         # Another name for the audio whenever it is another one
         "audio": hashlib.sha256(
-            json.dumps([p["key"] for p in parts if p["status"] == "ready"]).encode()
+            json.dumps(sound if pause else [*sound, "goes on"]).encode()
         ).hexdigest()[:12],
         "canUndo": bool(scene["earlier"]),
         "chatChanged": bool(
@@ -117,7 +122,8 @@ def state(conversation_id: str) -> Optional[dict]:
     cast = voices.cast(own)
     rows = db.get_story_scenes(conversation_id)
     scenes = [
-        _scene(row, number, transcript, cast, run) for number, row in enumerate(rows, 1)
+        _scene(row, number, transcript, cast, run, following)
+        for number, (row, following) in enumerate(zip(rows, [*rows[1:], None]), 1)
     ]
     cut_until = story["cut_until"]
     in_scenes = [bounds(row) for row in rows]

@@ -24,6 +24,7 @@ export interface IStoryScene {
   title: string;
   place: string;
   happens: string;
+  goesOn: boolean;  // Straight on from the scene before: no introduction, no pause
   firstMessage?: number | null;  // Numbers of messages in the chat, from 1
   lastMessage?: number | null;
   status: StorySceneStatus;

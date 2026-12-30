@@ -47,7 +47,7 @@ describe('ListenService', () => {
 
   /** A scene with this many seconds to hear, none without. */
   const scene = (id: number, status: IStoryScene['status'], duration: number | null = null, more: Partial<IStoryScene> = {}): IStoryScene => ({
-    id, number: id, title: `Scene ${id}`, place: 'The stage', happens: '', status, script: 'Narrator: Lights.',
+    id, number: id, title: `Scene ${id}`, place: 'The stage', happens: '', goesOn: false, status, script: 'Narrator: Lights.',
     lines: [{ speaker: 'Narrator', text: 'Lights.', start: 0 }], parts: [], duration, characters: 7, audio: 'a1',
     canUndo: false, chatChanged: false, gone: false, ...more
   });

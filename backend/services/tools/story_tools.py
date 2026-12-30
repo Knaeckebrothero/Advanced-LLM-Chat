@@ -73,6 +73,8 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
     def line_about(scene: dict) -> str:
         said = f"{scene['number']}. {scene['title']} ({scene['place']}), messages {scene['firstMessage']} to {scene['lastMessage']}: "
         said += STATUS[scene["status"]]
+        if scene["goesOn"]:
+            said += ", goes straight on from the scene before"
         if scene["duration"]:
             said += f", {states.duration_text(scene['duration'])}"
         elif scene["characters"]:
@@ -179,13 +181,18 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                         str(scene.get("title") or f"Scene {number}")[:80],
                         str(scene.get("place") or "")[:120],
                         str(scene.get("happens") or "")[:300],
+                        scene.get("goesOn"),
                     )
                 )
             new = runs.set_cut(conversation_id, cuts)
             said.append(f"The story has {len(cuts)} scenes now.")
-            if new:
+            joining = load()["unjoined"]
+            if new or joining:
                 runs.start(conversation_id, user)
                 story = await wait_until(lambda s: _written(s, new))
+            if joining:
+                said.append("The ends and starts of scenes were fitted to each other.")
+            if new:
                 said.append(outcome(story, new))
         if not said:
             raise ToolInputError("Give a title, notes or scenes.")
@@ -335,7 +342,8 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                 "Change the title, the notes for all scenes, or the list of scenes. scenes is the whole new list in "
                 "order, also with those that stay: this is how you merge, split, move the bounds of, rename or delete "
                 "scenes. A scene whose first and last paragraph stay the same keeps its script and voices, the others "
-                "are written, and you get how that went."
+                "are written, and you get how that went. If goesOn changes, only the end of the scene before and the "
+                "start of the scene are written anew: use it when a scene should or shouldn't have an introduction."
             ),
             parameters={
                 "type": "object",
@@ -369,6 +377,10 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                                 "happens": {
                                     "type": "string",
                                     "description": "What happens, in a short sentence",
+                                },
+                                "goesOn": {
+                                    "type": "boolean",
+                                    "description": "true: it goes straight on from the scene before, so it has no introduction and no pause. false: something was skipped, so it begins with where and when it is. Without it, that stays as it is",
                                 },
                             },
                             "required": ["first", "last", "title", "place", "happens"],

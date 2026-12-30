@@ -29,7 +29,7 @@ from backend.services.speech.script import parse_script
 
 log = logging.getLogger(__name__)
 
-# Seconds of silence after a scene
+# Seconds of silence after a scene, unless the next one goes straight on from it
 PAUSE = 1.5
 # Characters of a script that take a second to say, with the tags
 CHARS_PER_SECOND = 15
@@ -233,15 +233,20 @@ async def make_part(
     }
 
 
-async def scene_audio(conversation_id: str, scene: dict) -> bytes:
-    """The ready parts of a scene as one MP3, with a pause at the end."""
+def pause_after(following: Optional[dict]) -> float:
+    """The seconds of silence between a scene and the one that follows it, if one does."""
+    return 0 if following and following["goes_on"] else PAUSE
+
+
+async def scene_audio(conversation_id: str, scene: dict, pause: float) -> bytes:
+    """The ready parts of a scene as one MP3, with a pause of so many seconds at the end."""
     sound = b"".join(
         audio_path(conversation_id, part["key"]).read_bytes()
         for part in scene.get("parts") or []
         if part["status"] == "ready"
         and audio_path(conversation_id, part["key"]).is_file()
     )
-    return sound + await audio.silence(PAUSE) if sound else b""
+    return sound + await audio.silence(pause) if sound and pause else sound
 
 
 def delete_files(conversation_id: str, kept: set[str] = frozenset()) -> None:
