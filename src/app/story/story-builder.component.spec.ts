@@ -22,7 +22,7 @@ describe('StoryBuilderComponent', () => {
   const choose = (choice?: string) => dialog.open.and.returnValue({ afterClosed: () => of(choice) });
 
   beforeEach(() => {
-    api = jasmine.createSpyObj('ApiService', ['turnStoryBack']);
+    api = jasmine.createSpyObj('ApiService', ['turnStoryBack', 'answerStoryProposal']);
     api.turnStoryBack.and.resolveTo(after);
     dialog = jasmine.createSpyObj('MatDialog', ['open']);
     const catalog = { models$: of([]), personas$: of([]), resolveModel: () => null };
@@ -68,6 +68,21 @@ describe('StoryBuilderComponent', () => {
     await builder.regenerateMessage(answer(12));
     expect(api.turnStoryBack).not.toHaveBeenCalled();
     expect(regenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes on what the user says to a proposal, and looks again if it is another one', async () => {
+    const turned = jasmine.createSpy('turned'), acted = jasmine.createSpy('acted');
+    builder.turned.subscribe(turned);
+    builder.acted.subscribe(acted);
+    const proposal = { id: 4, scenes: [1], lines: [], seconds: 80, credits: 500 };
+    api.answerStoryProposal.and.resolveTo(after);
+    await builder.answerProposal(proposal, true);
+    expect(api.answerStoryProposal).toHaveBeenCalledOnceWith('c1', 4, true);
+    expect(turned).toHaveBeenCalledOnceWith(after);
+    api.answerStoryProposal.and.rejectWith(new HttpErrorResponse({ status: 409 }));
+    await builder.answerProposal(proposal, false);
+    expect(acted).toHaveBeenCalledTimes(1);
+    expect(builder.answering).toBeFalse();
   });
 
   it('writes an answer anew only after what it changed was taken back', async () => {

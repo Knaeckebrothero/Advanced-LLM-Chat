@@ -14,7 +14,7 @@ from backend.database import db
 from backend.llm.tools import Tool, ToolError, ToolInputError
 from backend.services import answer_runs
 from backend.services.speech.script import parse_script
-from backend.services.story import prompts, runs, versions, voices
+from backend.services.story import budget, prompts, runs, versions, voices
 from backend.services.story import state as states
 from backend.services.story.transcript import Transcript
 from backend.services.story.transcript import bounds as places
@@ -24,6 +24,8 @@ WAIT_SECONDS = 900
 POLL_SECONDS = 1
 # How many of the last changes story_read shows, of those that can be taken back
 CHANGES_SHOWN = 8
+# The longest audio tag, as backend/services/speech/script.py reads them
+TAG_CHARS = 80
 
 STATUS = {
     states.WAITING: "not written yet",
@@ -49,6 +51,11 @@ PROBLEMS = {
 def _problem(code: str, detail: Optional[str] = None) -> str:
     text = PROBLEMS.get(code, f"it failed ({code})")
     return f'{text}: "{detail}"' if detail else text
+
+
+def _name(line: dict) -> tuple[int, int]:
+    """A line of a budget.Job, whatever it says."""
+    return line["scene"], line["line"]
 
 
 def story_tools(
@@ -141,8 +148,11 @@ def story_tools(
                 )
             if story["missing"]["credits"]:
                 said.append(
-                    f"The missing voices take about {story['missing']['credits']} credits."
+                    f"The missing voices take about {story['missing']['credits']} credits. You may spend "
+                    f"{budget.left(conversation_id)} more without asking."
                 )
+            if story["proposal"]:
+                said.append("Your proposal to make voices waits for the user's answer.")
             if story["changes"]:
                 said += [
                     "",
@@ -166,8 +176,67 @@ def story_tools(
                 said.append(
                     f"{n + 1}{' (refused)' if mark else ''}| {line.speaker}: {line.text}"
                 )
-            said.append("")
+            said += [*about_takes(scene), *worth_a_look(scene), ""]
         return "\n".join(said).strip()
+
+    def lines_of(part: dict) -> str:
+        if part["first"] == part["last"]:
+            return f"line {part['first'] + 1}"
+        return f"lines {part['first'] + 1} to {part['last'] + 1}"
+
+    def about_takes(scene: dict) -> list[str]:
+        """The lines that were spoken more than once, or weren't when they should have been."""
+        said = []
+        for part in scene["parts"]:
+            keys = [take["key"] for take in part["takes"]]
+            if len(keys) > 1 and part["key"] in keys:
+                said.append(
+                    f"{lines_of(part).capitalize()}: {len(keys)} takes, take {keys.index(part['key']) + 1} plays."
+                )
+            if part["again"]:
+                said.append(f"{lines_of(part).capitalize()}: being spoken again.")
+            elif part["status"] == "ready" and part["error"]:
+                said.append(
+                    f"{lines_of(part).capitalize()}: not spoken again, {not_spoken(part['error'])}. "
+                    "The take before plays."
+                )
+        return said
+
+    def worth_a_look(scene: dict) -> list[str]:
+        """What is odd without anybody having listened (voices._odd())."""
+        said = []
+        for part in scene["parts"]:
+            for found in part["found"]:
+                line = part["first"] + found["line"] + 1
+                said.append(
+                    {
+                        "silent": f"{lines_of(part).capitalize()}: nearly nothing but silence.",
+                        "pause": f"Line {line}: a silence of {found['seconds']} seconds.",
+                        "long": f"Line {line}: takes {found['seconds']} seconds, far more than its words.",
+                    }[found["what"]]
+                )
+        if said:
+            said.insert(
+                0, "Worth a listen, found by the app from the length and the silences:"
+            )
+        odd = [
+            str(n)
+            for n, line in enumerate(scene["lines"], 1)
+            if voices.odd_brackets(line["text"])
+        ]
+        if odd:
+            said.append(
+                f"Brackets that are no audio tag, which the voice may read aloud, in: {', '.join(odd)}. A tag "
+                f"stands in square brackets and has at most {TAG_CHARS} characters."
+            )
+        return said
+
+    def not_spoken(code: str) -> str:
+        if code == "refused":
+            return "the voice service refused it"
+        if code == "stopped":
+            return "since the user stopped it"
+        return PROBLEMS.get(code, f"it failed ({code})")
 
     def named(scenes: list[dict]) -> str:
         return ", ".join(f"{scene['number']}. {scene['title']}" for scene in scenes)
@@ -336,13 +405,35 @@ def story_tools(
         runs.start(conversation_id, user)
         return outcome(await wait_until(lambda s: _written(s, scenes)), scenes)
 
-    async def edit(scene: int, edits: list[dict]) -> str:
+    def takes_of(scene: dict, wanted: list[dict]) -> list[tuple[str, str]]:
+        """The parts, by the takes they have now, with the takes that are to play."""
+        result = []
+        for pick in wanted:
+            line, take = pick.get("line"), pick.get("take")
+            part = budget.part_of(scene, (line or 0) - 1)
+            takes = part["takes"] if part else []
+            if not isinstance(take, int) or not 1 <= take <= len(takes):
+                raise ToolInputError(
+                    f"Line {line} has {'no takes' if not takes else f'the takes 1 to {len(takes)}'}. "
+                    "Nothing was changed."
+                )
+            result.append((part["key"], takes[take - 1]["key"]))
+        return result
+
+    async def edit(
+        scene: int,
+        edits: Optional[list[dict]] = None,
+        takes: Optional[list[dict]] = None,
+    ) -> str:
         story = load()
         target = scene_of(story, scene)
         script = target["script"]
         if not script:
             raise ToolError(f"Scene {scene} isn't written yet.")
-        for number, change_ in enumerate(edits, 1):
+        if not edits and not takes:
+            raise ToolInputError("Give edits or takes.")
+        picked = takes_of(target, takes or [])
+        for number, change_ in enumerate(edits or [], 1):
             old, new = str(change_.get("old") or ""), str(change_.get("new") or "")
             if not old or script.count(old) != 1:
                 raise ToolInputError(
@@ -352,6 +443,12 @@ def story_tools(
             script = script.replace(old, new)
         if not parse_script(script):
             raise ToolInputError("Nothing would be left of the scene.")
+        for part, take in picked:
+            if not runs.pick_take(conversation_id, target["id"], part, take):
+                raise ToolError("This take isn't there any more. Read the scene again.")
+        if not edits:
+            after = scene_of(load(), scene)
+            return "\n".join(["Changed, at no cost.", *about_takes(after)])
         if not await runs.edit_script(conversation_id, target["id"], script, begin()):
             raise ToolError(
                 f"Scene {scene} was changed at the same moment, so this was not. Read it again."
@@ -364,26 +461,147 @@ def story_tools(
             else ""
         )
 
-    async def voice(scenes: Optional[list[int]] = None) -> str:
+    async def lines_again(story: dict, wanted: list[dict]) -> list[dict]:
+        """The lines to be spoken again, as budget.Job has them, checked."""
+        result = {}
+        for one in wanted:
+            number, line = one.get("scene"), one.get("line")
+            whole = bool(one.get("whole"))
+            if not isinstance(number, int) or not isinstance(line, int):
+                raise ToolInputError("again takes a scene and a line, both numbers.")
+            scene = scene_of(story, number)
+            if not 1 <= line <= len(scene["lines"]):
+                raise ToolInputError(
+                    f"Scene {number} has the lines 1 to {len(scene['lines'])}. Nothing was made."
+                )
+            row = runs.scene_of(conversation_id, scene["id"])
+            part = budget.part_of(row, line - 1)
+            if part is None or part["status"] != "ready":
+                raise ToolInputError(
+                    f"Line {line} of scene {number} has no voice yet. With scenes: [{number}] its missing voices "
+                    "are made. Nothing was made."
+                )
+            if not whole and not await voices.can_cut_out(
+                conversation_id, part, line - 1
+            ):
+                raise ToolInputError(
+                    f"Line {line} of scene {number} can't be cut out of what was spoken with it, {lines_of(part)} "
+                    f"({part['characters']} characters). With whole: true all of that is spoken again. Nothing "
+                    "was made."
+                )
+            result[scene["id"], line] = {
+                "scene": scene["id"],
+                "line": line - 1,
+                "text": scene["lines"][line - 1]["text"],
+                "whole": whole,
+            }
+        return list(result.values())
+
+    async def voice(
+        scenes: Optional[list[int]] = None, again: Optional[list[dict]] = None
+    ) -> str:
         story = load()
         if not story["hasVoices"]:
             raise ToolError(PROBLEMS["unavailable"].capitalize() + ".")
-        numbers = scenes or [scene["number"] for scene in story["scenes"]]
+        numbers = scenes or []
+        if not scenes and not again:
+            numbers = [scene["number"] for scene in story["scenes"]]
         ids = [scene_of(story, n)["id"] for n in numbers]
-        asked = runs.want_voices(conversation_id, ids)
-        runs.start(conversation_id, user)
-        busy = (states.WAITING, states.WRITING, states.VOICING)
-        try:
-            story = await wait_until(
-                lambda s: all(s["scenes"][n - 1]["status"] not in busy for n in numbers)
+        lines = await lines_again(story, again or [])
+
+        rows = db.get_story_scenes(conversation_id)
+        provider, _ = voices.provider_of(
+            voices.settings(conversation_id, story["player"])
+        )
+        # What the user has already started on the page is theirs
+        under_way = {
+            r["id"] for r in rows if r["voice"] and runs.current(conversation_id)
+        }
+        own = budget.Job([i for i in ids if i not in under_way], lines)
+        cost = budget.credits(provider, budget.characters(rows, own))
+        may = budget.left(conversation_id)
+        if not budget.reserve(conversation_id, cost):
+            missing = [r["id"] for r in rows if runs.missing_characters([r])]
+            budget.propose(
+                conversation_id, budget.Job([i for i in ids if i in missing], lines)
             )
+            return (
+                f"Nothing was made yet. This takes about {cost} credits, and you may spend {may} more without asking. "
+                "The user now sees your proposal in this chat, with its price and the buttons Make the voices and No. "
+                "If they say yes, the app makes them, without you. End your answer with a sentence about it."
+            )
+
+        busy = (states.WAITING, states.WRITING, states.VOICING)
+
+        def done(now: dict) -> bool:
+            speaking = any(
+                part["again"]
+                for scene in now["scenes"]
+                for part in scene["parts"]
+                for line in lines
+                if scene["id"] == line["scene"]
+                and part["first"] <= line["line"] <= part["last"]
+            )
+            return not speaking and all(
+                now["scenes"][n - 1]["status"] not in busy for n in numbers
+            )
+
+        begun = budget.Begun()
+        try:
+            await budget.begin(conversation_id, budget.Job(ids, lines), user, begun)
+            story = await wait_until(done)
         except asyncio.CancelledError:
             # Stop in the chat: what this answer asked for costs money. What the user started on the
             # page goes on, and a restart of the server only interrupts the voices
             if not answer_runs.server_closing():
-                runs.unwant_voices(conversation_id, asked)
+                runs.unwant_voices(conversation_id, begun.scenes)
+                for line in begun.lines:
+                    runs.unwant_again(conversation_id, line["scene"], line["line"])
             raise
-        return outcome(story, numbers)
+        failed = {_name(line): code for line, code in begun.failed}
+        for line, take in zip(begun.lines, begun.takes):
+            part = part_at(db.get_story_scenes(conversation_id), line)
+            if part and part["key"] == take and not part.get("again"):
+                failed[_name(line)] = part["error"] or "stopped"
+        said = [about_again(story, line, failed) for line in lines]
+        if not story["running"]:
+            # What wasn't made didn't cost anything
+            rows = db.get_story_scenes(conversation_id)
+            not_made = [
+                line
+                for line in lines
+                if failed.get(_name(line), "refused") != "refused"
+            ]
+            rest = budget.characters(rows, budget.Job(own.scenes, not_made))
+            budget.give_back(conversation_id, min(cost, budget.credits(provider, rest)))
+        if numbers:
+            said.append(outcome(story, numbers))
+        elif story["error"]:
+            said.append(
+                f"The work stopped: {_problem(story['error'], story['errorDetail'])}."
+            )
+        return "\n".join(said)
+
+    def part_at(rows: list[dict], line: dict) -> Optional[dict]:
+        row = next((row for row in rows if row["id"] == line["scene"]), None)
+        return budget.part_of(row, line["line"])
+
+    def about_again(story: dict, line: dict, failed: dict) -> str:
+        scene = next((s for s in story["scenes"] if s["id"] == line["scene"]), None)
+        where = f"Line {line['line'] + 1} of scene {scene['number'] if scene else '?'}"
+        part = budget.part_of(scene, line["line"])
+        if part is None or failed.get(_name(line)) == "changed":
+            return f"{where}: changed at the same moment, so it was not spoken again. Read it again."
+        code = failed.get(_name(line))
+        if code:
+            return f"{where}: not spoken again, {not_spoken(code)}. The take before plays on."
+        if part["again"]:
+            return f"{where}: still being spoken."
+        return f"{where}: spoken again. " + (
+            f"Take {len(part['takes'])} plays now, the others are kept."
+            if len(part["takes"]) > 1
+            else "The new take plays now."
+        )
 
     number = {"type": "integer", "description": "The scene's number, from 1"}
     numbers = {"type": "array", "items": {"type": "integer"}}
@@ -394,7 +612,8 @@ def story_tools(
             description=(
                 "The story as it is now. Without scenes: its title, the notes, and all scenes with their messages, "
                 "length, state and problems. With scenes: their scripts line by line, with the lines the voice service "
-                "refused marked. The user can change the story on the page too, so read before you change something."
+                "refused marked, the takes of lines that were spoken more than once, and what is worth "
+                "a listen. The user can change the story on the page too, so read before you change something."
             ),
             parameters={
                 "type": "object",
@@ -436,7 +655,8 @@ def story_tools(
             description=(
                 "Change single lines of a scene's script yourself, by replacing text: for a word, a line, a tag such "
                 "as [teasing], or lines the voice service refused. The script has one line per turn, "
-                '"Name: [tag] text", with Narrator for narration.'
+                '"Name: [tag] text", with Narrator for narration. Only what you change has to be spoken anew. Or pick '
+                "which take of a line plays, at no cost."
             ),
             parameters={
                 "type": "object",
@@ -459,8 +679,26 @@ def story_tools(
                             "required": ["old", "new"],
                         },
                     },
+                    "takes": {
+                        "type": "array",
+                        "description": "Lines that were spoken more than once, with the take that is to play",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "line": {
+                                    "type": "integer",
+                                    "description": "The line's number",
+                                },
+                                "take": {
+                                    "type": "integer",
+                                    "description": "From 1, the oldest",
+                                },
+                            },
+                            "required": ["line", "take"],
+                        },
+                    },
                 },
-                "required": ["scene", "edits"],
+                "required": ["scene"],
             },
             func=edit,
         ),
@@ -540,17 +778,38 @@ def story_tools(
             name="story_voice",
             title="Make the voices",
             description=(
-                "Have the voices made that are missing, of these scenes or of all. The voice service costs the user "
-                "money, so only when they ask for it. A part it refused isn't sent again until its text is changed. "
-                "It takes about a minute per scene."
+                "Have voices made: those that are missing, of these scenes or of all, or lines that have one spoken "
+                "again (again), if a line is said wrongly or should sound different. Only this costs the user money. "
+                "A small job is done at once, about a minute per scene. For a larger one the app asks the user first, "
+                "and you get told. The takes before are kept. What the service refused isn't sent again until its "
+                "text or voice is another one."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "scenes": {
                         **numbers,
-                        "description": "The scenes' numbers; all of them without it",
-                    }
+                        "description": "The scenes whose missing voices are to be made; all of them without scenes and again",
+                    },
+                    "again": {
+                        "type": "array",
+                        "description": "Lines to be spoken once more, with the text they have now",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "scene": number,
+                                "line": {
+                                    "type": "integer",
+                                    "description": "The line's number, as in story_read",
+                                },
+                                "whole": {
+                                    "type": "boolean",
+                                    "description": "true: with all that was spoken together with it, which costs more. Only if the line can't be cut out",
+                                },
+                            },
+                            "required": ["scene", "line"],
+                        },
+                    },
                 },
                 "required": [],
             },
@@ -575,8 +834,9 @@ BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is reto
 - Read what you are about to change first: the user can edit everything on the page as well.
 - The chat below is the source. {{player}} is the player's character. Paragraphs are numbered [message.paragraph], which is how story_change names where a scene begins and ends.
 - The story may leave out, merge, reorder and reword what the chat says, dialogue too. It should sound like a story, not like a chat.
-- Voices cost money. Make them only when the user asks. One exception: after you reworded lines the voice service refused, have that scene spoken again, since that is what it was for.
-- When the service refused lines, it doesn't say why. Offer to reword them so that the moment stays, or to let the narrator lead over it.
+- Voices cost money. Make them when the user asks, or when what they ask for can only be heard with new ones, such as a line of a finished scene that you changed for them. For a large job the app asks the user itself: then end your answer, and don't ask in words as well.
+- You can't hear the audio. If a line sounds wrong, the user has to say what is wrong with it. Then have that line spoken again and not its scene, and change one thing per try: first only another take, then its tag, then its punctuation or length, then its words. After two or three tries say that it doesn't work, and what else they could do.
+- When the voice service refused something, it doesn't say why, and nothing is sent again by itself. Tell the user, and settle with them what to do: other words that keep the moment, another voice, the narrator leading over it, or leaving it out. Then do that and have it spoken.
 - If a tool says that something failed, tell the user what and why.
 - What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again. A <story-update> at the start of a message is from the app and says what they took back themselves.{{rules}}
 

@@ -231,6 +231,99 @@
   }
 }
 
+// The lines that are spoken again with the one that was tapped
+.scene-lines p.is-together {
+  border-inline-start-color: var(--theme-border);
+}
+
+.line-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 2px 0 8px;
+  padding-inline-start: 11px;  // Below the line's text
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--theme-border);
+    border-radius: 16px;
+    background: var(--theme-background);
+    color: var(--theme-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--theme-primary);
+      outline-offset: 1px;
+    }
+
+    @media (hover: hover) {
+      &:hover:not(:disabled) {
+        background: var(--theme-row-hover);
+      }
+    }
+  }
+
+  mat-icon {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+
+  small {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--theme-text-secondary);
+  }
+}
+
+.line-takes {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+
+  button {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+}
+
+.line-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--theme-text-secondary);
+
+  &--problem {
+    color: var(--theme-tier-untrusted);
+  }
+}
+
 .scene-refused {
   border-radius: 8px;
   background: var(--theme-tier-untrusted-bg);
@@ -345,6 +438,15 @@ textarea {
 
 
 @media (max-width: 768px) {
+  .line-voice button {
+    min-height: 40px;
+    border-radius: 20px;
+  }
+
+  .line-takes button {
+    width: 40px;
+  }
+
   .scene-row {
     padding: 10px 14px;
   }

@@ -25,6 +25,11 @@
         <app-chat-ui-message class="streaming-message" [message]="writing" [isLastAiMessage]="true"></app-chat-ui-message>
       }
     </div>
+    @if (story.proposal; as proposal) {
+      @if (!isStreaming) {
+        <app-story-proposal [proposal]="proposal" [busy]="answering" (answered)="answerProposal(proposal, $event)"></app-story-proposal>
+      }
+    }
     @if (error) {
       <p class="builder-error" role="alert">{{ 'story.failed' | translate: { error } }}</p>
     }

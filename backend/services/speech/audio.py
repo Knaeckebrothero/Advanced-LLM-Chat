@@ -11,6 +11,7 @@ speeches joined byte by byte are one right MP3: that is how the app plays a stor
 
 import asyncio
 import logging
+import re
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -137,6 +138,122 @@ async def standard(data: bytes) -> bytes:
     if any(mark in frames[0][:64] for mark in (b"Xing", b"Info", b"VBRI")):
         frames = frames[1:]
     return b"".join(frames)
+
+
+# An MP3 is made of frames of so many samples. What an encoder writes begins with so much silence, and
+# with a frame more than the sound takes (measured with ffmpeg's libmp3lame, 2026-12-30)
+FRAME = 1152
+DELAY = 1105
+
+
+def border(seconds: float) -> float:
+    """The nearest place between two frames."""
+    return round(seconds * RATE / FRAME) * FRAME / RATE
+
+
+# Quieter than this for so many seconds is silence. The voice service leaves a pause before every line,
+# of 0.2 s or more (measured with eleven_v4, 2026-12-30)
+SILENT_DB = -45
+SILENT_SECONDS = 0.05
+
+
+async def silences(data: bytes) -> list[tuple[float, float]]:
+    """The pauses of a speech, as (start, end) in seconds."""
+    with tempfile.TemporaryDirectory(prefix="speech-") as folder:
+        source = Path(folder) / "in"
+        source.write_bytes(data)
+        found = await _run(
+            *("ffmpeg", "-loglevel", "error", "-i", str(source), "-af"),
+            f"silencedetect=noise={SILENT_DB}dB:d={SILENT_SECONDS},"
+            "ametadata=mode=print:file=-",
+            *("-f", "null", "-"),
+        )
+    result: list[tuple[float, float]] = []
+    begun = None
+    for name, value in re.findall(
+        r"silence_(start|end)=(-?[\d.]+)", found.decode(errors="replace")
+    ):
+        if name == "start":
+            begun = max(0.0, float(value))
+        elif begun is not None:
+            result.append((begun, float(value)))
+            begun = None
+    if begun is not None:  # To the end of the file
+        result.append((begun, max(begun, len(data) / BYTES_PER_SECOND)))
+    return result
+
+
+async def cut(data: bytes, pieces: list[tuple[float, float]]) -> list[bytes]:
+    """
+    These pieces of a speech, (from, to) in seconds, in the format above. Together they are exactly as
+    long as they were if they meet at a border(). Their first 25 ms are lost, so cut in a pause: the
+    encoder puts that much silence there, and joined pieces would get longer with every cut.
+    """
+    with tempfile.TemporaryDirectory(prefix="speech-") as folder:
+        source = Path(folder) / "in.mp3"
+        source.write_bytes(data)
+        command = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(source)]
+        names = "".join(f"[s{n}]" for n in range(len(pieces)))
+        chains = [f"[0:a]aresample={RATE},asplit={len(pieces)}{names}"]
+        for n, (start, end) in enumerate(pieces):
+            first = round(start * RATE) + DELAY
+            chains.append(
+                f"[s{n}]atrim=start_sample={first},asetpts=PTS-STARTPTS,"
+                f"{_filling(end - start)}[p{n}]"
+            )
+        command += ["-filter_complex", ";".join(chains)]
+        files = [Path(folder) / f"{n}.mp3" for n in range(len(pieces))]
+        for n, path in enumerate(files):
+            command += ["-map", f"[p{n}]", "-ac", "1", "-b:a", f"{KBITS}k", str(path)]
+        await _run(*command)
+        return [await standard(path.read_bytes()) for path in files]
+
+
+def _filling(seconds: float) -> str:
+    """The filters that make a sound as long as it takes for a file of so many seconds."""
+    samples = max(1, round(seconds * RATE / FRAME) - 1) * FRAME
+    return f"apad=whole_len={samples},atrim=end_sample={samples}"
+
+
+def _edges(data: bytes, pauses: list[tuple[float, float]]) -> tuple[float, float]:
+    """The silence a speech begins and ends with, in seconds."""
+    seconds = len(data) / BYTES_PER_SECOND
+    before = next((end for start, end in pauses[:1] if start < 0.05), 0.0)
+    after = next(
+        (seconds - start for start, end in pauses[-1:] if end > seconds - 0.08), 0.0
+    )
+    return before, max(0.0, after)
+
+
+async def fit(new: bytes, old: bytes) -> tuple[bytes, float]:
+    """
+    A speech with the silence another one begins and ends with, so that it can take its place
+    without a longer or a shorter pause around it.
+
+    :return: The speech, and by how many seconds everything in it moved.
+    """
+    pauses = await silences(new)
+    seconds = len(new) / BYTES_PER_SECOND
+    before, after = _edges(new, pauses)
+    if before + after >= seconds:  # Nothing but silence
+        return new, 0.0
+    wanted = [min(edge, 2.0) for edge in _edges(old, await silences(old))]
+    lead = max(0.0, wanted[0] - DELAY / RATE)  # The encoder makes the rest of it
+    filters = [
+        f"aresample={RATE}",
+        f"atrim=start={max(0.0, before - lead):.4f}",
+        "asetpts=PTS-STARTPTS",
+        _filling(seconds - before - after + sum(wanted)),
+    ]
+    if lead > before:
+        filters.insert(3, f"adelay={round((lead - before) * 1000)}:all=1")
+    with tempfile.TemporaryDirectory(prefix="speech-") as folder:
+        source, target = Path(folder) / "in.mp3", Path(folder) / "out.mp3"
+        source.write_bytes(new)
+        command = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(source)]
+        command += ["-af", ",".join(filters), "-ac", "1", "-b:a", f"{KBITS}k"]
+        await _run(*command, str(target))
+        return await standard(target.read_bytes()), lead + DELAY / RATE - before
 
 
 def length(data: bytes) -> float:

@@ -220,4 +220,19 @@ describe('ListenService', () => {
     flushMicrotasks();
     expect(later.known).toBeNull();
   }));
+
+  it('goes to a line in the new audio of a scene that became another one while it plays', async () => {
+    onServer = story(false, scene(1, 'voiced', 10));
+    service.start(onServer);
+    await new Promise(done => setTimeout(done));
+    expect(files.length).toBe(1);
+    service.goTo(1, 4);  // The same audio: only another place in it
+    expect(audio.currentTime).toBe(4);
+    expect(files.length).toBe(1);
+    service.start(story(false, scene(1, 'voiced', 10, { audio: 'a2' })), 1, 5);
+    await new Promise(done => setTimeout(done));
+    expect(files.length).toBe(2);
+    expect(service.offset).toBe(5);
+    expect(service.playing).toBeTrue();
+  });
 });

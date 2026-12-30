@@ -12,7 +12,7 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { combineLatest, Subscription } from 'rxjs';
 import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
 import { lineAt, shownLines } from '../chat-ui/chat-ui-message/speech-player/speech-script';
-import { IStory, IStoryScene, IStorySceneChange } from '../data/models/story.model';
+import { IStory, IStoryScene, IStorySceneChange, IStorySpeakAgain } from '../data/models/story.model';
 import { ApiService } from '../services/api.service';
 import { CatalogService } from '../services/catalog.service';
 import { ChatStateService } from '../services/chat-state.service';
@@ -203,16 +203,20 @@ export class StoryComponent implements OnInit, OnDestroy {
     this.timer = null;
   }
 
-  /** Change something, and take the story the server answers with. */
-  private async run(request: () => Promise<IStory>): Promise<boolean> {
+  /**
+   * Change something, and take the story the server answers with.
+   * @param refused Whether a 409 with this detail was dealt with.
+   */
+  private async run(request: () => Promise<IStory>, refused?: (code: string) => boolean): Promise<boolean> {
     this.busy = true;
     this.changes++;
     try {
       this.take(await request());
       return true;
     } catch (error) {
-      console.error('Could not change the story:', error);
       const meanwhile = error instanceof HttpErrorResponse && error.status === 409;
+      if (meanwhile && refused?.(error.error?.detail)) return false;
+      console.error('Could not change the story:', error);
       this.snackBar.open(meanwhile ? this.translate.instant('story.changedMeanwhile')
         : this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
       if (meanwhile) setTimeout(() => void this.refresh());  // To show what it is now
@@ -295,6 +299,10 @@ export class StoryComponent implements OnInit, OnDestroy {
     const say = (key: string, params = {}) => this.translate.instant(`story.hint.${key}`, params) as string;
     const count = story.scenes.length;
     if (story.running) {
+      const again = story.scenes.reduce((sum, scene) => sum + scene.parts.filter(part => part.again).length, 0);
+      if (again && (story.step ?? 'voices') === 'voices' && story.scenes.every(scene => scene.status !== 'voicing')) {
+        return say(again === 1 ? 'again' : 'againSome', { count: again });
+      }
       switch (story.step) {
         case 'notes': return say('notes', { count });
         case 'write': {
@@ -375,8 +383,30 @@ export class StoryComponent implements OnInit, OnDestroy {
     void this.run(() => this.api.runStory(this.conversationId, 'new_messages'));
   }
 
-  changeScene(scene: IStoryScene, change: IStorySceneChange): void {
-    void this.run(() => this.api.changeStoryScene(this.conversationId, scene.id, change));
+  async changeScene(scene: IStoryScene, change: IStorySceneChange): Promise<void> {
+    const done = await this.run(() => this.api.changeStoryScene(this.conversationId, scene.id, change));
+    if (done && change.take) this.hearTake(scene.id, change.take.take);
+  }
+
+  /** Whoever picks another take wants to hear it. */
+  private hearTake(sceneId: number, key: string): void {
+    const scene = this.story?.scenes.find(one => one.id === sceneId);
+    const part = scene?.parts.find(one => one.key === key);
+    const start = part && scene!.lines[part.first].start;
+    if (typeof start === 'number') this.startListening(scene!, start);
+  }
+
+  /** Have a line spoken once more. If it can't be cut out, its card offers all that was spoken with it. */
+  speakAgain(scene: IStoryScene, card: StorySceneComponent, again: IStorySpeakAgain): void {
+    void this.run(() => this.api.speakStoryLineAgain(this.conversationId, scene.id, again), code => {
+      if (code === 'whole') {
+        card.cannotCut(again.line);
+        return true;
+      }
+      if (code !== 'refused') return false;
+      this.snackBar.open(this.translate.instant('story.again.refusedBefore'), undefined, { duration: 8000 });
+      return true;
+    });
   }
 
   showProblem(): void {
