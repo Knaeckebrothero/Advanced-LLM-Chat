@@ -55,6 +55,7 @@ from .common import (
     STOP_TOOL_CALLS,
     THINKING_BLOCK_TYPES,
     TOOL_ERROR_KEY,
+    UNHEARD,
     ModelTurn,
     ToolCall,
 )
@@ -200,6 +201,8 @@ def _user_blocks(content: Any) -> list[dict]:
             block = _text_block(part.get("text", ""))
         elif part.get("type") == "image_url":
             block = _image_block(part)
+        elif part.get("type") == "input_audio":  # Claude takes none
+            block = _text_block(UNHEARD)
         else:
             log.warning(
                 f"Skipping unsupported content part for Claude: {part.get('type')}"

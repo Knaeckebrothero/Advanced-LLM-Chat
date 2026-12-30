@@ -27,6 +27,8 @@ Specifics, as tested with gpt-6.3-astra and gpt-6-astra on 2026-12-16:
 - A message whose text changed since (edited, or cut to the history's limit) goes back with
   its new text in place of the kept message items; its reasoning and calls stay.
 - Images of tool results go into the function_call_output itself.
+- Audio goes as a data URL (input_audio with audio_url, tested with gpt-6.3-astra on 2026-12-30;
+  gpt-6-astra and gpt-6.2-sol refuse it), whatever Chat Completions calls it.
 - Tools are sent with strict false: the tools' schemas (MCP servers' too) are not strict.
 """
 
@@ -43,6 +45,7 @@ from .common import (
     STOP_MAX_TOKENS,
     STOP_REFUSAL,
     STOP_TOOL_CALLS,
+    UNHEARD,
     ModelTurn,
     ToolCall,
 )
@@ -120,7 +123,7 @@ def tool_schemas(tools: ToolRegistry) -> list[dict]:
 
 
 def _input_content(content: Any) -> Any:
-    """User or tool content as input parts: a string stays a string, text and image parts are converted."""
+    """User or tool content as input parts: a string stays a string, the text, image and audio parts are converted."""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -139,6 +142,15 @@ def _input_content(content: Any) -> Any:
             if isinstance(image, dict) and image.get("detail"):
                 item["detail"] = image["detail"]
             parts.append(item)
+        elif part.get("type") == "input_audio":
+            sound = part.get("input_audio") or {}
+            kind = "mpeg" if sound.get("format") == "mp3" else sound.get("format")
+            url = f"data:audio/{kind};base64,{sound.get('data')}"
+            parts.append(
+                {"type": "input_audio", "audio_url": url}
+                if sound.get("data")
+                else {"type": "input_text", "text": UNHEARD}
+            )
         else:
             log.warning(
                 f"Skipping unsupported content part for the Responses API: {part.get('type')}"

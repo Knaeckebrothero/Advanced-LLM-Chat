@@ -15,6 +15,7 @@ Checks (docs/model_provider_strategy.md, "Smoke tests per provider and model"):
              blocks, reasoning summaries of the Responses API)
 - effort:    which reasoning_effort values are accepted, and whether temperature is
 - vision:    image input through image_url (only for models with supports_vision)
+- audio:     a short recording of speech (only for models with supports_audio): is it heard?
 - turns:     a second answer with the first's tool record in its history: does the record keep the
              reasoning (reasoning_content, Claude's thinking blocks, the Responses API's encrypted
              reasoning), and for Claude, did the API read all of it (no block dropped after a change)?
@@ -24,6 +25,7 @@ Every check makes real API calls with short prompts; the effort check makes one 
 
 import argparse
 import asyncio
+import base64
 import json
 import logging
 import struct
@@ -31,6 +33,7 @@ import sys
 import time
 import zlib
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Optional
 
 from .agent_loop import complete, run_agent
@@ -39,7 +42,16 @@ from .common import ThinkTagParser
 from .tools import Tool, ToolRegistry
 from .types import API_RESPONSES, KIND_ANTHROPIC, ModelConfig, Usage, model_from_env
 
-ALL_CHECKS = ("basic", "tools", "chain", "reasoning", "effort", "vision", "turns")
+ALL_CHECKS = (
+    "basic",
+    "tools",
+    "chain",
+    "reasoning",
+    "effort",
+    "vision",
+    "audio",
+    "turns",
+)
 OPENAI_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -402,8 +414,6 @@ def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
 
 async def check_vision(config: ModelConfig, client: Any) -> CheckResult:
-    import base64
-
     if not config.supports_vision:
         return CheckResult(
             "image input", None, "skipped: the model is not marked supports_vision"
@@ -433,6 +443,43 @@ async def check_vision(config: ModelConfig, client: Any) -> CheckResult:
         "image input",
         "red" in text.lower(),
         f'reply "{text[:60]}"',
+        time.monotonic() - started,
+        {"reply": text},
+    )
+
+
+# Says "Don't touch that lamp!" (made with Kokoro)
+RECORDING = Path(__file__).parent / "smoke_test.mp3"
+
+
+async def check_audio(config: ModelConfig, client: Any) -> CheckResult:
+    if not config.supports_audio:
+        return CheckResult(
+            "audio input", None, "skipped: the model is not marked supports_audio"
+        )
+    sound = base64.b64encode(RECORDING.read_bytes()).decode()
+    question = "Which thing must not be touched? Answer with one word."
+    started = time.monotonic()
+    text, usage = await complete(
+        config,
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": question},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": sound, "format": "mp3"},
+                    },
+                ],
+            }
+        ],
+        client=client,
+    )
+    return CheckResult(
+        "audio input",
+        "lamp" in text.lower(),
+        f'reply "{text[:60]}", {usage.input_tokens} tokens in',
         time.monotonic() - started,
         {"reply": text},
     )
@@ -558,6 +605,7 @@ CHECKS = {
     "reasoning": check_reasoning,
     "effort": check_effort,
     "vision": check_vision,
+    "audio": check_audio,
     "turns": check_turns,
 }
 
@@ -592,7 +640,7 @@ def print_report(config: ModelConfig, results: list[CheckResult]) -> None:
         f"  provider {config.provider_name}, kind {config.kind}{api}, base URL {config.base_url or 'SDK default'}"
     )
     print(
-        f"  configured: tools={config.supports_tools}, vision={config.supports_vision}, reasoning={config.reasoning}, "
+        f"  configured: tools={config.supports_tools}, vision={config.supports_vision}, audio={config.supports_audio}, reasoning={config.reasoning}, "
         f"passback={config.reasoning_passback}, effort={config.reasoning_effort}, temperature={config.temperature}\n"
     )
     width = max(len(result.name) for result in results) + 2

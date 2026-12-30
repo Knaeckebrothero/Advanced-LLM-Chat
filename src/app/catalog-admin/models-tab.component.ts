@@ -147,6 +147,7 @@ interface TestState {
                     <app-privacy-badge [tier]="model.effectivePrivacyTier"></app-privacy-badge>
                     <app-model-capabilities [supportsTools]="model.supportsTools"
                                             [supportsVision]="model.supportsVision"
+                                            [supportsAudio]="!!model.supportsAudio"
                                             [reasoning]="model.reasoning"></app-model-capabilities>
                     @if (model.isAuxiliary) {
                       <span class="state-tag state-tag--accent"

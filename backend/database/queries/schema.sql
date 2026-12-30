@@ -247,6 +247,7 @@ CREATE TABLE IF NOT EXISTS llm_models (
     reasoning_passback BOOLEAN DEFAULT FALSE, -- send reasoning_content back in tool loops
     max_images INTEGER,                      -- images per request its provider takes, NULL = no limit
     scale_uploads BOOLEAN DEFAULT TRUE,      -- the user's images go to it scaled to 1568 px
+    supports_audio BOOLEAN,                  -- it understands recordings, NULL = nobody has said (no default, so the catalog file can)
     context_window INTEGER,
     max_output_tokens INTEGER,
     temperature REAL,                        -- NULL = provider default
@@ -359,6 +360,7 @@ ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS api TEXT DEFAULT 'chat_completio
 -- Databases from before images stayed in the history (the CREATE TABLE above has them, backend/llm/images.py)
 ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS max_images INTEGER;
 ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS scale_uploads BOOLEAN DEFAULT TRUE;
+ALTER TABLE llm_models ADD COLUMN IF NOT EXISTS supports_audio BOOLEAN;
 
 -- name: add_mcp_columns
 -- Databases from before MCP servers (the CREATE TABLE above has it)
@@ -506,6 +508,7 @@ CREATE TABLE IF NOT EXISTS story_takes (
     starts JSONB,                        -- the second each line begins at, by its place in the text
     request_id TEXT,                     -- of the voice service, to have the text beside it spoken in the same tone
     found JSONB,                         -- what is odd about the audio: long silence, a line far too long
+    heard JSONB,                         -- what a model heard in it, by the line's place in the text
     made_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS key TEXT;
@@ -513,6 +516,7 @@ ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS duration REAL;
 ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS starts JSONB;
 ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS request_id TEXT;
 ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS found JSONB;
+ALTER TABLE story_takes ADD COLUMN IF NOT EXISTS heard JSONB;
 CREATE INDEX IF NOT EXISTS idx_story_takes_conversation ON story_takes(conversation_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_story_takes_refused ON story_takes(conversation_id, text_key) WHERE status = 'refused';
 -- What the builder is told with a message of the user, kept with it as message_memory_notes are

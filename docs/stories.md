@@ -81,6 +81,8 @@ An agent in a chat beside the story. The chat is a conversation of its own (`con
 | `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete. Every scene that loses its text that way has to be named in `remove`, or nothing is changed: a scene that was forgotten in the list was lost with its voices. With `back` it takes an earlier change back (below) |
 | `story_voice` | Make the voices that are missing, or speak lines again. The only one that costs credits (above) |
 
+| `story_listen` | Hear a scene or some of its lines, ask something about them, or compare two takes of a line. Only for a model that understands audio (below). Changes nothing |
+
 They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
 
 **Stop** in this chat also ends the voices its answer asked for (`runs.unwant_voices()`): what the service is speaking right now is kept, since it is paid for, and nothing more is sent. Voices the user started on the page go on, and so does the writing of scenes.
@@ -88,6 +90,24 @@ They change the same story as the page's buttons, and wait for the task, so the 
 **A message sent while it answers** waits in the field and goes out when the answer is done, or right after Stop ([background_answers.md](background_answers.md)). So does "ask the builder" on a scene. Closed, the builder stays on the page unseen, so a message goes out from there too.
 
 Its composer has the side chats' picker. The model is the story's at first, and changing it doesn't change the one that writes the scenes (the page's menu does). Without an agent it is only the builder. An agent the user picks keeps its prompt, tools, skills and memory, as in any chat, and gets the builder's tools and, as the last section of its prompt, what a builder does (`_answer_parts()`): it knows the people and places, but is told not to play the story and to save nothing of it unless asked.
+
+## The builder listens
+
+A model whose switch **Understands audio** is on (Agents page, `llm_models.supports_audio`) gets the tool `story_listen`. The model picked in the builder's chat listens itself, and nobody else, so the audio goes only to the provider the user chose for this chat. A model without the switch doesn't have the tool, so no request can have audio in it; its prompt says that it hears nothing and names the user's models that do. In `catalog/models.json` the switch is on for GPT-6.3 Astra. A model that is in the database already gets it from the file at the next start, unless somebody has set it by hand.
+
+It works in calls of its own (`backend/services/story/listen.py`), and only what was heard goes into the chat as text:
+
+- **Pieces of about a minute,** cut between lines, with a neighbouring line on each side to compare the voices with. A scene's pieces are heard at the same time.
+- **The listener isn't told how a line should sound.** It gets the lines without their tags and names the mood from a list of the scene's moods and a few others. The code compares that with the tags. A whisper, a laugh and crying have to be heard themselves: a frightened line isn't a whispered one.
+- **One row per line:** the words, the voice, the mood, the recording. The tool names the lines where something differs, and those that are as in the script.
+- **What is wrong has to be heard twice.** If something differs, the piece is heard once more in the same way, and only what both hearings have is reported.
+- **What was heard is kept with the take** and for each model (`story_takes.heard`), so the same audio isn't sent twice. It goes along when a take is cut into pieces.
+- **Two takes are compared in both orders.** Only a take that wins both counts. If both answers call it clear, the tool says so, and otherwise that it may be slightly so and the choice is the user's.
+- **A refusal is an answer:** "not heard", with the lines. Nothing is asked again by itself.
+
+Measured with GPT-6.3 Astra on an invented, recorded scene of 12 lines (about 40 s): all five planted faults (another voice, a missing line, a loud whisper, two other words) in 9 of 9, and on 36 clean scenes at most one false alarm. With a single hearing it was up to 5 of 36, always the same laughing line. A tag that was followed against the same line without it was named rightly in 48 of 48 comparisons, clearly in 26. Two takes that were spoken alike were never called clearly different (24 comparisons), but slightly in 15, so a slight difference is no reason to choose. Not tried: a scene with explicit content.
+
+Which model hears well enough is not said by its provider: `python -m backend.llm.smoke_test --model <id> --checks audio` only says that a recording arrives.
 
 ## Taking something back
 
@@ -170,7 +190,7 @@ The joints of that scene are at −61 dB or quieter, and the new lines as loud a
 
 ## Not built
 
-- What the agent beside the story should be able to do next (hear the audio, change voices): designed and decided in [story_agent.md](story_agent.md).
+- What the agent beside the story should be able to do next (know what the user looks at and hears, change voices): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

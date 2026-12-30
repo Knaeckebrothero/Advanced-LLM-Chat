@@ -172,7 +172,9 @@ ModelCreate      the model's fields, among them api = "chat_completions" | "resp
                  an openai_compatible provider's model is called through; the Agents page shows it only for them),
                  maxImages (since 2026-12-20: images per request its provider takes, at least 1, null = no limit)
                  and scaleUploads = true (the user's images go scaled to 1568 px; false: as uploaded), both shown
-                 for models with image input (docs/files.md, "Images in the history")
+                 for models with image input (docs/files.md, "Images in the history"),
+                 supportsAudio = false (since 2026-12-30: it understands recordings; a story's builder can then listen,
+                 docs/stories.md, "The builder listens"; also in PublicModel)
 SkillCreate      name (^[a-z0-9]+(-[a-z0-9]+)*$, at most 64), description (1 to 1,024), content (1 to 20,000),
                  enabled = true
 SkillUpdate      the same fields, all optional
@@ -238,6 +240,7 @@ Used for `MODEL_CATALOG_FILE` seeding and for import and export. JSON with snake
       "api": "chat_completions",
       "supports_tools": true,
       "supports_vision": true,
+      "supports_audio": false,
       "reasoning": "always",
       "reasoning_passback": true,
       "reasoning_effort": "high",

@@ -73,6 +73,7 @@ from backend.catalog.resolver import (
     persona_vault,
     resolve_model,
 )
+from backend.catalog.service import public_models
 from backend.services import answer_runs
 from backend.services import knowledge_base as kb
 from backend.services import memory_snapshot
@@ -428,7 +429,7 @@ async def _answer_parts(
     )
     if story_of and config.supports_tools:
         tools = tools or ToolRegistry([])
-        for tool in story_tools(story_of, current_user, answer_id):
+        for tool in story_tools(story_of, current_user, answer_id, config):
             tools.add(tool)
     toolset = McpToolset()
     if mcp:
@@ -465,7 +466,8 @@ async def _answer_parts(
             hide,
         )
     if story_of:
-        base_prompt = f"{base_prompt}\n\n{builder_prompt(story_of, agent=True)}"
+        as_builder = _builder_prompt(current_user, story_of, config, agent=True)
+        base_prompt = f"{base_prompt}\n\n{as_builder}"
     return AnswerParts(
         tools,
         history_builder,
@@ -497,14 +499,30 @@ def _builder_parts(
     """
     story_of = conversation["story_of"]
     return AnswerParts(
-        ToolRegistry(story_tools(story_of, current_user, answer_id))
+        ToolRegistry(story_tools(story_of, current_user, answer_id, config))
         if config.supports_tools
         else None,
         ConversationHistoryBuilder(db),
-        builder_prompt(story_of),
+        _builder_prompt(current_user, story_of, config),
         False,
         [],
         [],
+    )
+
+
+def _builder_prompt(
+    current_user: dict, story_of: str, config: ModelConfig, agent: bool = False
+) -> str:
+    """What a builder is told, for this model: it can listen, or which of the user's models could."""
+    return builder_prompt(
+        story_of,
+        agent,
+        hears=config.supports_audio and config.supports_tools,
+        listeners=[
+            model.displayName
+            for model in public_models(current_user)
+            if model.supportsAudio and model.supportsTools
+        ],
     )
 
 
