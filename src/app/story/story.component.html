@@ -1,42 +1,58 @@
-<main class="story-main">
-  <div class="story-page">
-    <header class="story-header">
-      <button mat-icon-button type="button" (click)="back()" [title]="'story.back' | translate" [attr.aria-label]="'story.back' | translate">
-        <mat-icon>arrow_back</mat-icon>
-      </button>
-      <div class="story-heading">
-        @if (titleDraft !== null) {
-          <input type="text" class="story-title" [(ngModel)]="titleDraft" maxlength="120" autofocus [attr.aria-label]="'story.rename' | translate"
-            (keydown.enter)="saveTitle()" (keydown.escape)="titleDraft = null" (blur)="saveTitle()">
-        } @else {
-          <h1>{{ story?.title || ('story.title' | translate) }}</h1>
-        }
-        @if (chatName) {
-          <p>{{ 'story.from' | translate: { name: chatName } }}</p>
-        }
-      </div>
-      @if (story) {
-        <button mat-icon-button type="button" [matMenuTriggerFor]="menu" [title]="'story.options' | translate" [attr.aria-label]="'story.options' | translate">
-          <mat-icon>more_vert</mat-icon>
-        </button>
-        <mat-menu #menu="matMenu">
-          <button mat-menu-item type="button" (click)="titleDraft = story.title"><mat-icon>edit</mat-icon><span>{{ 'story.rename' | translate }}</span></button>
-          <button mat-menu-item type="button" [matMenuTriggerFor]="models"><mat-icon>smart_toy</mat-icon><span>{{ 'story.writtenBy' | translate: { model: modelName } }}</span></button>
-          <button mat-menu-item type="button" (click)="deleteStory()"><mat-icon>delete</mat-icon><span>{{ 'story.delete' | translate }}</span></button>
-        </mat-menu>
-        <mat-menu #models="matMenu">
-          <button mat-menu-item type="button" (click)="setModel(null)">
-            <mat-icon>{{ story.modelId ? '' : 'check' }}</mat-icon><span>{{ 'story.chatModel' | translate }}</span>
-          </button>
-          @for (model of catalog.models$ | async; track model.id) {
-            <button mat-menu-item type="button" (click)="setModel(model.id)">
-              <mat-icon>{{ story.modelId === model.id ? 'check' : '' }}</mat-icon><span>{{ model.displayName }}</span>
-            </button>
-          }
-        </mat-menu>
+<div class="story-main">
+  <header class="story-head">
+    <button mat-icon-button type="button" (click)="back()" [title]="'story.back' | translate" [attr.aria-label]="'story.back' | translate">
+      <mat-icon>arrow_back</mat-icon>
+    </button>
+    <div class="story-heading">
+      @if (titleDraft !== null) {
+        <input type="text" class="story-title" [(ngModel)]="titleDraft" maxlength="120" autofocus [attr.aria-label]="'story.rename' | translate"
+          (keydown.enter)="saveTitle()" (keydown.escape)="titleDraft = null" (blur)="saveTitle()">
+      } @else {
+        <h1>{{ story?.title || ('story.title' | translate) }}</h1>
       }
-    </header>
+      @if (chatName) {
+        <p>{{ 'story.from' | translate: { name: chatName } }}</p>
+      }
+    </div>
+    @if (story && state === 'ready') {
+      <ol class="story-steps" [attr.aria-label]="'story.steps.title' | translate">
+        @for (step of steps; track step.label; let i = $index) {
+          <li [class]="'is-' + step.state" [attr.aria-current]="step.state === 'now' ? 'step' : null">
+            <span aria-hidden="true">{{ step.state === 'done' ? '✓' : i + 1 }}</span>
+            <b>{{ 'story.steps.' + step.label | translate }} {{ step.count }}</b>
+          </li>
+        }
+      </ol>
+    }
+    @if (story && wide && !builderOpen) {
+      <button type="button" class="story-open-builder" (click)="showBuilder(true)">
+        <mat-icon aria-hidden="true">forum</mat-icon>{{ 'story.builder.title' | translate }}
+      </button>
+    }
+    @if (story) {
+      <button mat-icon-button type="button" [matMenuTriggerFor]="menu" [title]="'story.options' | translate" [attr.aria-label]="'story.options' | translate">
+        <mat-icon>more_vert</mat-icon>
+      </button>
+      <mat-menu #menu="matMenu">
+        <button mat-menu-item type="button" (click)="titleDraft = story.title"><mat-icon>edit</mat-icon><span>{{ 'story.rename' | translate }}</span></button>
+        <button mat-menu-item type="button" [matMenuTriggerFor]="models"><mat-icon>smart_toy</mat-icon><span>{{ 'story.writtenBy' | translate: { model: modelName } }}</span></button>
+        <button mat-menu-item type="button" (click)="deleteStory()"><mat-icon>delete</mat-icon><span>{{ 'story.delete' | translate }}</span></button>
+      </mat-menu>
+      <mat-menu #models="matMenu">
+        <button mat-menu-item type="button" (click)="setModel(null)">
+          <mat-icon>{{ story.modelId ? '' : 'check' }}</mat-icon><span>{{ 'story.chatModel' | translate }}</span>
+        </button>
+        @for (model of catalog.models$ | async; track model.id) {
+          <button mat-menu-item type="button" (click)="setModel(model.id)">
+            <mat-icon>{{ story.modelId === model.id ? 'check' : '' }}</mat-icon><span>{{ model.displayName }}</span>
+          </button>
+        }
+      </mat-menu>
+    }
+  </header>
 
+  <main class="story-scroll">
+  <div class="story-page">
     @switch (state) {
       @case ('loading') {
         <div class="story-state"><mat-spinner diameter="36"></mat-spinner></div>
@@ -55,16 +71,7 @@
       }
       @default {
         @if (story) {
-          <ol class="story-steps" [attr.aria-label]="'story.steps.title' | translate">
-            @for (step of steps; track step.label; let i = $index) {
-              <li [class]="'is-' + step.state" [attr.aria-current]="step.state === 'now' ? 'step' : null">
-                <span aria-hidden="true">{{ step.state === 'done' ? '✓' : i + 1 }}</span>
-                <b>{{ 'story.steps.' + step.label | translate }} {{ step.count }}</b>
-              </li>
-            }
-          </ol>
-
-          <div class="story-bar" [class.story-bar--problem]="!story.running && (story.error || problems.length)">
+          <div class="story-status" [class.story-status--problem]="!story.running && (story.error || problems.length)">
             <div class="story-hint" role="status">
               @if (story.running) {
                 <mat-spinner diameter="18" strokeWidth="2.5"></mat-spinner>
@@ -79,7 +86,7 @@
                 }
               </p>
             </div>
-            <div class="story-bar-actions">
+            <div class="story-actions">
               @if (problems.length) {
                 <button mat-stroked-button type="button" (click)="showProblem()">{{ 'story.showIt' | translate }}</button>
               }
@@ -148,15 +155,15 @@
       }
     }
   </div>
-</main>
+  </main>
+</div>
 
-@if (story && (wide || builderOpen)) {
-  <aside class="story-builder" [class.story-builder--sheet]="!wide" [attr.aria-label]="'story.builder.title' | translate">
-    <app-story-builder [class.is-sheet]="!wide" [story]="story" (closed)="builderOpen = false" (acted)="refresh()"></app-story-builder>
-  </aside>
+@if (story && builderOpen) {
+  <app-story-builder role="complementary" [attr.aria-label]="'story.builder.title' | translate" [story]="story"
+    (closed)="showBuilder(false)" (acted)="refresh()"></app-story-builder>
 }
 @if (story && !wide && !builderOpen) {
-  <button mat-flat-button color="primary" type="button" class="story-ask" (click)="builderOpen = true">
+  <button mat-flat-button color="primary" type="button" class="story-ask" (click)="showBuilder(true)">
     <mat-icon>forum</mat-icon>{{ 'story.builder.title' | translate }}
   </button>
 }

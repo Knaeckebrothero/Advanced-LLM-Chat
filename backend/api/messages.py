@@ -69,6 +69,7 @@ from backend.catalog.resolver import (
     persona_prompt_for_conversation,
     persona_skills,
     persona_tool_groups,
+    persona_usable,
     persona_vault,
     resolve_model,
 )
@@ -408,7 +409,8 @@ async def _answer_parts(
     in place of all of this but its system messages. The tools stay as they are.
     """
     conversation = db.get_conversation_by_id(conversation_id)
-    if (conversation or {}).get("story_of"):
+    story_of = (conversation or {}).get("story_of")
+    if story_of and not _has_agent(current_user, conversation):
         return _builder_parts(current_user, conversation, config)
     # In a hidden conversation hidden content is plainly shown, so its agent sees all of its memory
     hide = hide and not conversation_hidden(conversation)
@@ -423,6 +425,10 @@ async def _answer_parts(
     tools = _agent_tools(
         current_user, conversation, config, hide, hide_definition, skills, answer_id
     )
+    if story_of and config.supports_tools:
+        tools = tools or ToolRegistry([])
+        for tool in story_tools(story_of, current_user):
+            tools.add(tool)
     toolset = McpToolset()
     if mcp:
         tools, toolset = await _mcp_tools(
@@ -457,6 +463,8 @@ async def _answer_parts(
             tools,
             hide,
         )
+    if story_of:
+        base_prompt = f"{base_prompt}\n\n{builder_prompt(story_of, agent=True)}"
     return AnswerParts(
         tools,
         history_builder,
@@ -468,10 +476,21 @@ async def _answer_parts(
     )
 
 
+def _has_agent(current_user: dict, conversation: dict) -> bool:
+    """Whether the conversation has an agent the user may use."""
+    persona_id = conversation.get("persona_id")
+    return persona_id is not None and persona_usable(
+        db.get_persona_by_id(persona_id), current_user
+    )
+
+
 def _builder_parts(
     current_user: dict, conversation: dict, config: ModelConfig
 ) -> AnswerParts:
-    """The chat with a story's builder (docs/stories.md): its own prompt and tools, no agent and no memory."""
+    """
+    The chat with a story's builder (docs/stories.md) without an agent: its own prompt and tools, no
+    memory. An agent the user picks for it is built as in any chat, with these added (_answer_parts()).
+    """
     story_of = conversation["story_of"]
     return AnswerParts(
         ToolRegistry(story_tools(story_of, current_user))

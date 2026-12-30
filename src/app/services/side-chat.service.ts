@@ -5,8 +5,9 @@ import { BehaviorSubject, Observable, Subject, combineLatest, firstValueFrom, in
 import { distinctUntilChanged, map, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
 import { Conversation } from '../data/objects/conversation';
 import { AgentContent, Message } from '../data/objects/message';
-import { FilePreview, UploadStatus } from '../data/objects/file-preview';
+import { FilePreview } from '../data/objects/file-preview';
 import { IConversationSelection, IPublicModel, IPublicPersona, PersonaValues } from '../data/models/catalog.model';
+import { uploadPending } from '../chat-ui/composer-files';
 import { CatalogService } from './catalog.service';
 import { SettingsStateService } from './settings-state.service';
 import { ConversationRepository } from '../repositories/conversation.repository';
@@ -310,7 +311,7 @@ export class SideChatService implements OnDestroy {
       }
     }
 
-    await this.uploadPending(files);
+    await uploadPending(files, this.apiService);
     const userMessage: MessageWithSyncStatus = Message.createText(
       { id: Message.localId(), conversationId: sideId, roleName: 'user', time: new Date() }, content, files);
     await this.conversationRepository.markMessageSent(sideId);
@@ -321,26 +322,6 @@ export class SideChatService implements OnDestroy {
     }
     await this.conversationRepository.recordMessage(sideId, userMessage.id);
     this.answers.start(sideId);
-  }
-
-  /** Files the composer couldn't upload yet (it uploads them as they are attached) go now. */
-  private async uploadPending(files: FilePreview[]): Promise<void> {
-    const pending = files.filter(file => file.uploadStatus === UploadStatus.PENDING);
-    if (!pending.length) return;
-    try {
-      const uploaded = await this.apiService.uploadFiles(pending);
-      pending.forEach((file, index) => {
-        file.uploadStatus = UploadStatus.COMPLETED;
-        file.id = uploaded[index]?.fileId || file.id;
-        file.transcript = uploaded[index]?.transcript || file.transcript;
-      });
-    } catch (error) {
-      pending.forEach(file => {
-        file.uploadStatus = UploadStatus.FAILED;
-        file.error = 'Upload failed';
-      });
-      throw error;
-    }
   }
 
   /** Stop the answer being written in the open side chat; what was written is kept. */

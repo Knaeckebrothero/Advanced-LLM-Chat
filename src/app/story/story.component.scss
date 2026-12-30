@@ -1,14 +1,86 @@
-// The story and beside it the builder; where there is no room for both, the builder is a sheet
+// The story, and beside it the chat with its builder (on a phone a sheet over it). The scenes stand
+// where a chat has its messages: in the same column, right on the page or its background image
 :host {
+  // What stands on the page: with a background image (settings) frosted, as the messages
+  --story-card: var(--theme-surface);
+  --story-card-filter: none;
+
   display: flex;
   height: 100%;
   position: relative;
   color: var(--theme-text);
 }
 
+:host-context(body.has-background-image) {
+  --story-card: color-mix(in srgb, var(--theme-surface) 84%, transparent);
+  --story-card-filter: blur(10px);
+}
+
 .story-main {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
+  // The steps fit beside the title or not by the room the builder leaves
+  container: story / inline-size;
+}
+
+// As high as the builder's bar beside it
+.story-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-height: 56px;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--theme-border);
+  background: var(--story-card);
+  backdrop-filter: var(--story-card-filter);
+  -webkit-backdrop-filter: var(--story-card-filter);
+
+  > button {
+    flex: none;
+    color: var(--theme-text);
+  }
+}
+
+.story-open-builder {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  margin-inline-start: 8px;
+  padding: 0 13px 0 11px;
+  border: 1px solid var(--theme-border);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    color: var(--theme-primary);
+  }
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--theme-primary) 45%, var(--theme-border));
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: 2px;
+  }
+}
+
+.story-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -17,38 +89,34 @@
 .story-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  max-width: 820px;
+  gap: 12px;
+  max-width: 768px;
   margin: 0 auto;
-  padding: 16px 24px 48px;
-}
+  padding: 24px 24px 48px;
 
-.story-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-
-  button {
-    flex: none;
-    color: var(--theme-text);
+  @container story (max-width: 480px) {
+    padding: 12px 12px 48px;
   }
 }
 
 .story-heading {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
 
   h1 {
     margin: 0;
-    font-size: 19px;
+    font-size: 15px;
     font-weight: 600;
     line-height: 1.3;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   p {
     margin: 0;
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 1.4;
     color: var(--theme-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -94,9 +162,9 @@
 .story-steps {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
+  gap: 6px 16px;
   margin: 0;
-  padding: 0 2px;
+  padding: 0 4px;
   list-style: none;
 
   li {
@@ -140,8 +208,15 @@
     color: var(--theme-primary-contrast);
   }
 
+  // No room beside the title: a line of its own under it
+  @container story (max-width: 860px) {
+    order: 1;
+    flex: 1 0 100%;
+    padding: 2px 8px 8px;
+  }
+
   // All names don't fit in a line on a phone: only the step it is at has one to see
-  @media (max-width: 480px) {
+  @container story (max-width: 480px) {
     gap: 6px 10px;
 
     .is-done b,
@@ -156,18 +231,22 @@
   }
 }
 
-.story-bar {
+.story-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 14px;
   padding: 12px 14px;
   border-radius: 14px;
-  background: var(--theme-row-selected);
+  // The tint lies on the card, so the text stays readable on a background image
+  --tint: var(--theme-row-selected);
+  background: linear-gradient(var(--tint), var(--tint)), var(--story-card);
+  backdrop-filter: var(--story-card-filter);
+  -webkit-backdrop-filter: var(--story-card-filter);
   border: 1px solid transparent;
 
   &--problem {
-    background: var(--theme-tier-untrusted-bg);
+    --tint: var(--theme-tier-untrusted-bg);
   }
 }
 
@@ -201,13 +280,13 @@
   stroke: var(--theme-primary);
 }
 
-.story-bar-actions {
+.story-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.story-bar-actions button.mdc-button,
+.story-actions button.mdc-button,
 .story-notes-body button.mdc-button,
 .story-state button.mdc-button {
   min-height: 40px;
@@ -234,7 +313,9 @@
 .story-notes {
   border: 1px solid var(--theme-border);
   border-radius: 14px;
-  background: var(--theme-surface);
+  background: var(--story-card);
+  backdrop-filter: var(--story-card-filter);
+  -webkit-backdrop-filter: var(--story-card-filter);
 }
 
 .story-notes-row {
@@ -327,24 +408,6 @@
   color: var(--theme-text-secondary);
 }
 
-.story-builder {
-  flex: 0 0 400px;
-  min-width: 0;
-  border-left: 1px solid var(--theme-border);
-
-  ::ng-deep app-story-builder:not(.is-sheet) .builder-close {
-    display: none;
-  }
-
-  &--sheet {
-    position: fixed;
-    inset: 0;
-    // Over everything, as the side chats' sheet
-    z-index: 1100;
-    border-left: 0;
-  }
-}
-
 .story-ask.mdc-button {
   position: absolute;
   right: 16px;
@@ -356,16 +419,10 @@
   box-shadow: var(--theme-shadow-md, 0 4px 16px rgba(0, 0, 0, 0.3));
 }
 
-@media (max-width: 1099px) {
-  // The button stands over the end of the list
-  .story-page {
-    padding-bottom: 88px;
-  }
-}
-
 @media (max-width: 768px) {
+  // The button to the builder stands over the end of the list
   .story-page {
-    padding: 8px 12px 88px;
+    padding: 12px 12px 88px;
   }
 
   .story-notes-row {
@@ -376,7 +433,7 @@
     padding: 0 14px 14px;
   }
 
-  .story-bar-actions {
+  .story-actions {
     flex: 1 1 100%;
 
     button.mdc-button {
@@ -391,8 +448,15 @@
   }
 }
 
-// With a background image (settings), the page's own texts stay readable on a frosted sheet
-:host-context(body.has-background-image) .story-page {
-  background: color-mix(in srgb, var(--theme-background) 86%, transparent);
-  min-height: 100%;
+// With a background image (settings), the page's own texts stand on a card too
+:host-context(body.has-background-image) :is(.story-note, .story-left-out, .story-state) {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--story-card);
+  backdrop-filter: var(--story-card-filter);
+  -webkit-backdrop-filter: var(--story-card-filter);
+}
+
+:host-context(body.has-background-image) .story-state {
+  padding: 32px 16px;
 }

@@ -48,7 +48,7 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 
 ## The builder
 
-An agent in a chat beside the story. The chat is a conversation of its own (`conversations.story_of`), which only this page shows: the sidebar, past chats and the memory don't have it. It has the story's model, a prompt of its own (`builder_prompt()`), and only these tools (`backend/services/tools/story_tools.py`):
+An agent in a chat beside the story. The chat is a conversation of its own (`conversations.story_of`), which only this page shows: the sidebar, past chats, the memory review and the nightly consolidation don't have it. It has a prompt of its own (`builder_prompt()`) and these tools (`backend/services/tools/story_tools.py`):
 
 | Tool | What |
 |---|---|
@@ -58,7 +58,9 @@ An agent in a chat beside the story. The chat is a conversation of its own (`con
 | `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete |
 | `story_voice` | Make the voices, only when the user asks for it |
 
-They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. What it says before anybody asked is made in the browser from the story, without a model.
+They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
+
+Its composer has the side chats' picker. The model is the story's at first, and changing it doesn't change the one that writes the scenes (the page's menu does). Without an agent it is only the builder. An agent the user picks keeps its prompt, tools, skills and memory, as in any chat, and gets the builder's tools and, as the last section of its prompt, what a builder does (`_answer_parts()`): it knows the people and places, but is told not to play the story and to save nothing of it unless asked.
 
 ## Listening
 
@@ -94,7 +96,9 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 
 ## Browser
 
-`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`), and the start dialog. `StoryOpenerService` is what the conversation's menu calls. The builder is beside the story from 1100 pixels on, else a sheet with a button.
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
+
+The scenes stand where a chat has its messages, in the same column and on the same frosted cards when there is a background image (`--story-card`), under a head bar with the title and the steps. The builder is a side chat like the main chat's ([side_chats.md](side_chats.md)): the same stylesheet, messages (`ChatUiMessageComponent`, with `StoryBuilderComponent` as their `MessageHost`), composer and picker, and the same edge to change its width (`PanelEdgeComponent`, one width for all panels of a device). It is beside the story from 769 pixels on, where it can be closed (kept on the device), else a sheet with a button.
 
 ## Measured (2026-12-30)
 

@@ -414,7 +414,16 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
     ]
 
 
-BUILDER = """You are the builder of a story: a roleplay chat between a player and a storyteller is retold as an audio play. It was cut into scenes, notes were written that hold for all of them, each scene was written as a script by another model, and a voice service speaks it. The user sees the story on a page, with this chat beside it, and tells you what should be different.
+# How the builder is told what it is: on its own, or as an agent the user picked for its chat, whose
+# own prompt comes before
+_BUILDER = "You are the builder of a story"
+_AGENT_BUILDER = """# The story
+In this chat you are the builder of a story"""
+_AGENT_RULES = """
+- What is said about you above still holds, and what you know about the people and places helps. But here you work on the story with the user: don't play it, and don't tell scenes in your answers.
+- The story retells what happened, it isn't part of it: save nothing of it to your memory or knowledge base unless the user asks."""
+
+BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is retold as an audio play. It was cut into scenes, notes were written that hold for all of them, each scene was written as a script by another model, and a voice service speaks it. The user sees the story on a page, with this chat beside it, and tells you what should be different.
 
 - Do what the user asks with your tools, then say in a sentence or two what changed. The page shows the scripts, so don't repeat them.
 - Use the scenes' numbers and titles when you talk about them.
@@ -423,16 +432,24 @@ BUILDER = """You are the builder of a story: a roleplay chat between a player an
 - The story may leave out, merge, reorder and reword what the chat says, dialogue too. It should sound like a story, not like a chat.
 - Voices cost money. Make them only when the user asks. One exception: after you reworded lines the voice service refused, have that scene spoken again, since that is what it was for.
 - When the service refused lines, it doesn't say why. Offer to reword them so that the moment stays, or to let the narrator lead over it.
-- If a tool says that something failed, tell the user what and why.
+- If a tool says that something failed, tell the user what and why.{{rules}}
 
 The chat:
 
 {{chat}}"""
 
 
-def builder_prompt(conversation_id: str) -> str:
-    """The builder's system prompt, with the chat the story is from."""
+def builder_prompt(conversation_id: str, agent: bool = False) -> str:
+    """
+    The builder's system prompt, with the chat the story is from. For an agent the user picked for
+    the builder's chat (agent) it is the section after the agent's own prompt.
+    """
     story = db.get_story(conversation_id)
     player = runs.player_name(story) if story else prompts.PLAYER
     chat = Transcript.load(conversation_id).text(player)
-    return BUILDER.replace("{{player}}", player).replace("{{chat}}", chat)
+    return (
+        BUILDER.replace("{{who}}", _AGENT_BUILDER if agent else _BUILDER)
+        .replace("{{rules}}", _AGENT_RULES if agent else "")
+        .replace("{{player}}", player)
+        .replace("{{chat}}", chat)
+    )

@@ -1,11 +1,18 @@
 import { Component, Input, Output, EventEmitter } from '@angular/core';
-import { TranslateService } from '@ngx-translate/core';
+import { CommonModule } from '@angular/common';
+import { MatExpansionModule } from '@angular/material/expansion';
+import { MatIconModule } from '@angular/material/icon';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { RouterModule } from '@angular/router';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { FileTileComponent } from '../../../components/file-tile/file-tile.component';
 import { IAgentStep, AgentStepType, AgentStatus } from '../../../data/models/message.model';
 import { IFileRef } from '../../../data/models/file.model';
 import { stepFiles } from '../answer-files/answer-files.component';
 import { AuthService } from '../../../auth/auth.service';
 import { ChatStateService } from '../../../services/chat-state.service';
-import { elicitationOf } from './elicitation-card/elicitation-card.component';
+import { ElicitationCardComponent, elicitationOf } from './elicitation-card/elicitation-card.component';
 
 // Id prefix of the step that shows the oldest messages being summarized (backend/api/messages.py)
 const SUMMARY_STEP_PREFIX = 'summary-';
@@ -18,6 +25,14 @@ const MCP_STEP_TITLES: Array<[string, string]> = [
   ['MCP server unavailable', 'message.steps.mcpUnavailable'],
   ['Sign-in needed', 'message.steps.mcpSignIn']
 ];
+
+/** The steps of a story's builder (backend/services/tools/story_tools.py), whose page is in the user's language. */
+const STORY_STEP_TITLES: Record<string, string> = {
+  'Read the story': 'read', 'Write scenes': 'write', 'Edit a scene': 'edit', 'Change the story': 'change', 'Make the voices': 'voice'
+};
+
+/** Before a tool's title in the step of its result (backend/llm/agent_loop.py). */
+const RESULT_PREFIX = 'Result: ';
 
 /** The link of such a step (constants: the template compares them between checks). */
 export interface McpStepLink {
@@ -34,7 +49,11 @@ const MCP_OPEN_LINK: McpStepLink = { label: 'message.steps.openMcp', icon: 'exte
   selector: 'app-agent-steps',
   templateUrl: './agent-steps.component.html',
   styleUrls: ['./agent-steps.component.scss'],
-  standalone: false
+  standalone: true,
+  imports: [
+    CommonModule, ElicitationCardComponent, FileTileComponent, MatExpansionModule, MatIconModule, MatProgressSpinnerModule,
+    MatTooltipModule, RouterModule, TranslateModule
+  ]
 })
 export class AgentStepsComponent {
   @Input() steps: IAgentStep[] = [];
@@ -223,12 +242,18 @@ export class AgentStepsComponent {
     return null;
   }
 
-  /** The step's title; the ones about MCP servers in the user's language. */
+  /** The step's title; the ones about MCP servers and of a story's builder in the user's language. */
   stepTitle(step: IAgentStep): string {
     if (elicitationOf(step) && step.title.startsWith(QUESTION_TITLE)) {
       return this.translate.instant('message.steps.question') + step.title.slice(QUESTION_TITLE.length);
     }
-    if (step.metadata?.['mcpServer'] == null) return step.title;
+    if (step.metadata?.['mcpServer'] == null) {
+      const result = step.title.startsWith(RESULT_PREFIX);
+      const story = STORY_STEP_TITLES[result ? step.title.slice(RESULT_PREFIX.length) : step.title];
+      if (!story) return step.title;
+      const title = this.translate.instant(`story.builder.steps.${story}`);
+      return result ? this.translate.instant('story.builder.steps.result', { title }) : title;
+    }
     for (const [english, key] of MCP_STEP_TITLES) {
       if (step.title.startsWith(english)) return this.translate.instant(key) + step.title.slice(english.length);
     }

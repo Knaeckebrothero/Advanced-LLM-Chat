@@ -1,3 +1,5 @@
+import { IConversationSelection } from './catalog.model';
+
 /** A chat retold as an audio play, scene by scene (docs/stories.md, backend/api/stories.py). */
 
 /** A line of a scene's script; the text with its audio tags: "[teasing] Come in." */
@@ -89,4 +91,10 @@ export interface IStorySource {
   byUser: boolean;
   text: string;
   whole: boolean;
+}
+
+/** The chat with the story's builder, a conversation of its own with its model and agent (null: none). */
+export interface IStoryBuilder extends IConversationSelection {
+  conversationId: string;
+  name: string;
 }

@@ -36,45 +36,6 @@
   }
 }
 
-// The left edge, dragged to change the width: a line shows on hover, while dragging and with the focus
-.side-panel__resize {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -5px;
-  z-index: 4;
-  width: 10px;
-  cursor: col-resize;
-  touch-action: none;
-
-  &::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 4px;
-    width: 2px;
-    background: transparent;
-    transition: background-color 0.15s ease;
-  }
-
-  &:hover::after,
-  &.is-resizing::after,
-  &:focus-visible::after {
-    background: var(--theme-primary);
-  }
-
-  &:focus-visible {
-    outline: none;
-  }
-}
-
-@media (max-width: 768px) {
-  .side-panel__resize {
-    display: none;
-  }
-}
-
 .side-panel {
   display: flex;
   flex-direction: column;
