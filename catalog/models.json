@@ -251,6 +251,7 @@
       "api": "responses",
       "supports_tools": true,
       "supports_vision": true,
+      "supports_audio": true,
       "reasoning": "always",
       "reasoning_effort": "xhigh",
       "context_window": 524288,

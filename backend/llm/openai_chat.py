@@ -19,6 +19,7 @@ from .common import (
     STOP_MAX_TOKENS,
     STOP_REFUSAL,
     STOP_TOOL_CALLS,
+    UNHEARD,
     ModelTurn,
     ThinkTagParser,
     ToolCall,
@@ -87,13 +88,18 @@ def _split_tool_content(content: list) -> tuple[str, list[dict]]:
     """
     The text and the image parts of a tool result with images. The images keep where they come
     from (images.py), so that each gets its caption where they are sent (prepare_messages()).
+    Audio can't be a tool's result in this API, so a note says that it is missing.
     """
     parts = [
         part if part.get("type") == "image_url" else sendable_part(part)
         for part in content
         if isinstance(part, dict)
     ]
-    texts = [part.get("text", "") for part in parts if part.get("type") == "text"]
+    texts = [
+        UNHEARD if part.get("type") == "input_audio" else part.get("text", "")
+        for part in parts
+        if part.get("type") in ("text", "input_audio")
+    ]
     images = [part for part in parts if part.get("type") == "image_url"]
     return "\n".join(text for text in texts if text), images
 

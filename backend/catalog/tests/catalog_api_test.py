@@ -39,6 +39,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import httpx  # noqa: E402
+from sqlalchemy import text as sql  # noqa: E402
 
 from backend.catalog import catalog_file  # noqa: E402
 from backend.config import POSTGRES_DB  # noqa: E402
@@ -505,6 +506,7 @@ def run_models(c, admin, user, guest, main, env, disabled):
                 "outputPricePerMtok": 0.55,
                 "cachedInputPricePerMtok": 0.005,
                 "supportsVision": True,
+                "supportsAudio": True,
             },
         ),
         (
@@ -568,6 +570,11 @@ def run_models(c, admin, user, guest, main, env, disabled):
         and created["Alpha Model"]["scaleUploads"] is True,
         "images per request and scaled uploads: as sent, else no limit and scaled",
         str(created["Beta Model"]),
+    )
+    c.check(
+        guest_model["supportsAudio"] is True
+        and created["Alpha Model"]["supportsAudio"] is False,
+        "a model understands audio only if somebody said so",
     )
     r = admin.post(
         "/api/admin/models", json=model_body(main["id"], "No Images Model", maxImages=0)
@@ -646,6 +653,7 @@ def run_models(c, admin, user, guest, main, env, disabled):
             "privacyTier",
             "supportsTools",
             "supportsVision",
+            "supportsAudio",
             "reasoning",
             "contextWindow",
             "inputPricePerMtok",
@@ -1801,7 +1809,8 @@ def run_import_export(c, admin, main):
         "seeding the export changes nothing",
     )
 
-    # Seeding fills in a cached price and images per request an existing model lacks, and keeps what it has
+    # Seeding fills in a cached price, images per request and whether it understands audio for an existing
+    # model that lacks them, and keeps what it has. A model from before the switch has none
     alpha_entry = next(
         m for m in first["models"] if m["display_name"] == f"{PREFIX} Alpha Model"
     )
@@ -1810,6 +1819,13 @@ def run_import_export(c, admin, main):
         and alpha_entry["max_images"] is None,
         "Alpha Model starts without a cached price and images per request",
     )
+    with db.connection() as connection:
+        connection.execute(
+            sql(
+                "UPDATE llm_models SET supports_audio = NULL WHERE display_name = :name"
+            ),
+            {"name": alpha_entry["display_name"]},
+        )
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "prices.json"
         path.write_text(
@@ -1821,6 +1837,7 @@ def run_import_export(c, admin, main):
                             **alpha_entry,
                             "cached_input_price_per_mtok": 0.25,
                             "max_images": 20,
+                            "supports_audio": True,
                             "scale_uploads": False,
                             "description": "from the file",
                         }
@@ -1839,6 +1856,7 @@ def run_import_export(c, admin, main):
                             **alpha_entry,
                             "cached_input_price_per_mtok": 0.5,
                             "max_images": 8,
+                            "supports_audio": False,
                         }
                     ],
                 }
@@ -1860,7 +1878,8 @@ def run_import_export(c, admin, main):
         again.models.updated == 0
         and again.models.kept == 1
         and alpha_now["cachedInputPricePerMtok"] == 0.25
-        and alpha_now["maxImages"] == 20,
+        and alpha_now["maxImages"] == 20
+        and alpha_now["supportsAudio"] is True,
         "seeding keeps a cached price and images per request the model has",
         f"{again} {alpha_now['cachedInputPricePerMtok']} {alpha_now['maxImages']}",
     )
@@ -1872,7 +1891,11 @@ def run_import_export(c, admin, main):
     )
     admin.put(
         f"/api/admin/models/{alpha_now['id']}",
-        json={"cachedInputPricePerMtok": None, "maxImages": None},
+        json={
+            "cachedInputPricePerMtok": None,
+            "maxImages": None,
+            "supportsAudio": False,
+        },
     )
 
     r = admin.post(

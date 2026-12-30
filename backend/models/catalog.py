@@ -94,6 +94,7 @@ class ModelBase(BaseModel):
     api: ModelApi = "chat_completions"  # Only for OpenAI-compatible providers
     supportsTools: bool = True
     supportsVision: bool = False
+    supportsAudio: bool = False  # Understands recordings
     reasoning: ReasoningMode = "none"
     reasoningPassback: bool = False
     contextWindow: Optional[int] = None
@@ -135,6 +136,7 @@ class ModelUpdate(BaseModel):
     api: Optional[ModelApi] = None
     supportsTools: Optional[bool] = None
     supportsVision: Optional[bool] = None
+    supportsAudio: Optional[bool] = None
     reasoning: Optional[ReasoningMode] = None
     reasoningPassback: Optional[bool] = None
     contextWindow: Optional[int] = None
@@ -173,6 +175,7 @@ class PublicModel(BaseModel):
     privacyTier: PrivacyTier  # Effective tier
     supportsTools: bool
     supportsVision: bool
+    supportsAudio: bool
     reasoning: ReasoningMode
     contextWindow: Optional[int] = None
     inputPricePerMtok: Optional[float] = None

@@ -93,6 +93,7 @@ export interface IModelBase {
   api?: ModelApi;  // Only for OpenAI-compatible providers; left out: Chat Completions
   supportsTools: boolean;
   supportsVision: boolean;
+  supportsAudio?: boolean;  // It understands recordings; left out: no
   reasoning: ReasoningMode;
   reasoningPassback: boolean;
   contextWindow?: number | null;
@@ -135,6 +136,7 @@ export interface IPublicModel {
   privacyTier: PrivacyTier;  // Effective tier
   supportsTools: boolean;
   supportsVision: boolean;
+  supportsAudio?: boolean;  // It understands recordings; left out: no
   reasoning: ReasoningMode;
   contextWindow?: number | null;
   inputPricePerMtok?: number | null;

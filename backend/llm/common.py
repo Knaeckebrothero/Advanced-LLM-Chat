@@ -33,6 +33,11 @@ STOP_TOOL_CALLS = "tool_calls"
 STOP_MAX_TOKENS = "max_tokens"
 STOP_REFUSAL = "refusal"
 
+# Stands in for audio an API can't be given, so that the model doesn't make up what it would have heard
+UNHEARD = (
+    "[There was a recording here. It can't be sent to this model, so it was not heard.]"
+)
+
 
 @dataclass
 class ToolCall:

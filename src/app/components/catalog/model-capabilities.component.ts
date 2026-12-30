@@ -4,7 +4,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule } from '@ngx-translate/core';
 import { ReasoningMode } from '../../data/models/catalog.model';
 
-/** Small icons for what a model can do: tools, image input, thinking. */
+/** Small icons for what a model can do: tools, image input, listening, thinking. */
 @Component({
   selector: 'app-model-capabilities',
   standalone: true,
@@ -20,6 +20,12 @@ import { ReasoningMode } from '../../data/models/catalog.model';
     @if (supportsVision) {
       <mat-icon [matTooltip]="'catalog.capability.vision' | translate"
                 [attr.aria-label]="'catalog.capability.vision' | translate" role="img">image</mat-icon>
+    } @else if (slots) {
+      <span class="slot" aria-hidden="true"></span>
+    }
+    @if (supportsAudio) {
+      <mat-icon [matTooltip]="'catalog.capability.audio' | translate"
+                [attr.aria-label]="'catalog.capability.audio' | translate" role="img">hearing</mat-icon>
     } @else if (slots) {
       <span class="slot" aria-hidden="true"></span>
     }
@@ -54,6 +60,7 @@ import { ReasoningMode } from '../../data/models/catalog.model';
 export class ModelCapabilitiesComponent {
   @Input() supportsTools = false;
   @Input() supportsVision = false;
+  @Input() supportsAudio = false;
   @Input() reasoning: ReasoningMode | null | undefined = 'none';
   /** Keep an empty slot for each missing capability, so the icons line up in a list. */
   @Input() slots = false;

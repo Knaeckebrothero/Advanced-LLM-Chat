@@ -201,6 +201,7 @@ def build_model_config(model: dict, provider: dict) -> ModelConfig:
         else API_CHAT_COMPLETIONS,
         supports_tools=_bool(model.get("supports_tools"), True),
         supports_vision=_bool(model.get("supports_vision"), False),
+        supports_audio=_bool(model.get("supports_audio"), False),
         reasoning=model.get("reasoning") or "none",
         reasoning_passback=_bool(model.get("reasoning_passback"), False),
         context_window=model.get("context_window"),

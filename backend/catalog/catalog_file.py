@@ -121,6 +121,7 @@ MODEL_EXPORT_COLUMNS = [
     "api",
     "supports_tools",
     "supports_vision",
+    "supports_audio",
     "reasoning",
     "reasoning_passback",
     "context_window",
@@ -398,14 +399,16 @@ def _import_model(entry: dict, label: str, errors: list, *, create_only: bool) -
 # models from before the column would otherwise never get one
 FILLED_COLUMNS = {
     "cached_input_price_per_mtok": "cachedInputPricePerMtok",  # 2026-11-13
-    "max_images": "maxImages",
-}  # 2026-12-20
+    "max_images": "maxImages",  # 2026-12-20
+    "supports_audio": "supportsAudio",  # 2026-12-30
+}
 
 
 def _fill_new_columns(existing: dict, fields: dict, label: str) -> str:
     """
-    Seeding a model that exists: it stays as it is, except that it takes the file's cached price
-    and images per request when it has none (FILLED_COLUMNS). A value set in the app is kept.
+    Seeding a model that exists: it stays as it is, except that it takes the file's cached price,
+    images per request and whether it understands audio when it has none (FILLED_COLUMNS). A value
+    set in the app is kept.
 
     Returns:
         "updated" when a value was filled in, else "kept".

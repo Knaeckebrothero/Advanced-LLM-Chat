@@ -391,6 +391,7 @@ llm_models = Table(
     ),  # 'chat_completions' | 'responses' (backend/llm/openai_responses.py)
     Column("supports_tools", Boolean, server_default="true"),
     Column("supports_vision", Boolean, server_default="false"),
+    Column("supports_audio", Boolean),  # Understands recordings, NULL = nobody has said
     Column("reasoning", Text, server_default="none"),  # 'none' | 'optional' | 'always'
     Column(
         "reasoning_passback", Boolean, server_default="false"
@@ -601,6 +602,7 @@ story_takes = Table(
     Column("starts", JSONB),  # {"0": seconds}, by the line's place in the text
     Column("request_id", Text),
     Column("found", JSONB),  # What is odd about the audio, see voices._odd()
+    Column("heard", JSONB),  # What a model heard in it, see story/listen.py
     Column("made_at", DateTime, server_default=func.now()),
 )
 
