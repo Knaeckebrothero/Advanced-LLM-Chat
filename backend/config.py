@@ -1,6 +1,7 @@
 """
 Configuration constants and settings for the backend application.
 """
+
 import os
 from dotenv import load_dotenv, find_dotenv
 
@@ -12,43 +13,49 @@ load_dotenv(find_dotenv())
 # CORS configuration
 # Can be set via CORS_ORIGINS env var as comma-separated list
 # Example: CORS_ORIGINS=http://10.18.2.105:8200,https://example.com
-_cors_env = os.getenv('CORS_ORIGINS', '')
-CORS_ORIGINS = [
-    origin.strip() for origin in _cors_env.split(',') if origin.strip()
-] if _cors_env else [
-    "http://localhost:4200",  # Angular default
-    "http://localhost:8080",  # Common dev port
-    "https://localhost:4200",
-    "https://localhost:8080",
-]
+_cors_env = os.getenv("CORS_ORIGINS", "")
+CORS_ORIGINS = (
+    [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
+    if _cors_env
+    else [
+        "http://localhost:4200",  # Angular default
+        "http://localhost:8080",  # Common dev port
+        "https://localhost:4200",
+        "https://localhost:8080",
+    ]
+)
 
 # PostgreSQL configuration
-POSTGRES_HOST = os.getenv('POSTGRES_HOST', 'localhost')
-POSTGRES_PORT = int(os.getenv('POSTGRES_PORT', '5432'))
-POSTGRES_DB = os.getenv('POSTGRES_DB', 'llm_chat')
-POSTGRES_USER = os.getenv('POSTGRES_USER', 'llm_chat')
-POSTGRES_PASSWORD = os.getenv('POSTGRES_PASSWORD', '')
-POSTGRES_MIN_CONNECTIONS = int(os.getenv('POSTGRES_MIN_CONNECTIONS', '1'))
-POSTGRES_MAX_CONNECTIONS = int(os.getenv('POSTGRES_MAX_CONNECTIONS', '10'))
+POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
+POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
+POSTGRES_DB = os.getenv("POSTGRES_DB", "llm_chat")
+POSTGRES_USER = os.getenv("POSTGRES_USER", "llm_chat")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "")
+POSTGRES_MIN_CONNECTIONS = int(os.getenv("POSTGRES_MIN_CONNECTIONS", "1"))
+POSTGRES_MAX_CONNECTIONS = int(os.getenv("POSTGRES_MAX_CONNECTIONS", "10"))
 
 # Database URL (can override individual settings)
-DATABASE_URL = os.getenv('DATABASE_URL', None)
+DATABASE_URL = os.getenv("DATABASE_URL", None)
 
 # Neo4j Knowledge Graph configuration (optional)
 # When enabled, the agent gets read-only tools to inspect, search and query the graph
-NEO4J_ENABLED = os.getenv('NEO4J_ENABLED', 'false').lower() == 'true'
-NEO4J_URI = os.getenv('NEO4J_URI', 'bolt://localhost:7687')
-NEO4J_USER = os.getenv('NEO4J_USER', 'neo4j')
-NEO4J_PASSWORD = os.getenv('NEO4J_PASSWORD', 'llm_chat_neo4j_dev')
+NEO4J_ENABLED = os.getenv("NEO4J_ENABLED", "false").lower() == "true"
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "llm_chat_neo4j_dev")
 # Optional Cypher file that app_init uses to seed an empty graph
-NEO4J_SEED_FILE = os.getenv('NEO4J_SEED_FILE')
+NEO4J_SEED_FILE = os.getenv("NEO4J_SEED_FILE")
 # Maximum number of rows a graph tool returns to the agent
-NEO4J_MAX_RESULTS = int(os.getenv('NEO4J_MAX_RESULTS', '25'))
+NEO4J_MAX_RESULTS = int(os.getenv("NEO4J_MAX_RESULTS", "25"))
 
 # SSL/TLS configuration
 USE_DEV_CERTS = os.getenv("USE_DEV_CERTS") == "True"
-SSL_CERTFILE = os.getenv("SSL_CERTFILE")  # Path to certificate file (overrides USE_DEV_CERTS)
-SSL_KEYFILE = os.getenv("SSL_KEYFILE")    # Path to private key file (overrides USE_DEV_CERTS)
+SSL_CERTFILE = os.getenv(
+    "SSL_CERTFILE"
+)  # Path to certificate file (overrides USE_DEV_CERTS)
+SSL_KEYFILE = os.getenv(
+    "SSL_KEYFILE"
+)  # Path to private key file (overrides USE_DEV_CERTS)
 
 # Server configuration
 HOST = os.getenv("HOST", "localhost")
@@ -69,7 +76,9 @@ MODEL_RECEIVE_IMAGES = os.getenv("MODEL_RECEIVE_IMAGES", "false").lower() == "tr
 # PDF page images for LLM (vision-capable models only)
 # Set to 'true' to send PDF page images along with extracted text
 # Set to 'false' to send extracted text only
-MODEL_RECEIVE_IMAGES_PDF = os.getenv("MODEL_RECEIVE_IMAGES_PDF", "false").lower() == "true"
+MODEL_RECEIVE_IMAGES_PDF = (
+    os.getenv("MODEL_RECEIVE_IMAGES_PDF", "false").lower() == "true"
+)
 
 # Files directory for uploaded files
 FILES_DIR = os.getenv("FILES_DIR", "./files")
@@ -79,16 +88,22 @@ FILES_DIR = os.getenv("FILES_DIR", "./files")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 VISION_BASE_URL = os.getenv("VISION_BASE_URL", OPENAI_BASE_URL)
 VISION_MODEL = os.getenv("VISION_MODEL", "gpt-4o-mini")
-VISION_TIMEOUT = float(os.getenv("VISION_TIMEOUT", "120"))  # Timeout for vision requests
+VISION_TIMEOUT = float(
+    os.getenv("VISION_TIMEOUT", "120")
+)  # Timeout for vision requests
 
 # OpenAI Audio/Whisper Configuration
 # WHISPER_BASE_URL allows deploying Whisper on a separate server/GPU from other models
 WHISPER_BASE_URL = os.getenv("WHISPER_BASE_URL", OPENAI_BASE_URL)
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "whisper-1")
 WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", None)  # Optional: 'en', 'de', etc.
-WHISPER_TIMEOUT = float(os.getenv("WHISPER_TIMEOUT", "120"))  # Timeout for transcription requests
+WHISPER_TIMEOUT = float(
+    os.getenv("WHISPER_TIMEOUT", "120")
+)  # Timeout for transcription requests
 USE_LOCAL_WHISPER = os.getenv("USE_LOCAL_WHISPER", "false").lower() == "true"
-LOCAL_WHISPER_MODEL = os.getenv("LOCAL_WHISPER_MODEL", "base")  # tiny, base, small, medium, large
+LOCAL_WHISPER_MODEL = os.getenv(
+    "LOCAL_WHISPER_MODEL", "base"
+)  # tiny, base, small, medium, large
 # Whether a transcription the API could not do (it failed, or no key is set) is done by the local
 # model, which is loaded into the server's memory and slow on a CPU. 'false': it just fails.
 # USE_LOCAL_WHISPER=true uses the local model either way
@@ -148,14 +163,20 @@ MEMORY_TIME_ZONE = os.getenv("MEMORY_TIME_ZONE", "UTC")
 # while the conversation goes on, so the provider's prompt cache keeps working; changes reach the model
 # as a note. After a pause of MEMORY_SNAPSHOT_REFRESH_MINUTES without an answer, when the cache is gone
 # anyway, the prompt takes the memory as it is now.
-MEMORY_SNAPSHOT_REFRESH_MINUTES = float(os.getenv("MEMORY_SNAPSHOT_REFRESH_MINUTES", "30"))
+MEMORY_SNAPSHOT_REFRESH_MINUTES = float(
+    os.getenv("MEMORY_SNAPSHOT_REFRESH_MINUTES", "30")
+)
 
 # Family mode: conversations, agents, notes and lines tagged #hidden can be hidden; a device in family mode
 # (the X-Family-Mode header) doesn't show them, and the agents that answer it leave them out. Off: none of it.
 FAMILY_MODE_ENABLED = os.getenv("FAMILY_MODE_ENABLED", "true").lower() == "true"
 # How a device turns family mode off and on: "settings" (a switch in the settings) or "logo" (five quick
 # taps on the sidebar's logo, nothing in the settings)
-FAMILY_MODE_SWITCH = "logo" if os.getenv("FAMILY_MODE_SWITCH", "settings").strip().lower() == "logo" else "settings"
+FAMILY_MODE_SWITCH = (
+    "logo"
+    if os.getenv("FAMILY_MODE_SWITCH", "settings").strip().lower() == "logo"
+    else "settings"
+)
 # What agents with the tool group auto_hide hide on their own, in words: the users' starting text, which
 # each can change in the settings. Empty (the default): agents hide nothing on their own.
 AUTO_HIDE_DEFINITION = os.getenv("AUTO_HIDE_DEFINITION", "").strip()
@@ -168,7 +189,9 @@ AUTO_HIDE_DEFINITION = os.getenv("AUTO_HIDE_DEFINITION", "").strip()
 # Logging configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_FILE_LEVEL = os.getenv("LOG_FILE_LEVEL", "DEBUG").upper()
-LOG_FORMAT = os.getenv("LOG_FORMAT", "%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+LOG_FORMAT = os.getenv(
+    "LOG_FORMAT", "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
 LOG_DATE_FORMAT = os.getenv("LOG_DATE_FORMAT", "%Y-%m-%d %H:%M:%S")
 LOG_DIRECTORY = os.getenv("LOG_DIRECTORY", os.path.join(FILESYSTEM_PATH, "logs"))
 LOG_FILE = os.getenv("LOG_FILE", "application.log")
@@ -183,7 +206,9 @@ MODEL_CATALOG_FILE = os.getenv("MODEL_CATALOG_FILE", "catalog/models.json")
 # Users who may manage the catalog (comma-separated emails). With AUTH_MODE=oidc they
 # count only if the provider says the email is verified; OIDC_ADMIN_ROLE is the usual way there.
 ADMIN_EMAILS = {
-    email.strip().lower() for email in os.getenv("ADMIN_EMAILS", "").split(",") if email.strip()
+    email.strip().lower()
+    for email in os.getenv("ADMIN_EMAILS", "").split(",")
+    if email.strip()
 }
 
 # Authentication (docs/authentication.md). Guests can always chat; AUTH_MODE decides how
@@ -202,12 +227,18 @@ GUEST_MAX_HOURS = int(os.getenv("GUEST_MAX_HOURS", "24"))
 # counted request. Signed-in users are not limited.
 GUEST_LIMIT_HOURS = float(os.getenv("GUEST_LIMIT_HOURS", "3"))
 GUEST_LIMITS = {
-    "answers": int(os.getenv("GUEST_MAX_ANSWERS", "5")),    # Answers of a model, summaries included
-    "logins": int(os.getenv("GUEST_MAX_LOGINS", "30")),     # Guest sessions started
-    "titles": int(os.getenv("GUEST_MAX_TITLES", "10")),     # Conversation titles a model writes
-    "speech": int(os.getenv("GUEST_MAX_SPEECH", "10")),     # Messages read aloud
-    "uploads": int(os.getenv("GUEST_MAX_UPLOADS", "10")),   # Uploaded files
-    "writes": int(os.getenv("GUEST_MAX_WRITES", "200")),    # Conversations and messages stored or changed
+    "answers": int(
+        os.getenv("GUEST_MAX_ANSWERS", "5")
+    ),  # Answers of a model, summaries included
+    "logins": int(os.getenv("GUEST_MAX_LOGINS", "30")),  # Guest sessions started
+    "titles": int(
+        os.getenv("GUEST_MAX_TITLES", "10")
+    ),  # Conversation titles a model writes
+    "speech": int(os.getenv("GUEST_MAX_SPEECH", "10")),  # Messages read aloud
+    "uploads": int(os.getenv("GUEST_MAX_UPLOADS", "10")),  # Uploaded files
+    "writes": int(
+        os.getenv("GUEST_MAX_WRITES", "200")
+    ),  # Conversations and messages stored or changed
 }
 # The largest conversation or message a guest can store, in KB (the request's body)
 GUEST_MAX_REQUEST_KB = int(os.getenv("GUEST_MAX_REQUEST_KB", "256"))
@@ -224,7 +255,8 @@ OIDC_ISSUER = os.getenv("OIDC_ISSUER", "").strip().rstrip("/")
 # Where the backend reads the provider's metadata; set it when the backend reaches the
 # provider under another address than the browser (the bundled Keycloak in docker compose)
 OIDC_DISCOVERY_URL = os.getenv("OIDC_DISCOVERY_URL", "").strip() or (
-    f"{OIDC_ISSUER}/.well-known/openid-configuration" if OIDC_ISSUER else "")
+    f"{OIDC_ISSUER}/.well-known/openid-configuration" if OIDC_ISSUER else ""
+)
 OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "").strip()
 OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "").strip()
 OIDC_SCOPES = os.getenv("OIDC_SCOPES", "openid profile email").strip()
@@ -238,9 +270,13 @@ OIDC_DISPLAY_NAME = os.getenv("OIDC_DISPLAY_NAME", "").strip() or "Keycloak"
 # OIDC_REDIRECT_URI it's API_URL (the backend address the frontend uses) or the request's address
 _api_url = os.getenv("API_URL", "").strip().rstrip("/")
 OIDC_REDIRECT_URI = os.getenv("OIDC_REDIRECT_URI", "").strip() or (
-    f"{_api_url}/api/auth/oidc/callback" if _api_url else "")
+    f"{_api_url}/api/auth/oidc/callback" if _api_url else ""
+)
 # The frontend's address, where a login or logout ends
-FRONTEND_URL = (os.getenv("FRONTEND_URL", "").strip() or (CORS_ORIGINS[0] if _cors_env else "https://localhost:4200")).rstrip("/")
+FRONTEND_URL = (
+    os.getenv("FRONTEND_URL", "").strip()
+    or (CORS_ORIGINS[0] if _cors_env else "https://localhost:4200")
+).rstrip("/")
 
 # Agent loop
 # Maximum number of model calls per answer (each tool round counts as one)
@@ -262,12 +298,19 @@ MCP_ALLOW_PRIVATE_URLS = os.getenv("MCP_ALLOW_PRIVATE_URLS", "false").lower() ==
 # Where OAuth providers send the browser back after an MCP sign-in; without it API_URL's callback
 # or the request's address
 MCP_OAUTH_REDIRECT_URI = os.getenv("MCP_OAUTH_REDIRECT_URI", "").strip() or (
-    f"{_api_url}/api/mcp/oauth/callback" if _api_url else "")
+    f"{_api_url}/api/mcp/oauth/callback" if _api_url else ""
+)
 # The client name shown on a provider's consent page (dynamic client registration)
 MCP_OAUTH_CLIENT_NAME = os.getenv("MCP_OAUTH_CLIENT_NAME", "").strip() or "LLM Chat"
-MCP_CONNECT_TIMEOUT = float(os.getenv("MCP_CONNECT_TIMEOUT", "20"))  # Connect and list the tools
+MCP_CONNECT_TIMEOUT = float(
+    os.getenv("MCP_CONNECT_TIMEOUT", "20")
+)  # Connect and list the tools
 MCP_TOOL_TIMEOUT = float(os.getenv("MCP_TOOL_TIMEOUT", "120"))  # One tool call
-MCP_IDLE_TIMEOUT = float(os.getenv("MCP_IDLE_TIMEOUT", "300"))  # An unused connection is closed
+MCP_IDLE_TIMEOUT = float(
+    os.getenv("MCP_IDLE_TIMEOUT", "300")
+)  # An unused connection is closed
 # How long a server's question to the user (elicitation) waits for an answer before it is cancelled
 MCP_ELICITATION_TIMEOUT = float(os.getenv("MCP_ELICITATION_TIMEOUT", "300"))
-MCP_MAX_RESULT_CHARS = int(os.getenv("MCP_MAX_RESULT_CHARS", "50000"))  # Longer tool results are cut
+MCP_MAX_RESULT_CHARS = int(
+    os.getenv("MCP_MAX_RESULT_CHARS", "50000")
+)  # Longer tool results are cut

@@ -6,11 +6,7 @@ These are plain functions; their schemas, step titles and registration live in
 backend/llm/tools.py.
 """
 
-from .neo4j_tools import (
-    get_graph_schema,
-    search_graph,
-    query_graph
-)
+from .neo4j_tools import get_graph_schema, search_graph, query_graph
 from .file_tools import list_files, read_file
 from .web_search_tools import web_search, is_web_search_available
 
@@ -21,5 +17,5 @@ __all__ = [
     "list_files",
     "read_file",
     "web_search",
-    "is_web_search_available"
+    "is_web_search_available",
 ]

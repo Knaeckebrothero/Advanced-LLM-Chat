@@ -7,6 +7,7 @@ the provider, /api/auth/oidc/callback swaps the code for tokens, checks them and
 the user in with the same session cookie as every other login (backend/api/auth.py).
 Settings and the Keycloak setup: docs/authentication.md.
 """
+
 import base64
 import binascii
 import hashlib
@@ -21,9 +22,18 @@ from urllib.parse import quote_plus, urlencode
 import httpx
 import jwt
 
-from backend.config import (ADMIN_EMAILS, AUTH_MODE, FRONTEND_URL, OIDC_ADMIN_ROLE, OIDC_CLIENT_ID,
-                            OIDC_CLIENT_SECRET, OIDC_DISCOVERY_URL, OIDC_ISSUER, OIDC_REQUIRED_ROLE,
-                            OIDC_SCOPES)
+from backend.config import (
+    ADMIN_EMAILS,
+    AUTH_MODE,
+    FRONTEND_URL,
+    OIDC_ADMIN_ROLE,
+    OIDC_CLIENT_ID,
+    OIDC_CLIENT_SECRET,
+    OIDC_DISCOVERY_URL,
+    OIDC_ISSUER,
+    OIDC_REQUIRED_ROLE,
+    OIDC_SCOPES,
+)
 from backend.database import db
 
 log = logging.getLogger(__name__)
@@ -31,7 +41,17 @@ log = logging.getLogger(__name__)
 # How long the provider's metadata and signing keys are kept before they're read again
 METADATA_MAX_AGE = 3600
 # Signature algorithms accepted for tokens (never "none" or the HMAC ones)
-ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
+ALGORITHMS = [
+    "RS256",
+    "RS384",
+    "RS512",
+    "PS256",
+    "PS384",
+    "PS512",
+    "ES256",
+    "ES384",
+    "ES512",
+]
 # Allowed clock difference between the backend and the provider, in seconds
 LEEWAY = 60
 # Timeout of the backend's requests to the provider, in seconds
@@ -56,6 +76,7 @@ class LoginRefused(Exception):
 @dataclass
 class OidcLogin:
     """A finished login: who the user is, their roles, and the ID token for logging out."""
+
     sub: str
     email: Optional[str]
     email_verified: bool
@@ -73,8 +94,15 @@ def check_config() -> None:
     if AUTH_MODE not in ("oidc", "mock", "none"):
         raise ValueError(f"AUTH_MODE must be oidc, mock or none, not {AUTH_MODE!r}")
     if AUTH_MODE == "oidc":
-        missing = [name for name, value in (("OIDC_ISSUER", OIDC_ISSUER), ("OIDC_CLIENT_ID", OIDC_CLIENT_ID),
-                                            ("OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET)) if not value]
+        missing = [
+            name
+            for name, value in (
+                ("OIDC_ISSUER", OIDC_ISSUER),
+                ("OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+                ("OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+            )
+            if not value
+        ]
         if missing:
             raise ValueError(f"AUTH_MODE=oidc needs {', '.join(missing)}")
 
@@ -94,7 +122,9 @@ async def metadata() -> dict:
         response.raise_for_status()
         data = response.json()
     if str(data.get("issuer", "")).rstrip("/") != OIDC_ISSUER:
-        raise ValueError(f"The provider's issuer is {data.get('issuer')!r}, OIDC_ISSUER is {OIDC_ISSUER!r}")
+        raise ValueError(
+            f"The provider's issuer is {data.get('issuer')!r}, OIDC_ISSUER is {OIDC_ISSUER!r}"
+        )
     _metadata, _metadata_at = data, time.monotonic()
     return data
 
@@ -138,20 +168,37 @@ async def _verify(token: str, audience: Optional[str]) -> dict:
     options = {"require": ["exp", "iat", "iss", "sub"]}
     if audience is None:
         options["verify_aud"] = False
-    return jwt.decode(token, key=key, algorithms=ALGORITHMS, audience=audience, issuer=meta["issuer"],
-                      leeway=LEEWAY, options=options)
+    return jwt.decode(
+        token,
+        key=key,
+        algorithms=ALGORITHMS,
+        audience=audience,
+        issuer=meta["issuer"],
+        leeway=LEEWAY,
+        options=options,
+    )
 
 
 def _strings(value) -> list[str]:
-    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+    return (
+        [item for item in value if isinstance(item, str)]
+        if isinstance(value, list)
+        else []
+    )
 
 
 def _roles(claims: dict) -> set[str]:
     """Keycloak's realm and client roles, and the roles and groups claims other providers use."""
     realm_access = claims.get("realm_access")
     client_access = claims.get("resource_access")
-    client_access = client_access.get(OIDC_CLIENT_ID) if isinstance(client_access, dict) else None
-    roles = set(_strings(realm_access.get("roles"))) if isinstance(realm_access, dict) else set()
+    client_access = (
+        client_access.get(OIDC_CLIENT_ID) if isinstance(client_access, dict) else None
+    )
+    roles = (
+        set(_strings(realm_access.get("roles")))
+        if isinstance(realm_access, dict)
+        else set()
+    )
     if isinstance(client_access, dict):
         roles |= set(_strings(client_access.get("roles")))
     for name in ("roles", "groups"):
@@ -162,7 +209,11 @@ def _roles(claims: dict) -> set[str]:
 
 
 def _pkce_challenge(verifier: str) -> str:
-    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
 
 
 async def authorization_url(redirect_uri: str) -> tuple[str, dict]:
@@ -208,7 +259,9 @@ def decode_pending(value: Optional[str]) -> Optional[dict]:
     except (ValueError, binascii.Error):
         return None
     keys = ("state", "nonce", "verifier", "redirect_uri")
-    if not isinstance(pending, dict) or not all(isinstance(pending.get(key), str) for key in keys):
+    if not isinstance(pending, dict) or not all(
+        isinstance(pending.get(key), str) for key in keys
+    ):
         return None
     return pending
 
@@ -226,14 +279,20 @@ async def finish_login(code: str, pending: dict) -> OidcLogin:
     # client_secret_basic, with the form encoding RFC 6749 asks for
     auth = httpx.BasicAuth(quote_plus(OIDC_CLIENT_ID), quote_plus(OIDC_CLIENT_SECRET))
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        response = await client.post(meta["token_endpoint"], auth=auth, data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": pending["redirect_uri"],
-            "code_verifier": pending["verifier"],
-        })
+        response = await client.post(
+            meta["token_endpoint"],
+            auth=auth,
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": pending["redirect_uri"],
+                "code_verifier": pending["verifier"],
+            },
+        )
     if response.status_code != 200:
-        raise ValueError(f"The provider refused the code: {response.status_code} {response.text[:200]}")
+        raise ValueError(
+            f"The provider refused the code: {response.status_code} {response.text[:200]}"
+        )
     tokens = response.json()
     id_token = tokens.get("id_token")
     if not id_token:
@@ -243,7 +302,11 @@ async def finish_login(code: str, pending: dict) -> OidcLogin:
     if not secrets.compare_digest(str(claims.get("nonce", "")), pending["nonce"]):
         raise ValueError("The ID token's nonce doesn't match the login")
     audiences = claims.get("aud")
-    if isinstance(audiences, list) and len(audiences) > 1 and claims.get("azp") != OIDC_CLIENT_ID:
+    if (
+        isinstance(audiences, list)
+        and len(audiences) > 1
+        and claims.get("azp") != OIDC_CLIENT_ID
+    ):
         raise ValueError("The ID token was issued to another client")
 
     # Keycloak puts the realm and client roles into the access token
@@ -284,7 +347,11 @@ def user_for_login(login: OidcLogin) -> dict:
     if user:
         # Follow name and email changes at the provider (unless another user has the email)
         name = login.name if login.name and login.name != user.get("name") else None
-        email = login.email if login.email and login.email.lower() != user["email"].lower() else None
+        email = (
+            login.email
+            if login.email and login.email.lower() != user["email"].lower()
+            else None
+        )
         if email and db.get_user_by_email(email):
             email = None
         if name or email:
@@ -292,12 +359,24 @@ def user_for_login(login: OidcLogin) -> dict:
         return user
 
     # Users need an email; a provider may not share one
-    email = login.email or f"oidc_{hashlib.sha256(login.sub.encode()).hexdigest()[:16]}@oidc.invalid"
+    email = (
+        login.email
+        or f"oidc_{hashlib.sha256(login.sub.encode()).hexdigest()[:16]}@oidc.invalid"
+    )
     existing = db.get_user_by_email(email)
     if existing:
-        if existing.get("is_guest") or existing.get("oidc_sub") or not login.email_verified:
-            raise LoginRefused("email_in_use", f"User {existing['id']} has the email and can't be linked")
-        log.info(f"Linking user {existing['id']} to its OIDC login by its verified email")
+        if (
+            existing.get("is_guest")
+            or existing.get("oidc_sub")
+            or not login.email_verified
+        ):
+            raise LoginRefused(
+                "email_in_use",
+                f"User {existing['id']} has the email and can't be linked",
+            )
+        log.info(
+            f"Linking user {existing['id']} to its OIDC login by its verified email"
+        )
         return db.link_oidc_user(existing["id"], login.sub)
     return db.create_user(email, login.name or email.split("@")[0], oidc_sub=login.sub)
 
@@ -306,7 +385,11 @@ def grants_admin(login: OidcLogin) -> bool:
     """Whether the login makes the user an admin: OIDC_ADMIN_ROLE, or a verified email in ADMIN_EMAILS."""
     if OIDC_ADMIN_ROLE and OIDC_ADMIN_ROLE in login.roles:
         return True
-    return login.email_verified and bool(login.email) and login.email.lower() in ADMIN_EMAILS
+    return (
+        login.email_verified
+        and bool(login.email)
+        and login.email.lower() in ADMIN_EMAILS
+    )
 
 
 async def logout_url(id_token: Optional[str]) -> Optional[str]:

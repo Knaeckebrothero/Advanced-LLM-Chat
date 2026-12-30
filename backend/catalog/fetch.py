@@ -6,6 +6,7 @@ and AsyncAnthropic for Anthropic. The API key is always passed explicitly, so
 the SDKs never fall back to OPENAI_API_KEY / ANTHROPIC_API_KEY and send those
 to another provider's base URL.
 """
+
 import logging
 from typing import Optional
 
@@ -25,13 +26,18 @@ NO_KEY = "no-key"
 
 # Fields in which providers report the context window, in order of preference
 CONTEXT_WINDOW_FIELDS = (
-    "context_window", "context_length", "context_size", "max_context_length",
-    "max_model_len", "max_input_tokens",
+    "context_window",
+    "context_length",
+    "context_size",
+    "max_context_length",
+    "max_model_len",
+    "max_input_tokens",
 )
 
 
 class ProviderRequestError(CatalogError):
     """The provider's API call failed (HTTP 502)."""
+
     status_code = 502
 
 
@@ -43,7 +49,11 @@ def _context_window(extra: dict) -> Optional[int]:
     if isinstance(top_provider, dict):
         candidates.append(top_provider.get("context_length"))
     for value in candidates:
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value > 0
+        ):
             return int(value)
         if isinstance(value, str) and value.isdigit():
             return int(value)
@@ -56,7 +66,7 @@ def _mask(key: str) -> str:
     if len(key) < 12:
         return "…" + key[-2:] if len(key) >= 8 else "…"
     dash = key.find("-")
-    prefix = key[:dash + 1] if 0 < dash <= 4 else key[:3]
+    prefix = key[: dash + 1] if 0 < dash <= 4 else key[:3]
     return f"{prefix}…{key[-4:]}"
 
 
@@ -74,7 +84,9 @@ def _error_message(error: Exception, api_key: Optional[str]) -> str:
         elif isinstance(inner, str):
             message = inner
         message = message or body.get("message") or body.get("detail")
-    message = str(message or getattr(error, "message", None) or error or error.__class__.__name__)
+    message = str(
+        message or getattr(error, "message", None) or error or error.__class__.__name__
+    )
 
     status_code = getattr(error, "status_code", None)
     if status_code:
@@ -84,7 +96,9 @@ def _error_message(error: Exception, api_key: Optional[str]) -> str:
     return message
 
 
-async def _list_openai_compatible(provider: dict, api_key: Optional[str]) -> list[FetchedModel]:
+async def _list_openai_compatible(
+    provider: dict, api_key: Optional[str]
+) -> list[FetchedModel]:
     """GET {base_url}/models through the OpenAI SDK."""
     from openai import AsyncOpenAI
 
@@ -99,11 +113,13 @@ async def _list_openai_compatible(provider: dict, api_key: Optional[str]) -> lis
         models = []
         async for entry in client.models.list():
             extra = entry.model_extra or {}
-            models.append(FetchedModel(
-                id=entry.id,
-                ownedBy=getattr(entry, "owned_by", None) or extra.get("owned_by"),
-                contextWindow=_context_window(extra),
-            ))
+            models.append(
+                FetchedModel(
+                    id=entry.id,
+                    ownedBy=getattr(entry, "owned_by", None) or extra.get("owned_by"),
+                    contextWindow=_context_window(extra),
+                )
+            )
         return models
     finally:
         await client.close()
@@ -124,11 +140,13 @@ async def _list_anthropic(provider: dict, api_key: Optional[str]) -> list[Fetche
         models = []
         async for entry in client.models.list(limit=100):
             extra = entry.model_extra or {}
-            models.append(FetchedModel(
-                id=entry.id,
-                ownedBy="anthropic",
-                contextWindow=_context_window(extra),
-            ))
+            models.append(
+                FetchedModel(
+                    id=entry.id,
+                    ownedBy="anthropic",
+                    contextWindow=_context_window(extra),
+                )
+            )
         return models
     finally:
         await client.close()
@@ -153,8 +171,10 @@ async def fetch_provider_models(provider_id: int) -> FetchModelsResponse:
         raise CatalogNotFound(f"Provider {provider_id} not found")
 
     api_key = provider_api_key(provider)
-    log.info(f"Fetching models of provider '{provider['name']}' ({provider['kind']}, "
-             f"{provider.get('base_url') or 'SDK default URL'})")
+    log.info(
+        f"Fetching models of provider '{provider['name']}' ({provider['kind']}, "
+        f"{provider.get('base_url') or 'SDK default URL'})"
+    )
     try:
         if provider["kind"] == KIND_ANTHROPIC:
             models = await _list_anthropic(provider, api_key)
@@ -162,12 +182,16 @@ async def fetch_provider_models(provider_id: int) -> FetchModelsResponse:
             models = await _list_openai_compatible(provider, api_key)
     except Exception as e:
         message = _error_message(e, api_key)
-        log.warning(f"Fetching models of provider '{provider['name']}' failed: {message}")
+        log.warning(
+            f"Fetching models of provider '{provider['name']}' failed: {message}"
+        )
         raise ProviderRequestError(f"The provider returned an error: {message}") from e
 
     added = {row["model_id"] for row in db.get_llm_models(provider_id=provider_id)}
     for model in models:
         model.alreadyAdded = model.id in added
     models.sort(key=lambda m: m.id)
-    log.info(f"Provider '{provider['name']}' offers {len(models)} models ({len(added)} in the catalog)")
+    log.info(
+        f"Provider '{provider['name']}' offers {len(models)} models ({len(added)} in the catalog)"
+    )
     return FetchModelsResponse(models=models)

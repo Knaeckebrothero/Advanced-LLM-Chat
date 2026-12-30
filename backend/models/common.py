@@ -1,6 +1,7 @@
 """
 Common models used across the application.
 """
+
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -28,4 +29,5 @@ class ErrorResponse(BaseModel):
                  about the nature of the error.
     :type error: str
     """
+
     error: str

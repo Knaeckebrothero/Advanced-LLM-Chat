@@ -22,6 +22,7 @@ runs (the history, each model call of the agent loop). A provider that refuses a
 "At most N image(s)" or the like teaches the limit for the rest of the process (learn_image_limit()),
 and the agent loop tries once more with it.
 """
+
 import logging
 import math
 import re
@@ -45,10 +46,14 @@ _learned_limits: dict[tuple, int] = {}
 
 # How providers say that a request has too many images; the first group is the limit
 _REFUSALS = (
-    re.compile(r"at most (\d+) images?", re.IGNORECASE),                                   # Arkane, OVH, vLLM
-    re.compile(r"number of images\D{0,40}?(?:maximum|max|limit)\D{0,20}?(\d+)", re.IGNORECASE),  # Mistral
+    re.compile(r"at most (\d+) images?", re.IGNORECASE),  # Arkane, OVH, vLLM
+    re.compile(
+        r"number of images\D{0,40}?(?:maximum|max|limit)\D{0,20}?(\d+)", re.IGNORECASE
+    ),  # Mistral
     re.compile(r"too many images\D{0,80}?(\d+)", re.IGNORECASE),
-    re.compile(r"(?:maximum|max|up to|limit)(?: of| is)?:? (\d+) images?", re.IGNORECASE),
+    re.compile(
+        r"(?:maximum|max|up to|limit)(?: of| is)?:? (\d+) images?", re.IGNORECASE
+    ),
 )
 
 
@@ -97,7 +102,10 @@ def image_caption(info: dict) -> Optional[str]:
     """
     if not info.get("name"):
         return None
-    seen, full = _size(info, "width", "height"), _size(info, "full_width", "full_height")
+    seen, full = (
+        _size(info, "width", "height"),
+        _size(info, "full_width", "full_height"),
+    )
     if seen and full and full != seen:
         size = f", {full[0]}×{full[1]} px, you see it at {seen[0]}×{seen[1]}"
     elif seen and info.get("region"):
@@ -129,7 +137,9 @@ def _image_positions(messages: list[dict]) -> Iterator[tuple[int, int, dict]]:
         content = message.get("content")
         if isinstance(content, list):
             for part_index, part in enumerate(content):
-                if is_image(part) or (isinstance(part, dict) and part.get(LEFT_OUT_KEY)):
+                if is_image(part) or (
+                    isinstance(part, dict) and part.get(LEFT_OUT_KEY)
+                ):
                     yield message_index, part_index, part
 
 
@@ -138,7 +148,9 @@ def count_images(messages: list[dict]) -> int:
     return sum(1 for _, _, part in _image_positions(messages) if is_image(part))
 
 
-def limit_images(messages: list[dict], limit: Optional[int], read_file: bool = False) -> list[dict]:
+def limit_images(
+    messages: list[dict], limit: Optional[int], read_file: bool = False
+) -> list[dict]:
     """
     The messages with at most `limit` images: the oldest become a note naming the file (left_out_note()).
 
@@ -166,13 +178,20 @@ def limit_images(messages: list[dict], limit: Optional[int], read_file: bool = F
     for message_index, part_index, part in positions[:drop]:
         if part.get(LEFT_OUT_KEY):
             continue
-        content = changed.setdefault(message_index, list(messages[message_index]["content"]))
-        content[part_index] = {"type": "text", "text": left_out_note(image_info(part), limit, read_file),
-                               LEFT_OUT_KEY: True}
+        content = changed.setdefault(
+            message_index, list(messages[message_index]["content"])
+        )
+        content[part_index] = {
+            "type": "text",
+            "text": left_out_note(image_info(part), limit, read_file),
+            LEFT_OUT_KEY: True,
+        }
     if not changed:
         return messages
-    return [{**message, "content": changed[index]} if index in changed else message
-            for index, message in enumerate(messages)]
+    return [
+        {**message, "content": changed[index]} if index in changed else message
+        for index, message in enumerate(messages)
+    ]
 
 
 def _model_key(config) -> tuple:
@@ -181,15 +200,21 @@ def _model_key(config) -> tuple:
 
 def image_limit(config) -> Optional[int]:
     """The images per request a model takes: its setting (max_images), or less if its provider said so."""
-    limits = [limit for limit in (config.max_images, _learned_limits.get(_model_key(config))) if limit]
+    limits = [
+        limit
+        for limit in (config.max_images, _learned_limits.get(_model_key(config)))
+        if limit
+    ]
     return min(limits) if limits else None
 
 
 def learn_image_limit(config, limit: int) -> None:
     """Remember for this process that a model's provider refused more than `limit` images per request."""
     _learned_limits[_model_key(config)] = limit
-    log.warning(f"{config.display_name} takes at most {limit} images per request (its provider refused more); "
-                f"set it as the model's images per request on the Agents page to skip the refused request")
+    log.warning(
+        f"{config.display_name} takes at most {limit} images per request (its provider refused more); "
+        f"set it as the model's images per request on the Agents page to skip the refused request"
+    )
 
 
 def refused_image_limit(error: BaseException, images: int) -> Optional[int]:
@@ -235,8 +260,17 @@ def sendable_part(part: Any) -> Any:
     if not isinstance(part, dict):
         return part
     if part.get("type") == IMAGE_FILE_TYPE:
-        log.warning("An image reference reached a request without being resolved; sent as a note")
-        return {"type": "text", "text": f"[{image_label(image_info(part))}: not available]"}
+        log.warning(
+            "An image reference reached a request without being resolved; sent as a note"
+        )
+        return {
+            "type": "text",
+            "text": f"[{image_label(image_info(part))}: not available]",
+        }
     if any(isinstance(key, str) and key.startswith("_") for key in part):
-        return {key: value for key, value in part.items() if not (isinstance(key, str) and key.startswith("_"))}
+        return {
+            key: value
+            for key, value in part.items()
+            if not (isinstance(key, str) and key.startswith("_"))
+        }
     return part

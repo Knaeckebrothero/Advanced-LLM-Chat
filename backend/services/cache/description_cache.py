@@ -22,6 +22,7 @@ def get_description_cache() -> "DescriptionCache":
     global _description_cache
     if _description_cache is None:
         from backend.database import db
+
         _description_cache = DescriptionCache(db)
     return _description_cache
 
@@ -55,9 +56,7 @@ class DescriptionCache:
             SHA256 hash of the combined key data.
         """
         key_data = {"file_id": file_id, "query": query or ""}
-        return hashlib.sha256(
-            json.dumps(key_data, sort_keys=True).encode()
-        ).hexdigest()
+        return hashlib.sha256(json.dumps(key_data, sort_keys=True).encode()).hexdigest()
 
     async def get(self, file_id: str, query: Optional[str] = None) -> Optional[str]:
         """
@@ -81,10 +80,7 @@ class DescriptionCache:
             return None
 
     async def set(
-        self,
-        file_id: str,
-        description: str,
-        query: Optional[str] = None
+        self, file_id: str, description: str, query: Optional[str] = None
     ) -> None:
         """
         Store description in cache.
@@ -100,7 +96,7 @@ class DescriptionCache:
                 cache_key=cache_key,
                 file_id=file_id,
                 description=description,
-                query=query
+                query=query,
             )
             logger.debug(f"Cached description for file_id={file_id}, query={query}")
         except Exception as e:

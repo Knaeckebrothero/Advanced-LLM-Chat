@@ -23,6 +23,7 @@ def is_error(answer: str) -> bool:
     """Whether an answer of the helper is its error message rather than a description."""
     return isinstance(answer, str) and answer.startswith(ERROR_PREFIX)
 
+
 # Lazy-loaded singleton
 _vision_helper: Optional["VisionHelper"] = None
 
@@ -60,24 +61,30 @@ class VisionHelper:
         self.timeout = VISION_TIMEOUT
 
         if not self.api_key:
-            logger.warning("No VISION_API_KEY or OPENAI_API_KEY configured - vision tasks will fail")
+            logger.warning(
+                "No VISION_API_KEY or OPENAI_API_KEY configured - vision tasks will fail"
+            )
 
         self.client = AsyncOpenAI(
-            api_key=self.api_key,
-            base_url=self.api_base,
-            timeout=self.timeout
+            api_key=self.api_key, base_url=self.api_base, timeout=self.timeout
         )
 
         # Log configuration (hiding API key)
-        key_source = "VISION_API_KEY" if os.getenv("VISION_API_KEY") else "OPENAI_API_KEY"
-        base_source = "VISION_BASE_URL" if os.getenv("VISION_BASE_URL") else "OPENAI_BASE_URL"
-        logger.info(f"VisionHelper initialized: model={self.model}, base_url={self.api_base} (from {base_source}), timeout={self.timeout}s, api_key from {key_source}")
+        key_source = (
+            "VISION_API_KEY" if os.getenv("VISION_API_KEY") else "OPENAI_API_KEY"
+        )
+        base_source = (
+            "VISION_BASE_URL" if os.getenv("VISION_BASE_URL") else "OPENAI_BASE_URL"
+        )
+        logger.info(
+            f"VisionHelper initialized: model={self.model}, base_url={self.api_base} (from {base_source}), timeout={self.timeout}s, api_key from {key_source}"
+        )
 
     async def describe_image(
         self,
         image_data: Union[bytes, str],
         mime_type: str = "image/jpeg",
-        prompt: Optional[str] = None
+        prompt: Optional[str] = None,
     ) -> str:
         """
         Generate a description of an image.
@@ -105,20 +112,17 @@ class VisionHelper:
                     {
                         "role": "user",
                         "content": [
-                            {
-                                "type": "text",
-                                "text": prompt or default_prompt
-                            },
+                            {"type": "text", "text": prompt or default_prompt},
                             {
                                 "type": "image_url",
                                 "image_url": {
                                     "url": f"data:{mime_type};base64,{image_data}"
-                                }
-                            }
-                        ]
+                                },
+                            },
+                        ],
                     }
                 ],
-                max_tokens=1000
+                max_tokens=1000,
             )
 
             return response.choices[0].message.content
@@ -130,7 +134,7 @@ class VisionHelper:
         self,
         page_image: Union[bytes, str],
         mime_type: str = "image/png",
-        query: Optional[str] = None
+        query: Optional[str] = None,
     ) -> str:
         """
         Analyze a document page image (e.g., rendered PDF page).
@@ -161,20 +165,17 @@ class VisionHelper:
                     {
                         "role": "user",
                         "content": [
-                            {
-                                "type": "text",
-                                "text": query or default_prompt
-                            },
+                            {"type": "text", "text": query or default_prompt},
                             {
                                 "type": "image_url",
                                 "image_url": {
                                     "url": f"data:{mime_type};base64,{page_image}"
-                                }
-                            }
-                        ]
+                                },
+                            },
+                        ],
                     }
                 ],
-                max_tokens=2000
+                max_tokens=2000,
             )
 
             return response.choices[0].message.content

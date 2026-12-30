@@ -7,6 +7,7 @@ filled from the backend's environment when connecting; the variable must look li
 (ENV_REF_PATTERN), so a definition can't send other settings anywhere. Users' own servers never
 get variables filled, and their header values are stored encrypted and never returned.
 """
+
 import hashlib
 import json
 import logging
@@ -19,7 +20,13 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.config import MCP_ENABLED, MCP_STDIO_ENABLED, MCP_USER_SERVERS
 from backend.models.mcp import McpServerCreate, McpServerOut, McpServerUpdate
-from backend.security.secrets import NO_KEY_REASON, SecretUnavailable, decrypt_json, encrypt_json, encryption_available
+from backend.security.secrets import (
+    NO_KEY_REASON,
+    SecretUnavailable,
+    decrypt_json,
+    encrypt_json,
+    encryption_available,
+)
 from backend.services.mcp import store
 
 log = logging.getLogger(__name__)
@@ -36,6 +43,7 @@ MAX_TEXT = 2000
 
 class McpError(Exception):
     """Invalid input (HTTP 400)."""
+
     status_code = 400
 
 
@@ -53,6 +61,7 @@ class McpConflict(McpError):
 
 class McpUnavailable(McpError):
     """The configuration switches the feature off (HTTP 503)."""
+
     status_code = 503
 
 
@@ -74,6 +83,7 @@ def user_servers_reason() -> Optional[str]:
 # Validation
 # =========================================================================
 
+
 def make_slug(name: str) -> str:
     """A slug from a name: "My GitHub" -> "my_github"."""
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
@@ -82,7 +92,9 @@ def make_slug(name: str) -> str:
     return slug[:24].rstrip("_")
 
 
-def _text(value: Optional[str], label: str, *, required: bool = False, limit: int = MAX_TEXT) -> Optional[str]:
+def _text(
+    value: Optional[str], label: str, *, required: bool = False, limit: int = MAX_TEXT
+) -> Optional[str]:
     value = value.strip() if isinstance(value, str) else value
     if not value:
         if required:
@@ -96,8 +108,10 @@ def _text(value: Optional[str], label: str, *, required: bool = False, limit: in
 def _check_env_refs(value: str, label: str) -> None:
     for name in ENV_REF.findall(value):
         if not ENV_REF_PATTERN.match(name):
-            raise McpError(f"{label}: ${{{name}}} is not allowed; a variable must end in _KEY, _TOKEN, _SECRET "
-                           f"or _API")
+            raise McpError(
+                f"{label}: ${{{name}}} is not allowed; a variable must end in _KEY, _TOKEN, _SECRET "
+                f"or _API"
+            )
 
 
 def _check_url(url: str, admin: bool) -> None:
@@ -116,8 +130,14 @@ def _check_headers(headers: dict, admin: bool) -> dict:
         name = name.strip()
         if not HEADER_NAME.match(name):
             raise McpError(f"Invalid header name '{name}'")
-        if name.lower() in ("host", "content-length", "content-type", "accept", "mcp-session-id",
-                            "mcp-protocol-version"):
+        if name.lower() in (
+            "host",
+            "content-length",
+            "content-type",
+            "accept",
+            "mcp-session-id",
+            "mcp-protocol-version",
+        ):
             raise McpError(f"The header '{name}' is set by the client")
         value = (value or "").strip()
         if "\n" in value or "\r" in value:
@@ -149,10 +169,18 @@ def _validated(values: dict, existing: Optional[dict], admin_server: bool) -> di
             raise McpForbidden("Only admins can add stdio servers")
         # Defining or changing a command needs the switch; renaming or disabling one doesn't
         empty = {"args": [], "env": {}}
-        if not MCP_STDIO_ENABLED and (existing is None or any(
-                key in values and (values[key] or empty.get(key)) != (existing.get(key) or empty.get(key))
-                for key in ("transport", "command", "args", "env"))):
-            raise McpUnavailable("stdio servers are turned off on this server (MCP_STDIO_ENABLED)")
+        if not MCP_STDIO_ENABLED and (
+            existing is None
+            or any(
+                key in values
+                and (values[key] or empty.get(key))
+                != (existing.get(key) or empty.get(key))
+                for key in ("transport", "command", "args", "env")
+            )
+        ):
+            raise McpUnavailable(
+                "stdio servers are turned off on this server (MCP_STDIO_ENABLED)"
+            )
         if not merged.get("command"):
             raise McpError("A stdio server needs a command")
         if auth == "oauth":
@@ -165,10 +193,14 @@ def _validated(values: dict, existing: Optional[dict], admin_server: bool) -> di
     if not admin_server:
         for key in ("oauth_client_secret_env",):
             if values.get(key):
-                raise McpForbidden("Only admin servers can read a client secret from the environment")
+                raise McpForbidden(
+                    "Only admin servers can read a client secret from the environment"
+                )
     if values.get("oauth_client_secret_env"):
         if not SECRET_ENV_PATTERN.match(values["oauth_client_secret_env"]):
-            raise McpError("oauthClientSecretEnv must name a variable ending in _KEY, _TOKEN or _SECRET")
+            raise McpError(
+                "oauthClientSecretEnv must name a variable ending in _KEY, _TOKEN or _SECRET"
+            )
     return values
 
 
@@ -193,14 +225,20 @@ def _common_columns(data, *, partial: bool) -> dict:
     if "auth" in dumped and dumped["auth"] is not None:
         values["auth"] = dumped["auth"]
     if "oauthClientId" in dumped:
-        values["oauth_client_id"] = _text(dumped["oauthClientId"], "oauthClientId", limit=500)
+        values["oauth_client_id"] = _text(
+            dumped["oauthClientId"], "oauthClientId", limit=500
+        )
     if "oauthClientSecretEnv" in dumped:
-        values["oauth_client_secret_env"] = _text(dumped["oauthClientSecretEnv"], "oauthClientSecretEnv", limit=200)
+        values["oauth_client_secret_env"] = _text(
+            dumped["oauthClientSecretEnv"], "oauthClientSecretEnv", limit=200
+        )
     if "oauthScopes" in dumped:
         values["oauth_scopes"] = _text(dumped["oauthScopes"], "oauthScopes", limit=1000)
     if "tools" in dumped:
         tools = dumped["tools"]
-        values["tools"] = None if tools is None else list(dict.fromkeys(str(t) for t in tools))
+        values["tools"] = (
+            None if tools is None else list(dict.fromkeys(str(t) for t in tools))
+        )
     if "enabled" in dumped and dumped["enabled"] is not None:
         values["enabled"] = dumped["enabled"]
     return values
@@ -210,8 +248,10 @@ def _client_changed(values: dict, existing: Optional[dict]) -> bool:
     """Whether a change makes a dynamically registered client (or the signed-in tokens) invalid."""
     if existing is None:
         return False
-    return any(key in values and values[key] != existing.get(key)
-               for key in ("url", "oauth_client_id", "transport"))
+    return any(
+        key in values and values[key] != existing.get(key)
+        for key in ("url", "oauth_client_id", "transport")
+    )
 
 
 def _write(operation, slug: str):
@@ -226,7 +266,9 @@ def _write(operation, slug: str):
 def _slug_for(data: McpServerCreate) -> str:
     slug = (data.slug or "").strip() or make_slug(data.name or "")
     if not SLUG_PATTERN.match(slug):
-        raise McpError("slug must start with a letter and use only a-z, 0-9 and _ (at most 24 characters)")
+        raise McpError(
+            "slug must start with a letter and use only a-z, 0-9 and _ (at most 24 characters)"
+        )
     return slug
 
 
@@ -250,7 +292,11 @@ def update_admin_server(server_id: int, data: McpServerUpdate) -> tuple[dict, di
     values = _common_columns(data, partial=True)
     dumped = data.model_dump(exclude_unset=True)
     if "headers" in dumped:
-        values["headers"] = None if dumped["headers"] is None else _check_headers(dumped["headers"], admin=True)
+        values["headers"] = (
+            None
+            if dumped["headers"] is None
+            else _check_headers(dumped["headers"], admin=True)
+        )
     if dumped.get("availableToGuests") is not None:
         values["available_to_guests"] = dumped["availableToGuests"]
     if dumped.get("sortOrder") is not None:
@@ -265,19 +311,25 @@ def update_admin_server(server_id: int, data: McpServerUpdate) -> tuple[dict, di
 def create_user_server(user_id: int, data: McpServerCreate) -> dict:
     reason = user_servers_reason()
     if reason:
-        raise McpUnavailable(f"Own MCP servers are turned off on this server ({reason})")
+        raise McpUnavailable(
+            f"Own MCP servers are turned off on this server ({reason})"
+        )
     if store.count_user_servers(user_id) >= MAX_USER_SERVERS:
         raise McpError(f"At most {MAX_USER_SERVERS} servers per user")
     values = _common_columns(data, partial=False)
     values["slug"] = _slug_for(data)
     values["user_id"] = user_id
     if data.headers:
-        values["headers_encrypted"] = _encrypt_headers(_check_headers(data.headers, admin=False))
+        values["headers_encrypted"] = _encrypt_headers(
+            _check_headers(data.headers, admin=False)
+        )
     values = _validated(values, None, admin_server=False)
     return _write(lambda: store.create_server(values), values["slug"])
 
 
-def update_user_server(user_id: int, server_id: int, data: McpServerUpdate) -> tuple[dict, dict]:
+def update_user_server(
+    user_id: int, server_id: int, data: McpServerUpdate
+) -> tuple[dict, dict]:
     existing = own_server(user_id, server_id)
     values = _common_columns(data, partial=True)
     dumped = data.model_dump(exclude_unset=True)
@@ -288,8 +340,12 @@ def update_user_server(user_id: int, server_id: int, data: McpServerUpdate) -> t
             stored = stored_headers(existing)
             headers = _check_headers(dumped["headers"], admin=False)
             # An empty value keeps the stored one
-            headers = {name: value or stored.get(name, "") for name, value in headers.items()}
-            values["headers_encrypted"] = _encrypt_headers({k: v for k, v in headers.items() if v})
+            headers = {
+                name: value or stored.get(name, "") for name, value in headers.items()
+            }
+            values["headers_encrypted"] = _encrypt_headers(
+                {k: v for k, v in headers.items() if v}
+            )
     values = _validated(values, existing, admin_server=False)
     if _client_changed(values, existing):
         values["oauth_client_encrypted"] = None
@@ -339,6 +395,7 @@ def check_persona_servers(slugs: Optional[list]) -> Optional[list[str]]:
 # Resolving a definition
 # =========================================================================
 
+
 def _fill_env(value: str, missing: list) -> str:
     def replace(match):
         name = match.group(1)
@@ -350,12 +407,14 @@ def _fill_env(value: str, missing: list) -> str:
             missing.append(f"{name} is not set")
             return ""
         return found
+
     return ENV_REF.sub(replace, value)
 
 
 @dataclass
 class ServerSpec:
     """A server as a connection needs it: variables filled, secrets decrypted."""
+
     id: int
     slug: str
     name: str
@@ -377,8 +436,18 @@ class ServerSpec:
 
     def fingerprint(self) -> str:
         """Changes whenever the connection must be made again."""
-        data = [self.transport, self.auth, self.url, self.headers, self.command, self.args, self.env]
-        return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+        data = [
+            self.transport,
+            self.auth,
+            self.url,
+            self.headers,
+            self.command,
+            self.args,
+            self.env,
+        ]
+        return hashlib.sha256(
+            json.dumps(data, sort_keys=True, default=str).encode()
+        ).hexdigest()
 
 
 def unavailable_reason(row: dict) -> Optional[str]:
@@ -392,7 +461,9 @@ def unavailable_reason(row: dict) -> Optional[str]:
             return reason
     if row["transport"] == "stdio" and not MCP_STDIO_ENABLED:
         return "MCP_STDIO_ENABLED is off"
-    needs_key = row["auth"] == "oauth" or (row["user_id"] is not None and row.get("headers_encrypted"))
+    needs_key = row["auth"] == "oauth" or (
+        row["user_id"] is not None and row.get("headers_encrypted")
+    )
     if needs_key and not encryption_available():
         return NO_KEY_REASON
     try:
@@ -418,10 +489,20 @@ def resolve(row: dict) -> ServerSpec:
     if missing:
         raise McpUnavailable(", ".join(dict.fromkeys(missing)))
     return ServerSpec(
-        id=row["id"], slug=row["slug"], name=row["name"], description=row.get("description"),
-        transport=row["transport"], auth=row["auth"], url=url, headers=headers,
-        command=row.get("command"), args=list(row.get("args") or []), env=env,
-        owner_id=row["user_id"], tools=row.get("tools"), row=row,
+        id=row["id"],
+        slug=row["slug"],
+        name=row["name"],
+        description=row.get("description"),
+        transport=row["transport"],
+        auth=row["auth"],
+        url=url,
+        headers=headers,
+        command=row.get("command"),
+        args=list(row.get("args") or []),
+        env=env,
+        owner_id=row["user_id"],
+        tools=row.get("tools"),
+        row=row,
     )
 
 
@@ -429,8 +510,14 @@ def resolve(row: dict) -> ServerSpec:
 # API view
 # =========================================================================
 
-def server_out(row: dict, connected: Optional[set] = None, *, full: bool = True,
-               auto_accept: Optional[set] = None) -> McpServerOut:
+
+def server_out(
+    row: dict,
+    connected: Optional[set] = None,
+    *,
+    full: bool = True,
+    auto_accept: Optional[set] = None,
+) -> McpServerOut:
     """
     The API view of a server.
 
@@ -442,15 +529,29 @@ def server_out(row: dict, connected: Optional[set] = None, *, full: bool = True,
     """
     auto = (row["id"] in auto_accept) if auto_accept is not None else None
     admin_server = row["user_id"] is None
-    header_names = list((row.get("headers") or {}).keys()) if admin_server else list(stored_headers(row).keys())
+    header_names = (
+        list((row.get("headers") or {}).keys())
+        if admin_server
+        else list(stored_headers(row).keys())
+    )
     if not full:
         return McpServerOut(
-            id=row["id"], shared=admin_server, name=row["name"], slug=row["slug"],
-            description=row.get("description"), transport=row["transport"], url=row.get("url"), auth=row["auth"],
+            id=row["id"],
+            shared=admin_server,
+            name=row["name"],
+            slug=row["slug"],
+            description=row.get("description"),
+            transport=row["transport"],
+            url=row.get("url"),
+            auth=row["auth"],
             enabled=row.get("enabled") is not False,
-            connected=(row["id"] in connected) if row["auth"] == "oauth" and connected is not None else None,
+            connected=(row["id"] in connected)
+            if row["auth"] == "oauth" and connected is not None
+            else None,
             autoAccept=auto,
-            unavailableReason=unavailable_reason(row), createdAt=row.get("created_at"), updatedAt=row.get("updated_at"),
+            unavailableReason=unavailable_reason(row),
+            createdAt=row.get("created_at"),
+            updatedAt=row.get("updated_at"),
         )
     return McpServerOut(
         id=row["id"],
@@ -467,13 +568,19 @@ def server_out(row: dict, connected: Optional[set] = None, *, full: bool = True,
         headers=dict(row.get("headers") or {}) if admin_server else None,
         headerNames=header_names,
         oauthClientId=row.get("oauth_client_id"),
-        oauthClientSecretEnv=row.get("oauth_client_secret_env") if admin_server else None,
+        oauthClientSecretEnv=row.get("oauth_client_secret_env")
+        if admin_server
+        else None,
         oauthScopes=row.get("oauth_scopes"),
         tools=row.get("tools"),
-        availableToGuests=bool(row.get("available_to_guests")) if admin_server else False,
+        availableToGuests=bool(row.get("available_to_guests"))
+        if admin_server
+        else False,
         enabled=row.get("enabled") is not False,
         sortOrder=row.get("sort_order") or 0,
-        connected=(row["id"] in connected) if row["auth"] == "oauth" and connected is not None else None,
+        connected=(row["id"] in connected)
+        if row["auth"] == "oauth" and connected is not None
+        else None,
         autoAccept=auto,
         unavailableReason=unavailable_reason(row),
         createdAt=row.get("created_at"),

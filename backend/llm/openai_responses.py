@@ -26,6 +26,7 @@ Specifics, as tested with gpt-6.3-astra and gpt-6-astra on 2026-12-16:
 - Images of tool results go into the function_call_output itself.
 - Tools are sent with strict false: the tools' schemas (MCP servers' too) are not strict.
 """
+
 import logging
 from typing import Any, AsyncIterator, Optional
 
@@ -67,7 +68,13 @@ class ResponseFailed(RuntimeError):
 # Request
 # =========================================================================
 
-def request_options(config: ModelConfig, max_output_tokens: Optional[int] = None, *, summaries: bool = True) -> dict:
+
+def request_options(
+    config: ModelConfig,
+    max_output_tokens: Optional[int] = None,
+    *,
+    summaries: bool = True,
+) -> dict:
     """
     Request settings from the config; only the ones that are set.
 
@@ -101,7 +108,8 @@ def tool_schemas(tools: ToolRegistry) -> list[dict]:
             "type": "function",
             "name": schema["function"]["name"],
             "description": schema["function"].get("description") or "",
-            "parameters": schema["function"].get("parameters") or {"type": "object", "properties": {}},
+            "parameters": schema["function"].get("parameters")
+            or {"type": "object", "properties": {}},
             "strict": False,
         }
         for schema in tools.openai_schemas()
@@ -129,7 +137,9 @@ def _input_content(content: Any) -> Any:
                 item["detail"] = image["detail"]
             parts.append(item)
         else:
-            log.warning(f"Skipping unsupported content part for the Responses API: {part.get('type')}")
+            log.warning(
+                f"Skipping unsupported content part for the Responses API: {part.get('type')}"
+            )
     return parts
 
 
@@ -138,14 +148,21 @@ def _text_of(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+        return "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
     return ""
 
 
 def _message_item_text(item: dict) -> str:
     """The text of a kept message item."""
-    return "".join(part.get("text", "") for part in item.get("content") or []
-                   if isinstance(part, dict) and part.get("type") == "output_text")
+    return "".join(
+        part.get("text", "")
+        for part in item.get("content") or []
+        if isinstance(part, dict) and part.get("type") == "output_text"
+    )
 
 
 def kept_for(config: ModelConfig, message: dict) -> Optional[dict]:
@@ -153,7 +170,10 @@ def kept_for(config: ModelConfig, message: dict) -> Optional[dict]:
     kept = message.get(RESPONSES_KEY)
     if not isinstance(kept, dict) or not kept.get("items"):
         return None
-    if kept.get("model") != config.model_id or kept.get("provider") != config.provider_name:
+    if (
+        kept.get("model") != config.model_id
+        or kept.get("provider") != config.provider_name
+    ):
         return None
     return kept
 
@@ -166,16 +186,20 @@ def _rebuilt_items(message: dict) -> list[dict]:
         items.append({"role": "assistant", "content": text})
     for call in message.get("tool_calls") or []:
         function = call.get("function") or {}
-        items.append({
-            "type": "function_call",
-            "call_id": str(call.get("id") or ""),
-            "name": function.get("name") or "",
-            "arguments": function.get("arguments") or "{}",
-        })
+        items.append(
+            {
+                "type": "function_call",
+                "call_id": str(call.get("id") or ""),
+                "name": function.get("name") or "",
+                "arguments": function.get("arguments") or "{}",
+            }
+        )
     return items
 
 
-def _assistant_items(config: ModelConfig, message: dict, with_reasoning: bool) -> list[dict]:
+def _assistant_items(
+    config: ModelConfig, message: dict, with_reasoning: bool
+) -> list[dict]:
     """
     The input items of an assistant message: the items this model returned for it, as they came,
     else rebuilt from the message. Kept items whose text differs from the message's (edited,
@@ -184,19 +208,34 @@ def _assistant_items(config: ModelConfig, message: dict, with_reasoning: bool) -
     kept = kept_for(config, message)
     if kept is None:
         return _rebuilt_items(message)
-    items = [dict(item) for item in kept["items"] if with_reasoning or item.get("type") != "reasoning"]
+    items = [
+        dict(item)
+        for item in kept["items"]
+        if with_reasoning or item.get("type") != "reasoning"
+    ]
     text = _text_of(message.get("content"))
-    kept_text = "".join(_message_item_text(item) for item in items if item.get("type") == "message")
+    kept_text = "".join(
+        _message_item_text(item) for item in items if item.get("type") == "message"
+    )
     if kept_text.strip() == text.strip():
         return items
-    place = next((i for i, item in enumerate(items) if item.get("type") in ("message", "function_call")), len(items))
+    place = next(
+        (
+            i
+            for i, item in enumerate(items)
+            if item.get("type") in ("message", "function_call")
+        ),
+        len(items),
+    )
     items = [item for item in items if item.get("type") != "message"]
     if text:
         items.insert(place, {"role": "assistant", "content": text})
     return items
 
 
-def prepare_input(config: ModelConfig, messages: list[dict], *, with_reasoning: bool = True) -> list[dict]:
+def prepare_input(
+    config: ModelConfig, messages: list[dict], *, with_reasoning: bool = True
+) -> list[dict]:
     """
     The messages as Responses API input items.
 
@@ -209,20 +248,29 @@ def prepare_input(config: ModelConfig, messages: list[dict], *, with_reasoning: 
         if role == "assistant":
             items.extend(_assistant_items(config, message, with_reasoning))
         elif role == "tool":
-            items.append({
-                "type": "function_call_output",
-                "call_id": str(message.get("tool_call_id") or ""),
-                "output": _input_content(message.get("content")),
-            })
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": str(message.get("tool_call_id") or ""),
+                    "output": _input_content(message.get("content")),
+                }
+            )
         elif role in ("user", "system", "developer"):
-            items.append({"role": role, "content": _input_content(message.get("content"))})
+            items.append(
+                {"role": role, "content": _input_content(message.get("content"))}
+            )
         else:
             log.warning(f"Skipping a message with the unknown role {role!r}")
     return items
 
 
-def _request(config: ModelConfig, messages: list[dict], system_prompt: Optional[str], options: dict,
-             with_reasoning: bool = True) -> dict:
+def _request(
+    config: ModelConfig,
+    messages: list[dict],
+    system_prompt: Optional[str],
+    options: dict,
+    with_reasoning: bool = True,
+) -> dict:
     kwargs: dict[str, Any] = {
         "model": config.model_id,
         "input": prepare_input(config, messages, with_reasoning=with_reasoning),
@@ -237,31 +285,48 @@ def _request(config: ModelConfig, messages: list[dict], system_prompt: Optional[
 def _invalid_reasoning(error: Exception) -> bool:
     """The provider refused the request because it couldn't decrypt kept reasoning."""
     return isinstance(error, openai.BadRequestError) and (
-        getattr(error, "code", None) == INVALID_REASONING_CODE or INVALID_REASONING_CODE in str(error))
+        getattr(error, "code", None) == INVALID_REASONING_CODE
+        or INVALID_REASONING_CODE in str(error)
+    )
 
 
 def _has_kept_reasoning(config: ModelConfig, messages: list[dict]) -> bool:
-    return any(item.get("type") == "reasoning"
-               for message in messages if message.get("role") == "assistant"
-               for item in (kept_for(config, message) or {}).get("items", []))
+    return any(
+        item.get("type") == "reasoning"
+        for message in messages
+        if message.get("role") == "assistant"
+        for item in (kept_for(config, message) or {}).get("items", [])
+    )
 
 
-async def _create(client: AsyncOpenAI, config: ModelConfig, messages: list[dict], system_prompt: Optional[str],
-                  options: dict) -> Any:
+async def _create(
+    client: AsyncOpenAI,
+    config: ModelConfig,
+    messages: list[dict],
+    system_prompt: Optional[str],
+    options: dict,
+) -> Any:
     """responses.create(); once more without the kept reasoning if the provider can't decrypt it."""
     try:
-        return await client.responses.create(**_request(config, messages, system_prompt, options))
+        return await client.responses.create(
+            **_request(config, messages, system_prompt, options)
+        )
     except openai.BadRequestError as e:
         if not (_invalid_reasoning(e) and _has_kept_reasoning(config, messages)):
             raise
-        log.warning(f"{config.model_id}: the kept reasoning could not be decrypted (another account's?); "
-                    "sending the request without it")
-        return await client.responses.create(**_request(config, messages, system_prompt, options, with_reasoning=False))
+        log.warning(
+            f"{config.model_id}: the kept reasoning could not be decrypted (another account's?); "
+            "sending the request without it"
+        )
+        return await client.responses.create(
+            **_request(config, messages, system_prompt, options, with_reasoning=False)
+        )
 
 
 # =========================================================================
 # Response
 # =========================================================================
+
 
 def _as_dict(item: Any) -> dict:
     if isinstance(item, dict):
@@ -274,13 +339,18 @@ def kept_item(item: Any) -> Optional[dict]:
     data = _as_dict(item)
     kind = data.get("type")
     if kind in _KEPT_FIELDS:
-        return {key: data[key] for key in _KEPT_FIELDS[kind] if data.get(key) is not None}
+        return {
+            key: data[key] for key in _KEPT_FIELDS[kind] if data.get(key) is not None
+        }
     if kind == "message":
         kept = {
             "type": "message",
             "role": "assistant",
-            "content": [{"type": "output_text", "text": part.get("text", "")}
-                        for part in data.get("content") or [] if part.get("type") == "output_text"],
+            "content": [
+                {"type": "output_text", "text": part.get("text", "")}
+                for part in data.get("content") or []
+                if part.get("type") == "output_text"
+            ],
         }
         if data.get("phase"):
             kept["phase"] = data["phase"]
@@ -297,7 +367,9 @@ def _usage_of(usage: Any) -> Usage:
     cost = getattr(usage, "cost", None)
     if cost is None:
         cost = (getattr(usage, "model_extra", None) or {}).get("cost")
-    reported = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+    reported = (
+        isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+    )
     return Usage(
         input_tokens=getattr(usage, "input_tokens", 0) or 0,
         output_tokens=getattr(usage, "output_tokens", 0) or 0,
@@ -326,17 +398,30 @@ def _error_text(error: Any) -> str:
     return f"{code}: {message}" if code else message
 
 
-def build_assistant_message(config: ModelConfig, text: str, tool_calls: list[ToolCall], items: list[dict],
-                            usage: Usage) -> dict:
+def build_assistant_message(
+    config: ModelConfig,
+    text: str,
+    tool_calls: list[ToolCall],
+    items: list[dict],
+    usage: Usage,
+) -> dict:
     """The assistant message to append to the history after a model call, with its kept items."""
     message: dict[str, Any] = {"role": "assistant", "content": text}
     if tool_calls:
         message["tool_calls"] = [
-            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
             for call in tool_calls
         ]
     if items:
-        message[RESPONSES_KEY] = {"model": config.model_id, "provider": config.provider_name, "items": items}
+        message[RESPONSES_KEY] = {
+            "model": config.model_id,
+            "provider": config.provider_name,
+            "items": items,
+        }
         if usage.reasoning_tokens:
             message[REASONING_TOKENS_KEY] = usage.reasoning_tokens
     return message
@@ -362,8 +447,10 @@ async def stream_turn(
         options["tools"] = tool_schemas(tools)
         if tool_choice:
             options["tool_choice"] = tool_choice
-    log.debug(f"Responses API request: model={config.model_id}, messages={len(messages)}, "
-              f"tools={len(tools) if tools else 0}, settings={[k for k in options if k != 'tools']}")
+    log.debug(
+        f"Responses API request: model={config.model_id}, messages={len(messages)}, "
+        f"tools={len(tools) if tools else 0}, settings={[k for k in options if k != 'tools']}"
+    )
 
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
@@ -371,14 +458,17 @@ async def stream_turn(
     tool_calls: list[ToolCall] = []
     response = None
     refused = False
-    summary_open = False     # a summary of the current reasoning item was streamed
-    new_paragraph = False    # the next summary text starts a new part of it
+    summary_open = False  # a summary of the current reasoning item was streamed
+    new_paragraph = False  # the next summary text starts a new part of it
 
     stream = await _create(client, config, messages, system_prompt, options)
     try:
         async for event in stream:
             kind = getattr(event, "type", "")
-            if kind in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
+            if kind in (
+                "response.reasoning_summary_text.delta",
+                "response.reasoning_text.delta",
+            ):
                 delta = event.delta or ""
                 if not delta:
                     continue
@@ -407,32 +497,48 @@ async def stream_turn(
                         reasoning_parts.append("\n\n")
                     yield ("reasoning_end", None)
                 elif data.get("type") == "function_call":
-                    tool_calls.append(ToolCall(id=data.get("call_id") or data.get("id") or "",
-                                               name=data.get("name") or "", arguments=data.get("arguments") or "{}"))
+                    tool_calls.append(
+                        ToolCall(
+                            id=data.get("call_id") or data.get("id") or "",
+                            name=data.get("name") or "",
+                            arguments=data.get("arguments") or "{}",
+                        )
+                    )
                 kept = kept_item(data)
                 if kept:
                     items.append(kept)
             elif kind in ("response.completed", "response.incomplete"):
                 response = event.response
             elif kind == "response.failed":
-                raise ResponseFailed(f"The response failed: {_error_text(getattr(event.response, 'error', None))}")
+                raise ResponseFailed(
+                    f"The response failed: {_error_text(getattr(event.response, 'error', None))}"
+                )
             elif kind == "error":
                 raise ResponseFailed(f"The response failed: {_error_text(event)}")
     finally:
-        await stream.close()  # also when a failed response raises: the connection goes back at once
+        await (
+            stream.close()
+        )  # also when a failed response raises: the connection goes back at once
 
     text = "".join(text_parts)
     if not text:
-        text = "".join(_message_item_text(item) for item in items if item.get("type") == "message")
+        text = "".join(
+            _message_item_text(item) for item in items if item.get("type") == "message"
+        )
     usage = _usage_of(getattr(response, "usage", None))
-    yield ("turn", ModelTurn(
-        text=text,
-        reasoning="".join(reasoning_parts).strip(),
-        tool_calls=tool_calls,
-        assistant_message=build_assistant_message(config, text, tool_calls, items, usage),
-        usage=usage,
-        stop_reason=_stop_reason(response, refused, tool_calls),
-    ))
+    yield (
+        "turn",
+        ModelTurn(
+            text=text,
+            reasoning="".join(reasoning_parts).strip(),
+            tool_calls=tool_calls,
+            assistant_message=build_assistant_message(
+                config, text, tool_calls, items, usage
+            ),
+            usage=usage,
+            stop_reason=_stop_reason(response, refused, tool_calls),
+        ),
+    )
 
 
 async def complete_once(
@@ -447,10 +553,25 @@ async def complete_once(
     options = request_options(config, max_output_tokens, summaries=False)
     response = await _create(client, config, messages, system_prompt, options)
     if getattr(response, "status", None) == "failed":
-        raise ResponseFailed(f"The response failed: {_error_text(getattr(response, 'error', None))}")
+        raise ResponseFailed(
+            f"The response failed: {_error_text(getattr(response, 'error', None))}"
+        )
     output = [_as_dict(item) for item in getattr(response, "output", None) or []]
-    text = "".join(part.get("text", "") for item in output if item.get("type") == "message"
-                   for part in item.get("content") or [] if part.get("type") == "output_text")
-    refused = any(part.get("type") == "refusal" for item in output if item.get("type") == "message"
-                  for part in item.get("content") or [])
-    return text.strip(), _usage_of(getattr(response, "usage", None)), _stop_reason(response, refused, [])
+    text = "".join(
+        part.get("text", "")
+        for item in output
+        if item.get("type") == "message"
+        for part in item.get("content") or []
+        if part.get("type") == "output_text"
+    )
+    refused = any(
+        part.get("type") == "refusal"
+        for item in output
+        if item.get("type") == "message"
+        for part in item.get("content") or []
+    )
+    return (
+        text.strip(),
+        _usage_of(getattr(response, "usage", None)),
+        _stop_reason(response, refused, []),
+    )

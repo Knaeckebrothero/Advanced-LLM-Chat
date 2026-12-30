@@ -44,8 +44,12 @@ def _get_openai_client() -> Optional[AsyncOpenAI]:
         logger.warning("No OPENAI_API_KEY configured - TTS will not be available")
         return None
 
-    _openai_client = AsyncOpenAI(api_key=api_key, base_url=TTS_BASE_URL, timeout=TTS_TIMEOUT)
-    logger.info(f"TTS client initialized: model={TTS_MODEL}, base_url={TTS_BASE_URL}, timeout={TTS_TIMEOUT}s")
+    _openai_client = AsyncOpenAI(
+        api_key=api_key, base_url=TTS_BASE_URL, timeout=TTS_TIMEOUT
+    )
+    logger.info(
+        f"TTS client initialized: model={TTS_MODEL}, base_url={TTS_BASE_URL}, timeout={TTS_TIMEOUT}s"
+    )
     return _openai_client
 
 
@@ -59,15 +63,13 @@ def get_voice_for_language(language: str) -> str:
     Returns:
         Voice name for the specified language.
     """
-    if language.lower() in ('de', 'german', 'deutsch'):
+    if language.lower() in ("de", "german", "deutsch"):
         return TTS_VOICE_DE
     return TTS_VOICE_EN
 
 
 async def generate_speech(
-    text: str,
-    language: str = "en",
-    output_path: Optional[Path] = None
+    text: str, language: str = "en", output_path: Optional[Path] = None
 ) -> Optional[bytes]:
     """
     Generate speech audio from text.
@@ -87,13 +89,12 @@ async def generate_speech(
     voice = get_voice_for_language(language)
 
     try:
-        logger.info(f"Generating TTS: {len(text)} chars, voice={voice}, model={TTS_MODEL}")
+        logger.info(
+            f"Generating TTS: {len(text)} chars, voice={voice}, model={TTS_MODEL}"
+        )
 
         response = await client.audio.speech.create(
-            model=TTS_MODEL,
-            voice=voice,
-            input=text,
-            response_format="mp3"
+            model=TTS_MODEL, voice=voice, input=text, response_format="mp3"
         )
 
         # Get audio bytes
@@ -102,7 +103,7 @@ async def generate_speech(
         # Save to file if path provided
         if output_path and audio_bytes:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(output_path, 'wb') as f:
+            with open(output_path, "wb") as f:
                 f.write(audio_bytes)
             logger.info(f"Saved TTS audio to {output_path}")
 
@@ -143,7 +144,7 @@ def get_cached_tts_audio(message_id: int, conversation_id: str) -> Optional[byte
 
     if audio_path.exists():
         try:
-            with open(audio_path, 'rb') as f:
+            with open(audio_path, "rb") as f:
                 return f.read()
         except Exception as e:
             logger.error(f"Error reading cached TTS audio: {e}")
@@ -227,7 +228,9 @@ def delete_conversation_tts_cache(conversation_id: str) -> int:
             except Exception as e:
                 logger.error(f"Error deleting cached TTS file {path}: {e}")
     if deleted:
-        logger.info(f"Deleted {deleted} cached TTS file(s) of conversation {conversation_id}")
+        logger.info(
+            f"Deleted {deleted} cached TTS file(s) of conversation {conversation_id}"
+        )
     return deleted
 
 
@@ -244,10 +247,15 @@ def get_preprocessed_text_path(message_id: int, conversation_id: str) -> Path:
     Returns:
         Path to the preprocessed text file.
     """
-    return Path(FILES_DIR) / f"tts_{conversation_id}_{message_id}_preprocessed_{TTS_PREPROCESS_VERSION}.txt"
+    return (
+        Path(FILES_DIR)
+        / f"tts_{conversation_id}_{message_id}_preprocessed_{TTS_PREPROCESS_VERSION}.txt"
+    )
 
 
-def get_cached_preprocessed_text(message_id: int, conversation_id: str) -> Optional[str]:
+def get_cached_preprocessed_text(
+    message_id: int, conversation_id: str
+) -> Optional[str]:
     """
     Get cached preprocessed text for a message if it exists.
 
@@ -262,7 +270,7 @@ def get_cached_preprocessed_text(message_id: int, conversation_id: str) -> Optio
 
     if text_path.exists():
         try:
-            with open(text_path, 'r', encoding='utf-8') as f:
+            with open(text_path, "r", encoding="utf-8") as f:
                 text = f.read()
             logger.debug(f"Loaded cached preprocessed text for message {message_id}")
             return text
@@ -288,7 +296,7 @@ def cache_preprocessed_text(message_id: int, conversation_id: str, text: str) ->
 
     try:
         text_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(text_path, 'w', encoding='utf-8') as f:
+        with open(text_path, "w", encoding="utf-8") as f:
             f.write(text)
         logger.debug(f"Cached preprocessed text for message {message_id}")
         return True

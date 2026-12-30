@@ -11,6 +11,7 @@ Also here: the previews of images for the chat (thumbnail()), the scaled copy a 
 gets (image_for_model()) and a part of an image at its own resolution, to look closer
 (image_part_for_model()).
 """
+
 import io
 import json
 import logging
@@ -41,7 +42,9 @@ MAX_TOOL_FILE_SIZE = 32 * 1024 * 1024
 
 # Longest edge of an image a vision model gets; larger ones only cost tokens and upload time
 MODEL_IMAGE_EDGE = 1568
-MODEL_IMAGE_MAX_BYTES = 3 * 1024 * 1024  # As it is only below this (the APIs limit an image's size)
+MODEL_IMAGE_MAX_BYTES = (
+    3 * 1024 * 1024
+)  # As it is only below this (the APIs limit an image's size)
 # An upload goes unscaled to a model without scale_uploads only up to this: 10 MB in base64, Claude's limit
 MODEL_UPLOAD_MAX_BYTES = 7 * 1024 * 1024
 
@@ -96,11 +99,23 @@ EXTENSIONS = {
     "text/csv": ".csv",
 }
 TYPES_BY_EXTENSION = {
-    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
     ".avif": "image/avif",
-    ".svg": "image/svg+xml", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4",
-    ".mp4": "video/mp4", ".pdf": "application/pdf", ".json": "application/json", ".txt": "text/plain",
-    ".md": "text/markdown", ".csv": "text/csv",
+    ".svg": "image/svg+xml",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".pdf": "application/pdf",
+    ".json": "application/json",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".csv": "text/csv",
 }
 
 _SAFE_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,10}")
@@ -116,6 +131,7 @@ class FileStoreError(Exception):
 # =========================================================================
 # Storing
 # =========================================================================
+
 
 def new_file_id() -> str:
     """A new file ID: file_<milliseconds>_<hex> (FILE_ID_PATTERN)."""
@@ -134,13 +150,17 @@ def copy_stored_file(file_id: str) -> Optional[str]:
     if not is_file_id(file_id) or get_file_path(file_id) is None:
         return None
     files_dir = Path(file_utils.FILES_DIR)
-    sources = [path for path in files_dir.glob(f"{file_id}*")
-               if path.is_file() and path.name[len(file_id):len(file_id) + 1] in ("", ".", "_")]
+    sources = [
+        path
+        for path in files_dir.glob(f"{file_id}*")
+        if path.is_file()
+        and path.name[len(file_id) : len(file_id) + 1] in ("", ".", "_")
+    ]
     copy_id = new_file_id()
     made = []
     try:
         for source in sources:
-            target = source.with_name(copy_id + source.name[len(file_id):])
+            target = source.with_name(copy_id + source.name[len(file_id) :])
             try:
                 target.hardlink_to(source)
             except OSError:
@@ -159,7 +179,11 @@ def remove_stored_file(file_id: str) -> None:
         return
     files_dir = Path(file_utils.FILES_DIR)
     for path in files_dir.glob(f"{file_id}*"):
-        if path.is_file() and path.name[len(file_id):len(file_id) + 1] in ("", ".", "_"):
+        if path.is_file() and path.name[len(file_id) : len(file_id) + 1] in (
+            "",
+            ".",
+            "_",
+        ):
             path.unlink(missing_ok=True)
 
 
@@ -184,11 +208,14 @@ def image_size(data: bytes) -> Optional[tuple[int, int]]:
     """
     try:
         from PIL import Image
+
         with Image.open(io.BytesIO(data)) as image:
             width, height = image.size
             # Not for a PNG without EXIF data in its header: Pillow decodes the whole image then,
             # to look for EXIF data behind the pixels
-            exif = image.getexif() if image.format != "PNG" or "exif" in image.info else {}
+            exif = (
+                image.getexif() if image.format != "PNG" or "exif" in image.info else {}
+            )
             if exif.get(0x0112) in (5, 6, 7, 8):  # Rotated by a quarter turn
                 width, height = height, width
             return width, height
@@ -196,7 +223,14 @@ def image_size(data: bytes) -> Optional[tuple[int, int]]:
         return None
 
 
-def store(data: bytes, user_id: int, *, name: Optional[str], mime_type: Optional[str], **values) -> dict:
+def store(
+    data: bytes,
+    user_id: int,
+    *,
+    name: Optional[str],
+    mime_type: Optional[str],
+    **values,
+) -> dict:
     """
     Store a file and record it for its owner.
 
@@ -218,11 +252,23 @@ def store(data: bytes, user_id: int, *, name: Optional[str], mime_type: Optional
         raise FileStoreError(f"larger than {format_size(limit)}")
     file_id = new_file_id()
     mime_type = base_type(mime_type) or None
-    width, height = (image_size(data) or (None, None)) if (mime_type or "").startswith("image/") else (None, None)
+    width, height = (
+        (image_size(data) or (None, None))
+        if (mime_type or "").startswith("image/")
+        else (None, None)
+    )
 
     # The owner is recorded before the file exists: nobody else can read it
-    db.register_uploaded_file(file_id, user_id, name=name, mime_type=mime_type, size_bytes=len(data),
-                              width=width, height=height, **values)
+    db.register_uploaded_file(
+        file_id,
+        user_id,
+        name=name,
+        mime_type=mime_type,
+        size_bytes=len(data),
+        width=width,
+        height=height,
+        **values,
+    )
     files_dir = Path(file_utils.FILES_DIR)
     files_dir.mkdir(parents=True, exist_ok=True)
     path = files_dir / f"{file_id}{extension_for(mime_type, name)}"
@@ -231,13 +277,20 @@ def store(data: bytes, user_id: int, *, name: Optional[str], mime_type: Optional
     except OSError:
         db.delete_uploaded_file(file_id)
         raise
-    row = db.get_file(file_id) or {"file_id": file_id, "user_id": user_id, "name": name, "mime_type": mime_type,
-                                   "size_bytes": len(data)}
+    row = db.get_file(file_id) or {
+        "file_id": file_id,
+        "user_id": user_id,
+        "name": name,
+        "mime_type": mime_type,
+        "size_bytes": len(data),
+    }
     row["path"] = path
     return row
 
 
-def _unique_name(stem: str, extension: str, taken: set[str], numbered: bool = True) -> str:
+def _unique_name(
+    stem: str, extension: str, taken: set[str], numbered: bool = True
+) -> str:
     """
     <stem>-<n><extension> with the first number no file of the conversation has. With
     numbered=False the first file is <stem><extension>, and only further ones get a number (from 2).
@@ -250,9 +303,18 @@ def _unique_name(stem: str, extension: str, taken: set[str], numbered: bool = Tr
     return f"{stem}-{number}{extension}"
 
 
-def save_tool_file(data: bytes, *, user_id: int, conversation_id: str, mime_type: Optional[str], stem: str,
-                   origin: str, message_id: Optional[int] = None, arguments: Any = None,
-                   numbered: bool = True) -> dict:
+def save_tool_file(
+    data: bytes,
+    *,
+    user_id: int,
+    conversation_id: str,
+    mime_type: Optional[str],
+    stem: str,
+    origin: str,
+    message_id: Optional[int] = None,
+    arguments: Any = None,
+    numbered: bool = True,
+) -> dict:
     """
     Store a file a tool created in a conversation, e.g. an image an MCP server generated.
 
@@ -282,18 +344,33 @@ def save_tool_file(data: bytes, *, user_id: int, conversation_id: str, mime_type
         if len(details) > MAX_DETAILS_CHARS:
             details = details[:MAX_DETAILS_CHARS] + " [...]"
     with _naming:
-        taken = {(row.get("name") or "").lower() for row in db.get_conversation_files(conversation_id, user_id)}
+        taken = {
+            (row.get("name") or "").lower()
+            for row in db.get_conversation_files(conversation_id, user_id)
+        }
         name = _unique_name(stem, extension_for(mime_type), taken, numbered)
-        row = store(data, user_id, name=name, mime_type=mime_type, conversation_id=conversation_id,
-                    message_id=message_id, source=SOURCE_TOOL, origin=origin, details=details)
+        row = store(
+            data,
+            user_id,
+            name=name,
+            mime_type=mime_type,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            source=SOURCE_TOOL,
+            origin=origin,
+            details=details,
+        )
     if row.get("mime_type") == "application/pdf":
         # Like an uploaded PDF: its text and pages, for read_file and the chat's preview. In a
         # process of its own with limits, as a tool's PDF is no more trusted than a user's. This
         # blocks until the PDF is done: tools save their files in a thread (mcp/tools.py)
         from backend.services.document_handler import process_pdf_safely
+
         result = process_pdf_safely(row["path"], row["file_id"])
         if result.get("error"):
-            log.warning(f"Could not process the PDF {row['file_id']}: {result['error']}")
+            log.warning(
+                f"Could not process the PDF {row['file_id']}: {result['error']}"
+            )
     return row
 
 
@@ -301,15 +378,24 @@ def save_tool_file(data: bytes, *, user_id: int, conversation_id: str, mime_type
 # Finding
 # =========================================================================
 
-def conversation_files(conversation_id: Optional[str], user_id: Optional[int]) -> list[dict]:
+
+def conversation_files(
+    conversation_id: Optional[str], user_id: Optional[int]
+) -> list[dict]:
     """The files of a conversation, oldest first; none without a conversation or a user."""
     if not conversation_id or user_id is None:
         return []
     return db.get_conversation_files(conversation_id, user_id)
 
 
-def all_files(user_id: Optional[int], *, source: Optional[str] = None, family_mode: bool = False,
-              limit: int = 100, offset: int = 0) -> dict:
+def all_files(
+    user_id: Optional[int],
+    *,
+    source: Optional[str] = None,
+    family_mode: bool = False,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict:
     """
     The files of all of a user's conversations: the conversations by their newest file, each
     conversation's files together, newest first. Files in no conversation are not among them.
@@ -335,22 +421,34 @@ def all_files(user_id: Optional[int], *, source: Optional[str] = None, family_mo
     with db.connection() as conn:
         counts = {"upload": 0, "tool": 0}
         taken = 0
-        for kind, files, size in conn.execute(text(
-                f"SELECT f.source, count(*), coalesce(sum(f.size_bytes), 0) {joined} GROUP BY f.source"),
-                {"user_id": user_id}):
+        for kind, files, size in conn.execute(
+            text(
+                f"SELECT f.source, count(*), coalesce(sum(f.size_bytes), 0) {joined} GROUP BY f.source"
+            ),
+            {"user_id": user_id},
+        ):
             counts["tool" if kind == "tool" else "upload"] += files
             taken += int(size)
-        rows = conn.execute(text(
-            "SELECT f.*, c.name AS conversation_name, "
-            "max(f.created_at) OVER (PARTITION BY f.conversation_id) AS conversation_newest "
-            f"{joined}{' AND f.source = :source' if source else ''} "
-            "ORDER BY conversation_newest DESC, f.conversation_id, f.created_at DESC, f.file_id DESC "
-            "LIMIT :limit OFFSET :offset"),
-            {"user_id": user_id, "source": source, "limit": limit, "offset": offset})
-        return {"files": [dict(row._mapping) for row in rows], "counts": counts, "bytes": taken}
+        rows = conn.execute(
+            text(
+                "SELECT f.*, c.name AS conversation_name, "
+                "max(f.created_at) OVER (PARTITION BY f.conversation_id) AS conversation_newest "
+                f"{joined}{' AND f.source = :source' if source else ''} "
+                "ORDER BY conversation_newest DESC, f.conversation_id, f.created_at DESC, f.file_id DESC "
+                "LIMIT :limit OFFSET :offset"
+            ),
+            {"user_id": user_id, "source": source, "limit": limit, "offset": offset},
+        )
+        return {
+            "files": [dict(row._mapping) for row in rows],
+            "counts": counts,
+            "bytes": taken,
+        }
 
 
-def find_file(conversation_id: Optional[str], user_id: Optional[int], reference: str) -> dict:
+def find_file(
+    conversation_id: Optional[str], user_id: Optional[int], reference: str
+) -> dict:
     """
     The file of a conversation that a model means: by its file ID or by its name.
 
@@ -365,15 +463,23 @@ def find_file(conversation_id: Optional[str], user_id: Optional[int], reference:
     else:
         matches = [row for row in files if (row.get("name") or "") == reference]
         if not matches:
-            matches = [row for row in files if (row.get("name") or "").lower() == reference.lower()]
+            matches = [
+                row
+                for row in files
+                if (row.get("name") or "").lower() == reference.lower()
+            ]
     if len(matches) == 1:
         return matches[0]
     if matches:
         ids = ", ".join(row["file_id"] for row in matches)
-        raise FileStoreError(f"Several files of this conversation are named '{reference}'. Use the fileId of "
-                             f"the one you mean: {ids}")
-    raise FileStoreError(f"No file '{reference}' in this conversation"
-                         + (". list_files shows the files it has" if files else ": it has no files"))
+        raise FileStoreError(
+            f"Several files of this conversation are named '{reference}'. Use the fileId of "
+            f"the one you mean: {ids}"
+        )
+    raise FileStoreError(
+        f"No file '{reference}' in this conversation"
+        + (". list_files shows the files it has" if files else ": it has no files")
+    )
 
 
 def file_type(row: dict) -> str:
@@ -381,7 +487,11 @@ def file_type(row: dict) -> str:
     if row.get("mime_type"):
         return row["mime_type"]
     path = get_file_path(row["file_id"])
-    return TYPES_BY_EXTENSION.get(path.suffix.lower(), "application/octet-stream") if path else "application/octet-stream"
+    return (
+        TYPES_BY_EXTENSION.get(path.suffix.lower(), "application/octet-stream")
+        if path
+        else "application/octet-stream"
+    )
 
 
 def file_size(row: dict) -> Optional[int]:
@@ -431,21 +541,31 @@ def file_entry(row: dict) -> dict:
     """
     entry = file_ref(row)
     if "conversation_name" in row:
-        entry["conversationId"], entry["conversationName"] = row["conversation_id"], row["conversation_name"] or ""
+        entry["conversationId"], entry["conversationName"] = (
+            row["conversation_id"],
+            row["conversation_name"] or "",
+        )
     entry["source"] = "tool" if row.get("source") == "tool" else "upload"
     if row.get("origin"):
         entry["origin"] = row["origin"]
     created = row.get("created_at")
     if isinstance(created, datetime):
         # The database's times are UTC without a zone
-        created = created.replace(tzinfo=timezone.utc) if created.tzinfo is None else created.astimezone(timezone.utc)
-        entry["createdAt"] = created.isoformat(timespec="seconds").replace("+00:00", "Z")
+        created = (
+            created.replace(tzinfo=timezone.utc)
+            if created.tzinfo is None
+            else created.astimezone(timezone.utc)
+        )
+        entry["createdAt"] = created.isoformat(timespec="seconds").replace(
+            "+00:00", "Z"
+        )
     return entry
 
 
 # =========================================================================
 # Images
 # =========================================================================
+
 
 def _jpeg_in_one_pass(path: Path) -> bool:
     """
@@ -474,14 +594,21 @@ def _jpeg_in_one_pass(path: Path) -> bool:
                 segment = file.read(max(length - 2, 0))
                 if length < 2 or len(segment) != length - 2:
                     return False
-                if kind in (0xC0, 0xC1):  # Start of frame, baseline or extended sequential
+                if kind in (
+                    0xC0,
+                    0xC1,
+                ):  # Start of frame, baseline or extended sequential
                     if components is not None or len(segment) < 6:
                         return False
                     components = segment[5]
                 elif 0xC2 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC):
                     return False  # Any other frame: progressive, lossless, arithmetic coding
                 elif kind == 0xDA:  # Start of scan
-                    return components is not None and len(segment) >= 1 and segment[0] == components
+                    return (
+                        components is not None
+                        and len(segment) >= 1
+                        and segment[0] == components
+                    )
             return False
     except OSError:
         return False
@@ -500,14 +627,23 @@ def _scaled(path: Path, image, edge: int):
         TooManyPixels: More than MAX_IMAGE_PIXELS pixels would have to be decoded.
     """
     from PIL import ImageOps
+
     pixels = image.width * image.height
     longest = max(image.size)
     if longest > edge:
         # A JPEG can be decoded at 1/2, 1/4 or 1/8 of its size: the smallest that still covers
         # the result, so a camera's 50 megapixels cost what 3 do. Other formats ignore this
-        image.draft(None, (max(1, image.width * edge // longest), max(1, image.height * edge // longest)))
+        image.draft(
+            None,
+            (
+                max(1, image.width * edge // longest),
+                max(1, image.height * edge // longest),
+            ),
+        )
         if image.format in ("JPEG", "MPO") and _jpeg_in_one_pass(path):
-            pixels = image.width * image.height  # The reduced size is all that is decoded
+            pixels = (
+                image.width * image.height
+            )  # The reduced size is all that is decoded
     if pixels > MAX_IMAGE_PIXELS:
         raise TooManyPixels(f"{pixels} pixels to decode, more than {MAX_IMAGE_PIXELS}")
     # Scaled before it is turned: turning a full-size image would copy it at full size
@@ -536,11 +672,16 @@ def thumbnail(file_id: str, size: str) -> Optional[Path]:
     preview = path.with_name(f"{file_id}_thumb_{size}.webp")
     if preview.is_file():
         return preview
-    picture = path.with_name(f"{file_id}_page_1.png") if path.suffix.lower() == ".pdf" else path
+    picture = (
+        path.with_name(f"{file_id}_page_1.png")
+        if path.suffix.lower() == ".pdf"
+        else path
+    )
     if not picture.is_file():
         return None
     try:
         from PIL import Image
+
         with _decoding, Image.open(picture) as source:
             image = _scaled(picture, source, edge)
             if image.mode not in ("RGB", "RGBA"):
@@ -572,12 +713,15 @@ def agent_image(data_url: str) -> str:
     import base64
     import tempfile
     from PIL import Image
+
     match = _DATA_URL.match(data_url or "")
     if not match:
         raise ValueError("The agent's image must be a data URL of an image")
-    encoded = data_url[match.end():]
+    encoded = data_url[match.end() :]
     if len(encoded) > MAX_AGENT_IMAGE_BYTES * 4 // 3 + 4:
-        raise ValueError(f"The agent's image is larger than {MAX_AGENT_IMAGE_BYTES // (1024 * 1024)} MB")
+        raise ValueError(
+            f"The agent's image is larger than {MAX_AGENT_IMAGE_BYTES // (1024 * 1024)} MB"
+        )
     try:
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
@@ -597,8 +741,12 @@ def agent_image(data_url: str) -> str:
             raise ValueError("The agent's image has too many pixels") from None
         except Exception as e:
             log.info(f"Agent image not readable: {type(e).__name__}: {e}")
-            raise ValueError("The agent's image is not an image that can be read") from None
-    return "data:image/webp;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+            raise ValueError(
+                "The agent's image is not an image that can be read"
+            ) from None
+    return "data:image/webp;base64," + base64.b64encode(output.getvalue()).decode(
+        "ascii"
+    )
 
 
 # The scaled copy a vision model gets is kept next to the file (image_for_model()), as JPEG or PNG
@@ -626,9 +774,14 @@ def image_for_model(file_id: str) -> Optional[tuple[bytes, str]]:
             return copy.read_bytes(), mime_type
     try:
         from PIL import Image
+
         with _decoding, Image.open(path) as source:
             fits = max(source.size) <= MODEL_IMAGE_EDGE
-            if fits and source.format == "JPEG" and path.stat().st_size <= MODEL_IMAGE_MAX_BYTES:
+            if (
+                fits
+                and source.format == "JPEG"
+                and path.stat().st_size <= MODEL_IMAGE_MAX_BYTES
+            ):
                 return path.read_bytes(), "image/jpeg"
             image = _scaled(path, source, MODEL_IMAGE_EDGE)
             output = io.BytesIO()
@@ -639,7 +792,9 @@ def image_for_model(file_id: str) -> Optional[tuple[bytes, str]]:
                 image.convert("RGB").save(output, "JPEG", quality=88)
                 suffix, mime_type = _MODEL_COPIES[0]
     except Exception as e:
-        log.warning(f"Image {file_id} can't be prepared for the model: {type(e).__name__}: {e}")
+        log.warning(
+            f"Image {file_id} can't be prepared for the model: {type(e).__name__}: {e}"
+        )
         return None
     data = output.getvalue()
     try:
@@ -663,8 +818,10 @@ def image_as_uploaded(file_id: str) -> Optional[tuple[bytes, str]]:
     if path is None:
         return None
     mime_type = TYPES_BY_EXTENSION.get(path.suffix.lower())
-    if (mime_type in ("image/jpeg", "image/png", "image/gif", "image/webp")
-            and path.stat().st_size <= MODEL_UPLOAD_MAX_BYTES):
+    if (
+        mime_type in ("image/jpeg", "image/png", "image/gif", "image/webp")
+        and path.stat().st_size <= MODEL_UPLOAD_MAX_BYTES
+    ):
         try:
             return path.read_bytes(), mime_type
         except OSError as e:
@@ -677,6 +834,7 @@ def image_dimensions(path: Path) -> Optional[tuple[int, int]]:
     """An image file's width and height from its header (nothing decoded), None if it can't be read."""
     try:
         from PIL import Image
+
         with Image.open(path) as image:
             return image.size
     except Exception:
@@ -688,42 +846,58 @@ def model_size(width: int, height: int) -> tuple[int, int]:
     longest = max(width, height, 1)
     if longest <= MODEL_IMAGE_EDGE:
         return width, height
-    return max(1, round(width * MODEL_IMAGE_EDGE / longest)), max(1, round(height * MODEL_IMAGE_EDGE / longest))
+    return max(1, round(width * MODEL_IMAGE_EDGE / longest)), max(
+        1, round(height * MODEL_IMAGE_EDGE / longest)
+    )
 
 
 @dataclass(frozen=True)
 class ImagePart:
     """A part of an image as a vision model gets it (image_part_for_model())."""
+
     data: bytes
     mime_type: str
-    box: tuple[int, int, int, int]  # The part in pixels of the image as shown: left, top, right, bottom
-    width: int                      # What the model gets, in pixels
+    box: tuple[
+        int, int, int, int
+    ]  # The part in pixels of the image as shown: left, top, right, bottom
+    width: int  # What the model gets, in pixels
     height: int
 
     @property
     def scale(self) -> float:
         """How large the model sees the part: 1.0 is the image's own resolution."""
-        return max(self.width, self.height) / max(self.box[2] - self.box[0], self.box[3] - self.box[1], 1)
+        return max(self.width, self.height) / max(
+            self.box[2] - self.box[0], self.box[3] - self.box[1], 1
+        )
 
 
-def _stored_region(region: tuple[float, float, float, float], orientation: Optional[int]) -> tuple:
+def _stored_region(
+    region: tuple[float, float, float, float], orientation: Optional[int]
+) -> tuple:
     """
     A part of an image as it is shown (left, top, right, bottom as fractions) in the stored image,
     which its EXIF orientation turns to be shown (the turns of ImageOps.exif_transpose()).
     """
     left, top, right, bottom = region
     return {
-        2: (1 - right, top, 1 - left, bottom),              # Mirrored
-        3: (1 - right, 1 - bottom, 1 - left, 1 - top),      # Upside down
-        4: (left, 1 - bottom, right, 1 - top),              # Flipped
-        5: (top, left, bottom, right),                      # Mirrored along the diagonal
-        6: (top, 1 - right, bottom, 1 - left),              # Shown a quarter turn clockwise
-        7: (1 - bottom, 1 - right, 1 - top, 1 - left),      # Mirrored along the other diagonal
-        8: (1 - bottom, left, 1 - top, right),              # Shown a quarter turn counterclockwise
+        2: (1 - right, top, 1 - left, bottom),  # Mirrored
+        3: (1 - right, 1 - bottom, 1 - left, 1 - top),  # Upside down
+        4: (left, 1 - bottom, right, 1 - top),  # Flipped
+        5: (top, left, bottom, right),  # Mirrored along the diagonal
+        6: (top, 1 - right, bottom, 1 - left),  # Shown a quarter turn clockwise
+        7: (
+            1 - bottom,
+            1 - right,
+            1 - top,
+            1 - left,
+        ),  # Mirrored along the other diagonal
+        8: (1 - bottom, left, 1 - top, right),  # Shown a quarter turn counterclockwise
     }.get(orientation, region)
 
 
-def image_part_for_model(file_id: str, region: tuple[float, float, float, float]) -> Optional[ImagePart]:
+def image_part_for_model(
+    file_id: str, region: tuple[float, float, float, float]
+) -> Optional[ImagePart]:
     """
     A part of an image as a vision model gets it, to look closer: cut from the image at its own
     resolution, then scaled like a whole image, to at most MODEL_IMAGE_EDGE pixels on its longer
@@ -743,21 +917,36 @@ def image_part_for_model(file_id: str, region: tuple[float, float, float, float]
         return None
     try:
         from PIL import Image
-        turns = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
-                 4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
-                 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE, 8: Image.Transpose.ROTATE_90}
+
+        turns = {
+            2: Image.Transpose.FLIP_LEFT_RIGHT,
+            3: Image.Transpose.ROTATE_180,
+            4: Image.Transpose.FLIP_TOP_BOTTOM,
+            5: Image.Transpose.TRANSPOSE,
+            6: Image.Transpose.ROTATE_270,
+            7: Image.Transpose.TRANSVERSE,
+            8: Image.Transpose.ROTATE_90,
+        }
         with _decoding, Image.open(path) as source:
             width, height = source.size
             jpeg = source.format in ("JPEG", "MPO")
             pixels = width * height
             # Reading the orientation decodes a PNG that keeps it behind its pixels
             if not jpeg and pixels > MAX_IMAGE_PIXELS:
-                raise ValueError(f"{pixels} pixels to decode, more than {MAX_IMAGE_PIXELS}")
+                raise ValueError(
+                    f"{pixels} pixels to decode, more than {MAX_IMAGE_PIXELS}"
+                )
             orientation = source.getexif().get(0x0112)
             left, top, right, bottom = _stored_region(region, orientation)
             # The part in pixels of the stored image, at least one pixel wide and high
-            x0, y0 = min(int(left * width), width - 1), min(int(top * height), height - 1)
-            x1, y1 = min(max(math.ceil(right * width), x0 + 1), width), min(max(math.ceil(bottom * height), y0 + 1), height)
+            x0, y0 = (
+                min(int(left * width), width - 1),
+                min(int(top * height), height - 1),
+            )
+            x1, y1 = (
+                min(max(math.ceil(right * width), x0 + 1), width),
+                min(max(math.ceil(bottom * height), y0 + 1), height),
+            )
             longest = max(x1 - x0, y1 - y0)
             if jpeg:
                 # A JPEG can be decoded at 1/2, 1/4 or 1/8 of its size (as _scaled()): the smallest
@@ -767,17 +956,40 @@ def image_part_for_model(file_id: str, region: tuple[float, float, float, float]
                 if one_pass and pixels > MAX_IMAGE_PIXELS:
                     # A camera's photo with more pixels than are decoded at once: at the largest
                     # of those sizes that is not, so its parts are seen closer, if not at full size
-                    share = min(share, next((1 / divisor for divisor in (2, 4, 8)
-                                             if pixels / divisor ** 2 <= MAX_IMAGE_PIXELS), share))
+                    share = min(
+                        share,
+                        next(
+                            (
+                                1 / divisor
+                                for divisor in (2, 4, 8)
+                                if pixels / divisor**2 <= MAX_IMAGE_PIXELS
+                            ),
+                            share,
+                        ),
+                    )
                 if share < 1:
-                    source.draft(None, (max(1, math.ceil(width * share)), max(1, math.ceil(height * share))))
+                    source.draft(
+                        None,
+                        (
+                            max(1, math.ceil(width * share)),
+                            max(1, math.ceil(height * share)),
+                        ),
+                    )
                     if one_pass:
                         pixels = source.width * source.height
             if pixels > MAX_IMAGE_PIXELS:
-                raise ValueError(f"{pixels} pixels to decode, more than {MAX_IMAGE_PIXELS}")
+                raise ValueError(
+                    f"{pixels} pixels to decode, more than {MAX_IMAGE_PIXELS}"
+                )
             across, down = source.width / width, source.height / height
-            part = source.crop((int(x0 * across), int(y0 * down),
-                                min(math.ceil(x1 * across), source.width), min(math.ceil(y1 * down), source.height)))
+            part = source.crop(
+                (
+                    int(x0 * across),
+                    int(y0 * down),
+                    min(math.ceil(x1 * across), source.width),
+                    min(math.ceil(y1 * down), source.height),
+                )
+            )
             part.thumbnail((MODEL_IMAGE_EDGE, MODEL_IMAGE_EDGE))
             if orientation in turns:
                 part = part.transpose(turns[orientation])
@@ -789,16 +1001,26 @@ def image_part_for_model(file_id: str, region: tuple[float, float, float, float]
                 part.convert("RGB").save(output, "JPEG", quality=92)
                 mime_type = "image/jpeg"
             # Where the part is in the image as shown, in its pixels
-            shown_width, shown_height = (height, width) if orientation in (5, 6, 7, 8) else (width, height)
-            box = (round(region[0] * shown_width), round(region[1] * shown_height),
-                   round(region[2] * shown_width), round(region[3] * shown_height))
+            shown_width, shown_height = (
+                (height, width) if orientation in (5, 6, 7, 8) else (width, height)
+            )
+            box = (
+                round(region[0] * shown_width),
+                round(region[1] * shown_height),
+                round(region[2] * shown_width),
+                round(region[3] * shown_height),
+            )
             return ImagePart(output.getvalue(), mime_type, box, part.width, part.height)
     except Exception as e:
-        log.warning(f"A part of image {file_id} can't be prepared for the model: {type(e).__name__}: {e}")
+        log.warning(
+            f"A part of image {file_id} can't be prepared for the model: {type(e).__name__}: {e}"
+        )
         return None
 
 
-def image_part_data(file_id: str, region: tuple[float, float, float, float]) -> Optional[tuple[bytes, str]]:
+def image_part_data(
+    file_id: str, region: tuple[float, float, float, float]
+) -> Optional[tuple[bytes, str]]:
     """
     A part of an image as image_part_for_model() cuts it, for the history, which sends it again in
     every later turn: made once and kept next to the file (<file ID>_part_<region>.jpg or .png,
@@ -819,7 +1041,9 @@ def image_part_data(file_id: str, region: tuple[float, float, float, float]) -> 
     if part is None:
         return None
     try:
-        copy = path.with_name(f"{file_id}_part_{key}{'.png' if part.mime_type == 'image/png' else '.jpg'}")
+        copy = path.with_name(
+            f"{file_id}_part_{key}{'.png' if part.mime_type == 'image/png' else '.jpg'}"
+        )
         partial = copy.with_name(f"{copy.name}.{secrets.token_hex(4)}.part")
         partial.write_bytes(part.data)
         partial.replace(copy)

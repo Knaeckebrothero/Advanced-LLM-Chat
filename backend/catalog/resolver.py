@@ -16,6 +16,7 @@ api_key_env; keys are never stored in the database.
 The user dicts are those of backend.security.auth.get_current_user():
 user_id, email, is_guest. Conversations are rows from db.get_conversation_by_id().
 """
+
 import logging
 import os
 import re
@@ -23,7 +24,13 @@ from datetime import date
 from typing import Optional
 
 from backend.database import db
-from backend.llm.types import API_CHAT_COMPLETIONS, MODEL_APIS, ModelConfig, auxiliary_model_from_env, model_from_env
+from backend.llm.types import (
+    API_CHAT_COMPLETIONS,
+    MODEL_APIS,
+    ModelConfig,
+    auxiliary_model_from_env,
+    model_from_env,
+)
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +57,7 @@ class ModelNotAllowed(Exception):
 # =========================================================================
 # Users and permissions
 # =========================================================================
+
 
 def is_guest(user: Optional[dict]) -> bool:
     """Whether the user is a guest. A missing user is treated as a guest (most restrictive)."""
@@ -91,7 +99,9 @@ def persona_of_another(persona: dict, user: Optional[dict]) -> bool:
     has nothing to do with it: that only hides a persona in family mode.
     """
     creator = persona.get("created_by")
-    return not persona.get("public") and creator is not None and creator != _user_id(user)
+    return (
+        not persona.get("public") and creator is not None and creator != _user_id(user)
+    )
 
 
 def persona_usable(persona: Optional[dict], user: Optional[dict]) -> bool:
@@ -121,6 +131,7 @@ def persona_usable(persona: Optional[dict], user: Optional[dict]) -> bool:
 # Building ModelConfig
 # =========================================================================
 
+
 def _env_key(provider: dict) -> Optional[str]:
     """The value of the provider's api_key_env variable, or None if unnamed, unset or blank."""
     env_name = provider.get("api_key_env")
@@ -140,7 +151,9 @@ def provider_api_key(provider: dict) -> Optional[str]:
     """
     value = _env_key(provider)
     if value is None and provider.get("api_key_env"):
-        log.warning(f"Provider '{provider.get('name')}': environment variable {provider['api_key_env']} is not set")
+        log.warning(
+            f"Provider '{provider.get('name')}': environment variable {provider['api_key_env']} is not set"
+        )
     return value
 
 
@@ -183,7 +196,9 @@ def build_model_config(model: dict, provider: dict) -> ModelConfig:
         privacy_tier=model.get("privacy_tier") or provider["privacy_tier"],
         currency=provider.get("currency") or "USD",
         reported_cost_unit=_float(provider.get("reported_cost_unit")),
-        api=model.get("api") if model.get("api") in MODEL_APIS else API_CHAT_COMPLETIONS,
+        api=model.get("api")
+        if model.get("api") in MODEL_APIS
+        else API_CHAT_COMPLETIONS,
         supports_tools=_bool(model.get("supports_tools"), True),
         supports_vision=_bool(model.get("supports_vision"), False),
         reasoning=model.get("reasoning") or "none",
@@ -212,6 +227,7 @@ def _config_for_row(model: dict) -> ModelConfig:
 # Resolution
 # =========================================================================
 
+
 def _conversation_model_id(conversation: Optional[dict]) -> Optional[int]:
     """The model stored with a conversation (row or API dict)."""
     if not conversation:
@@ -230,7 +246,7 @@ def _default_model_id(user: Optional[dict]) -> Optional[int]:
 def resolve_model(
     user: Optional[dict],
     model_id: Optional[int] = None,
-    conversation: Optional[dict] = None
+    conversation: Optional[dict] = None,
 ) -> ModelConfig:
     """
     Decide which model answers.
@@ -255,7 +271,9 @@ def resolve_model(
     if model_id is not None:
         model = db.get_llm_model_by_id(model_id)
         if not model_usable(model, user):
-            log.warning(f"Model {model_id} requested by user {_user_id(user)} is not available")
+            log.warning(
+                f"Model {model_id} requested by user {_user_id(user)} is not available"
+            )
             raise ModelNotAllowed(f"Model {model_id} is not available")
         log.debug(f"Resolved requested model {model_id} ({model['display_name']})")
         return _config_for_row(model)
@@ -271,12 +289,16 @@ def resolve_model(
         if model_usable(model, user):
             log.debug(f"Resolved {source} model {candidate} ({model['display_name']})")
             return _config_for_row(model)
-        log.info(f"The {source} model {candidate} is not available for user {_user_id(user)}, falling back")
+        log.info(
+            f"The {source} model {candidate} is not available for user {_user_id(user)}, falling back"
+        )
 
     # 4. The first enabled catalog model
     models = db.get_llm_models(enabled_only=True, guests_only=is_guest(user))
     if models:
-        log.debug(f"Resolved first catalog model {models[0]['id']} ({models[0]['display_name']})")
+        log.debug(
+            f"Resolved first catalog model {models[0]['id']} ({models[0]['display_name']})"
+        )
         return _config_for_row(models[0])
 
     # 5. The environment model, as before the catalog
@@ -305,7 +327,9 @@ def resolve_auxiliary_model() -> Optional[ModelConfig]:
     return auxiliary_model_from_env()
 
 
-def resolve_memory_model(user: Optional[dict], conversation: Optional[dict]) -> Optional[ModelConfig]:
+def resolve_memory_model(
+    user: Optional[dict], conversation: Optional[dict]
+) -> Optional[ModelConfig]:
     """
     The model that reviews a conversation for the memory (backend/services/memory_review.py).
 
@@ -324,10 +348,14 @@ def resolve_memory_model(user: Optional[dict], conversation: Optional[dict]) -> 
             config = _config_for_row(model)
             if config.supports_tools:
                 return config
-            log.info(f"Memory model {memory_model_id} doesn't support tools, using the chat's model")
+            log.info(
+                f"Memory model {memory_model_id} doesn't support tools, using the chat's model"
+            )
         else:
-            log.info(f"Memory model {memory_model_id} is not available for user {_user_id(user)}, "
-                     f"using the chat's model")
+            log.info(
+                f"Memory model {memory_model_id} is not available for user {_user_id(user)}, "
+                f"using the chat's model"
+            )
     try:
         config = resolve_model(user, conversation=conversation)
     except (ModelNotAllowed, ModelNotAvailable) as e:
@@ -360,6 +388,7 @@ def get_model_config(model_id: int) -> ModelConfig:
 # =========================================================================
 # Personas
 # =========================================================================
+
 
 def format_date(day: date) -> str:
     """The date as {{date}} shows it, e.g. "Friday, 30 October 2026"."""
@@ -403,7 +432,7 @@ def render_prompt(
     *,
     user_name: str,
     language: Optional[str],
-    today: Optional[date] = None
+    today: Optional[date] = None,
 ) -> str:
     """
     Fill the {{placeholders}} of a persona prompt.
@@ -439,7 +468,9 @@ def render_prompt(
             value = variable.get("default")
         replacements[name] = "" if value is None else str(value)
 
-    return PLACEHOLDER_PATTERN.sub(lambda match: replacements.get(match.group(1), match.group(0)), template)
+    return PLACEHOLDER_PATTERN.sub(
+        lambda match: replacements.get(match.group(1), match.group(0)), template
+    )
 
 
 def render_persona_prompt(
@@ -447,7 +478,7 @@ def render_persona_prompt(
     values: Optional[dict],
     *,
     user_name: str,
-    language: Optional[str]
+    language: Optional[str],
 ) -> Optional[str]:
     """
     The rendered system prompt of a persona.
@@ -480,7 +511,7 @@ def persona_prompt_for_conversation(
     user: Optional[dict],
     conversation: Optional[dict],
     *,
-    language: Optional[str] = None
+    language: Optional[str] = None,
 ) -> Optional[str]:
     """
     The rendered persona prompt of a conversation, for the runtime.
@@ -502,7 +533,9 @@ def persona_prompt_for_conversation(
         return None
     persona = db.get_persona_by_id(persona_id)
     if not persona_usable(persona, user):
-        log.info(f"Persona {persona_id} is not available for user {_user_id(user)}, answering without it")
+        log.info(
+            f"Persona {persona_id} is not available for user {_user_id(user)}, answering without it"
+        )
         return None
     return render_prompt(
         persona["system_prompt"],
@@ -513,7 +546,9 @@ def persona_prompt_for_conversation(
     )
 
 
-def persona_tool_groups(user: Optional[dict], conversation: Optional[dict]) -> Optional[list[str]]:
+def persona_tool_groups(
+    user: Optional[dict], conversation: Optional[dict]
+) -> Optional[list[str]]:
     """
     The tool groups the conversation's persona selected, for the runtime.
 
@@ -554,6 +589,7 @@ def persona_skills(user: Optional[dict], conversation: Optional[dict]) -> list[d
     if not persona_usable(persona, user) or not persona.get("skills"):
         return []
     from backend.services.skills import agent_skills
+
     return agent_skills(persona["skills"])
 
 
@@ -598,7 +634,9 @@ def conversation_hidden(conversation: Optional[dict]) -> bool:
     chat of a hidden conversation (docs/side_chats.md).
     """
     conversation = conversation or {}
-    if bool(conversation.get("hidden")) or _persona_hidden(conversation.get("persona_id")):
+    if bool(conversation.get("hidden")) or _persona_hidden(
+        conversation.get("persona_id")
+    ):
         return True
     if conversation.get("side_chat") and conversation.get("parent_id"):
         parent = db.get_conversation_by_id(conversation["parent_id"]) or {}

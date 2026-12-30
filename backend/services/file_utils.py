@@ -21,14 +21,14 @@ FILE_ID_PATTERN = re.compile(r"file_\d+_[0-9a-f]+")
 
 # Supported audio MIME types
 SUPPORTED_AUDIO_TYPES = {
-    'audio/webm': 'webm',
-    'audio/ogg': 'ogg',
-    'audio/mp4': 'm4a',
-    'audio/mpeg': 'mp3',
-    'audio/wav': 'wav',
-    'audio/x-wav': 'wav',
-    'audio/mp3': 'mp3',
-    'audio/m4a': 'm4a',
+    "audio/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/mp4": "m4a",
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/mp3": "mp3",
+    "audio/m4a": "m4a",
 }
 
 
@@ -72,7 +72,11 @@ def stored_file_ids() -> set[str]:
     files_dir = Path(FILES_DIR)
     if not files_dir.is_dir():
         return set()
-    return {path.stem for path in files_dir.iterdir() if path.is_file() and is_file_id(path.stem)}
+    return {
+        path.stem
+        for path in files_dir.iterdir()
+        if path.is_file() and is_file_id(path.stem)
+    }
 
 
 def stored_bytes(file_ids) -> int:
@@ -136,11 +140,11 @@ def delete_stored_file(file_id: str) -> int:
 def is_audio(mime_type: str) -> bool:
     """Check if the MIME type is a supported audio format."""
     # Handle MIME types with parameters (e.g., "audio/webm;codecs=opus")
-    base_mime = mime_type.lower().split(';')[0].strip()
+    base_mime = mime_type.lower().split(";")[0].strip()
     return base_mime in SUPPORTED_AUDIO_TYPES
 
 
 def get_audio_extension(mime_type: str) -> Optional[str]:
     """Get the file extension for an audio MIME type."""
-    base_mime = mime_type.lower().split(';')[0].strip()
+    base_mime = mime_type.lower().split(";")[0].strip()
     return SUPPORTED_AUDIO_TYPES.get(base_mime)

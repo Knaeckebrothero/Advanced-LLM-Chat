@@ -1,6 +1,7 @@
 """
 Message API endpoints.
 """
+
 import asyncio
 import json
 import logging
@@ -32,17 +33,30 @@ from backend.models.message import (
     SystemPromptUpdate,
     MessageStartEvent,
     ConversationSummary,
-    AgentStep
+    AgentStep,
 )
 from backend.database import db
 from backend.api.conversations import format_messages_for_client
 from backend.security.auth import get_current_user, verify_conversation_ownership
 from backend.security.errors import answer_error
-from backend.security.guest_limits import count_guest_request, guest_write, rate_limit_guest
+from backend.security.guest_limits import (
+    count_guest_request,
+    guest_write,
+    rate_limit_guest,
+)
 from backend.security.logging import crud_logger
 from backend.llm import (
-    ModelConfig, ToolRegistry, Usage, build_system_prompt, run_agent, skill_tools, tools_for_groups,
-    with_instructions, with_mcp_servers, with_memory, with_skills
+    ModelConfig,
+    ToolRegistry,
+    Usage,
+    build_system_prompt,
+    run_agent,
+    skill_tools,
+    tools_for_groups,
+    with_instructions,
+    with_mcp_servers,
+    with_memory,
+    with_skills,
 )
 from backend.llm.prompts import hide_section, without_hide_section
 from backend.llm.tools import MEMORY_TOOL_NAMES
@@ -61,17 +75,41 @@ from backend.catalog.resolver import (
 from backend.services import answer_runs
 from backend.services import knowledge_base as kb
 from backend.services import memory_snapshot
-from backend.services.hidden_content import auto_hide_definition, family_mode, restore_hidden, visible
-from backend.services.mcp.tools import McpToolset, Notice, notice_step, tools_for_answer as mcp_tools_for_answer
+from backend.services.hidden_content import (
+    auto_hide_definition,
+    family_mode,
+    restore_hidden,
+    visible,
+)
+from backend.services.mcp.tools import (
+    McpToolset,
+    Notice,
+    notice_step,
+    tools_for_answer as mcp_tools_for_answer,
+)
 from backend.services.llm import generate_reply
 from backend.llm.images import image_limit, limit_images, reads_files
 from backend.llm.tool_record import with_text as record_with_text
 from backend.services.conversation_history import (
-    CONTINUE_NOTE, ConversationHistoryBuilder, HistoryEntry, continue_message, entry_tokens, estimate_tokens,
-    history_token_budget, limit_entry_images, message_token_cap, needs_continue_note, resolve_images, summary_message
+    CONTINUE_NOTE,
+    ConversationHistoryBuilder,
+    HistoryEntry,
+    continue_message,
+    entry_tokens,
+    estimate_tokens,
+    history_token_budget,
+    limit_entry_images,
+    message_token_cap,
+    needs_continue_note,
+    resolve_images,
+    summary_message,
 )
 from backend.config import DEFAULT_CONTEXT_WINDOW
-from backend.services.conversation_summary import SummaryFailed, messages_to_summarize, summarize
+from backend.services.conversation_summary import (
+    SummaryFailed,
+    messages_to_summarize,
+    summarize,
+)
 from backend.models.attachments import AttachmentType
 from backend.services.tts_handler import (
     delete_message_tts_cache,
@@ -101,7 +139,9 @@ class NoModelAvailableError(Exception):
     """No model can answer this request."""
 
 
-def _resolve_model(current_user: dict, conversation_id: str, model_id: Optional[int] = None) -> ModelConfig:
+def _resolve_model(
+    current_user: dict, conversation_id: str, model_id: Optional[int] = None
+) -> ModelConfig:
     """
     The model that answers in this conversation.
 
@@ -121,13 +161,15 @@ def _resolve_model(current_user: dict, conversation_id: str, model_id: Optional[
         raise NoModelAvailableError(str(e) or NO_MODEL_MESSAGE)
 
 
-def _own_system_prompt(conversation: Optional[dict], hide: bool = False) -> Optional[str]:
+def _own_system_prompt(
+    conversation: Optional[dict], hide: bool = False
+) -> Optional[str]:
     """
     The conversation's own system prompt, set in manual editing: it is sent as it is, in place
     of the one built from the conversation's agent. None without one ('' sends none). With
     hide (a device in family mode) without its hidden lines, like the memory.
     """
-    own = (conversation or {}).get('system_prompt')
+    own = (conversation or {}).get("system_prompt")
     if own is None:
         return None
     return (visible(own) or "") if hide else own
@@ -142,13 +184,22 @@ def _system_prompt(current_user: dict, conversation_id: str, tools=None) -> str:
     own = _own_system_prompt(conversation)
     if own is not None:
         return own
-    return build_system_prompt(persona_prompt_for_conversation(current_user, conversation), tools,
-                               auto_memory=persona_auto_memory(current_user, conversation))
+    return build_system_prompt(
+        persona_prompt_for_conversation(current_user, conversation),
+        tools,
+        auto_memory=persona_auto_memory(current_user, conversation),
+    )
 
 
-def _agent_tools(current_user: dict, conversation: Optional[dict], config: ModelConfig,
-                 hide: bool = False, hide_definition: str = "", skills: Iterable[dict] = (),
-                 answer_id: Optional[int] = None) -> Optional[ToolRegistry]:
+def _agent_tools(
+    current_user: dict,
+    conversation: Optional[dict],
+    config: ModelConfig,
+    hide: bool = False,
+    hide_definition: str = "",
+    skills: Iterable[dict] = (),
+    answer_id: Optional[int] = None,
+) -> Optional[ToolRegistry]:
     """
     The tools for an answer: the tools the server enables, limited to the tool
     groups of the conversation's persona (if it has a selection; the knowledge
@@ -167,18 +218,29 @@ def _agent_tools(current_user: dict, conversation: Optional[dict], config: Model
     """
     if not config.supports_tools:
         return None
-    tools = tools_for_groups(persona_tool_groups(current_user, conversation), user_id=current_user['user_id'],
-                             guest=bool(current_user.get('is_guest')), conversation=conversation,
-                             vault=persona_vault(current_user, conversation), vision=config.supports_vision,
-                             family_mode=hide, hide_definition=hide_definition, answer_id=answer_id)
+    tools = tools_for_groups(
+        persona_tool_groups(current_user, conversation),
+        user_id=current_user["user_id"],
+        guest=bool(current_user.get("is_guest")),
+        conversation=conversation,
+        vault=persona_vault(current_user, conversation),
+        vision=config.supports_vision,
+        family_mode=hide,
+        hide_definition=hide_definition,
+        answer_id=answer_id,
+    )
     for tool in skill_tools(list(skills)):
         tools.add(tool)
     return tools if len(tools) else None
 
 
-def _memory_prompt(system_prompt: str, current_user: dict, conversation: Optional[dict],
-                   tools: Optional[ToolRegistry], hide: bool = False
-                   ) -> Tuple[str, Optional[memory_snapshot.PromptMemory]]:
+def _memory_prompt(
+    system_prompt: str,
+    current_user: dict,
+    conversation: Optional[dict],
+    tools: Optional[ToolRegistry],
+    hide: bool = False,
+) -> Tuple[str, Optional[memory_snapshot.PromptMemory]]:
     """
     The system prompt with the agent's memory, if it has the memory tools (the knowledge base),
     and that memory: the prompt shows the conversation's snapshot of it
@@ -192,38 +254,52 @@ def _memory_prompt(system_prompt: str, current_user: dict, conversation: Optiona
     if tools is None or not set(tools.names()) & set(MEMORY_TOOL_NAMES):
         return system_prompt, None
     vault = persona_vault(current_user, conversation)
-    memory = kb.get_memory(current_user['user_id'], vault, family_mode=hide)
-    content = memory['content'] if memory else None
-    if not (conversation or {}).get('id'):
-        return with_memory(system_prompt, content), None  # No conversation to keep a snapshot for
+    memory = kb.get_memory(current_user["user_id"], vault, family_mode=hide)
+    content = memory["content"] if memory else None
+    if not (conversation or {}).get("id"):
+        return with_memory(
+            system_prompt, content
+        ), None  # No conversation to keep a snapshot for
     # A side chat with its parent's agent shows its parent's snapshot, so its requests begin as the
     # parent's do (docs/side_chats.md); with another agent (another memory) it keeps its own
-    fork = db.get_fork(conversation['id'])
-    parent = db.get_conversation_by_id(fork['parent_id']) if fork else None
-    owner = parent['id'] if parent and parent.get('persona_id') == conversation.get('persona_id') else conversation['id']
+    fork = db.get_fork(conversation["id"])
+    parent = db.get_conversation_by_id(fork["parent_id"]) if fork else None
+    owner = (
+        parent["id"]
+        if parent and parent.get("persona_id") == conversation.get("persona_id")
+        else conversation["id"]
+    )
     shown = memory_snapshot.prompt_memory(owner, content, vault, hide)
     return with_memory(system_prompt, shown.content, today=shown.day), shown
 
 
-def _resolve_model_or_503(current_user: dict, conversation_id: str, model_id: Optional[int] = None) -> ModelConfig:
+def _resolve_model_or_503(
+    current_user: dict, conversation_id: str, model_id: Optional[int] = None
+) -> ModelConfig:
     """_resolve_model for the non-streaming endpoints: no model is a 503."""
     try:
         return _resolve_model(current_user, conversation_id, model_id)
     except NoModelAvailableError as e:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
+        )
 
 
 def _step_to_dict(step) -> dict:
     """An agent step as stored and streamed; callId only on tool steps."""
     step_dict = step.model_dump()
-    if step_dict.get('callId') is None:
-        step_dict.pop('callId', None)
+    if step_dict.get("callId") is None:
+        step_dict.pop("callId", None)
     return step_dict
 
 
-async def _mcp_tools(current_user: dict, conversation: Optional[dict], config: ModelConfig,
-                     tools: Optional[ToolRegistry], answer_id: Optional[int] = None
-                     ) -> Tuple[Optional[ToolRegistry], McpToolset]:
+async def _mcp_tools(
+    current_user: dict,
+    conversation: Optional[dict],
+    config: ModelConfig,
+    tools: Optional[ToolRegistry],
+    answer_id: Optional[int] = None,
+) -> Tuple[Optional[ToolRegistry], McpToolset]:
     """
     The tools of the agent's MCP servers added to an answer's tools (docs/mcp.md). A failure
     here never fails the answer: it goes on without MCP tools. The files their results bring
@@ -233,9 +309,14 @@ async def _mcp_tools(current_user: dict, conversation: Optional[dict], config: M
         return tools, McpToolset()
     registry = tools if tools is not None else ToolRegistry()
     try:
-        toolset = await mcp_tools_for_answer(current_user, conversation, set(registry.names()), answer_id)
+        toolset = await mcp_tools_for_answer(
+            current_user, conversation, set(registry.names()), answer_id
+        )
     except Exception as e:
-        crud_logger.error(f"MCP tools of conversation {(conversation or {}).get('id')} failed: {e}", exc_info=True)
+        crud_logger.error(
+            f"MCP tools of conversation {(conversation or {}).get('id')} failed: {e}",
+            exc_info=True,
+        )
         return tools, McpToolset()
     for tool in toolset.tools:
         registry.add(tool)
@@ -245,13 +326,16 @@ async def _mcp_tools(current_user: dict, conversation: Optional[dict], config: M
 @dataclass
 class AnswerParts:
     """What an answer in a conversation is built from, its system prompt still in its two parts."""
+
     tools: Optional[ToolRegistry]
     history_builder: ConversationHistoryBuilder
-    base_prompt: str            # The system prompt without the conversation's system messages
-    own_prompt: bool            # base_prompt is the conversation's own, not built from its agent
-    instructions: List[str]     # The conversation's system messages, which follow it
-    notices: List[Notice]       # The MCP servers that gave no tools
-    memory: Optional[memory_snapshot.PromptMemory] = None  # The memory the prompt shows (memory_snapshot)
+    base_prompt: str  # The system prompt without the conversation's system messages
+    own_prompt: bool  # base_prompt is the conversation's own, not built from its agent
+    instructions: List[str]  # The conversation's system messages, which follow it
+    notices: List[Notice]  # The MCP servers that gave no tools
+    memory: Optional[memory_snapshot.PromptMemory] = (
+        None  # The memory the prompt shows (memory_snapshot)
+    )
 
     @property
     def system_prompt(self) -> str:
@@ -266,20 +350,39 @@ async def _answer_context(
     mcp: bool = True,
     answer_id: Optional[int] = None,
     hide: bool = False,
-    before_message: Optional[dict] = None
-) -> Tuple[Optional[ToolRegistry], ConversationHistoryBuilder, str, int, List[Notice],
-           Optional[memory_snapshot.PromptMemory]]:
+    before_message: Optional[dict] = None,
+) -> Tuple[
+    Optional[ToolRegistry],
+    ConversationHistoryBuilder,
+    str,
+    int,
+    List[Notice],
+    Optional[memory_snapshot.PromptMemory],
+]:
     """
     What an answer in this conversation is built from (_answer_parts()): the tools, the
     history builder, the system prompt, the token budget of the history, the MCP servers
     that gave no tools (to show as steps), and the memory the prompt shows (for the notes of
     the user messages, memory_snapshot.with_notes()).
     """
-    parts = await _answer_parts(current_user, conversation_id, config, mcp=mcp, answer_id=answer_id, hide=hide,
-                                before_message=before_message)
+    parts = await _answer_parts(
+        current_user,
+        conversation_id,
+        config,
+        mcp=mcp,
+        answer_id=answer_id,
+        hide=hide,
+        before_message=before_message,
+    )
     system_prompt = parts.system_prompt
-    return (parts.tools, parts.history_builder, system_prompt,
-            history_token_budget(config, system_prompt, parts.tools), parts.notices, parts.memory)
+    return (
+        parts.tools,
+        parts.history_builder,
+        system_prompt,
+        history_token_budget(config, system_prompt, parts.tools),
+        parts.notices,
+        parts.memory,
+    )
 
 
 async def _answer_parts(
@@ -290,7 +393,7 @@ async def _answer_parts(
     mcp: bool = True,
     answer_id: Optional[int] = None,
     hide: bool = False,
-    before_message: Optional[dict] = None
+    before_message: Optional[dict] = None,
 ) -> AnswerParts:
     """
     What an answer in this conversation is built from: the tools, the history builder and
@@ -315,30 +418,59 @@ async def _answer_parts(
     # In a hidden conversation hidden content is plainly shown, so its agent sees all of its memory
     hide = hide and not conversation_hidden(conversation)
     # What the agent hides on its own: the user's words, else the server's (empty: nothing)
-    hide_definition = auto_hide_definition(current_user.get('user_id')) if config.supports_tools else ""
+    hide_definition = (
+        auto_hide_definition(current_user.get("user_id"))
+        if config.supports_tools
+        else ""
+    )
     # The agent's skills, listed in the prompt and loaded with use_skill; a model without tools has none
     skills = persona_skills(current_user, conversation) if config.supports_tools else []
-    tools = _agent_tools(current_user, conversation, config, hide, hide_definition, skills, answer_id)
+    tools = _agent_tools(
+        current_user, conversation, config, hide, hide_definition, skills, answer_id
+    )
     toolset = McpToolset()
     if mcp:
-        tools, toolset = await _mcp_tools(current_user, conversation, config, tools, answer_id)
-    if tools is not None and current_user.get('is_guest'):
-        tools.hide_errors = True  # A guest sees that a tool failed, not the text of an unexpected error
+        tools, toolset = await _mcp_tools(
+            current_user, conversation, config, tools, answer_id
+        )
+    if tools is not None and current_user.get("is_guest"):
+        tools.hide_errors = (
+            True  # A guest sees that a tool failed, not the text of an unexpected error
+        )
     history_builder = ConversationHistoryBuilder(db)
     base_prompt = _own_system_prompt(conversation, hide)
     own_prompt = base_prompt is not None
     memory = None
     if base_prompt is None:
         base_prompt, memory = _memory_prompt(
-            with_mcp_servers(with_skills(build_system_prompt(persona_prompt_for_conversation(current_user, conversation),
-                                                             tools, hide_definition,
-                                                             persona_auto_memory(current_user, conversation),
-                                                             vision=config.supports_vision), skills),
-                             toolset.servers, toolset.unavailable()),
-            current_user, conversation, tools, hide)
-    return AnswerParts(tools, history_builder, base_prompt, own_prompt,
-                       history_builder.system_instructions(conversation_id, before_message), toolset.notices,
-                       memory)
+            with_mcp_servers(
+                with_skills(
+                    build_system_prompt(
+                        persona_prompt_for_conversation(current_user, conversation),
+                        tools,
+                        hide_definition,
+                        persona_auto_memory(current_user, conversation),
+                        vision=config.supports_vision,
+                    ),
+                    skills,
+                ),
+                toolset.servers,
+                toolset.unavailable(),
+            ),
+            current_user,
+            conversation,
+            tools,
+            hide,
+        )
+    return AnswerParts(
+        tools,
+        history_builder,
+        base_prompt,
+        own_prompt,
+        history_builder.system_instructions(conversation_id, before_message),
+        toolset.notices,
+        memory,
+    )
 
 
 async def _fold_into_summary(
@@ -348,7 +480,7 @@ async def _fold_into_summary(
     fold_count: int,
     summary: Optional[dict],
     token_budget: int,
-    on_request: bool = False
+    on_request: bool = False,
 ) -> Tuple[dict, Usage]:
     """
     Fold the oldest fold_count entries (the history after the stored summary) into the
@@ -358,49 +490,69 @@ async def _fold_into_summary(
     :raises SummaryFailed: No summary could be written; nothing is stored.
     """
     content, usage = await summarize(
-        config, entries[:fold_count], summary['content'] if summary else None, token_budget, on_request)
+        config,
+        entries[:fold_count],
+        summary["content"] if summary else None,
+        token_budget,
+        on_request,
+    )
     stored = db.save_conversation_summary(
         conversation_id,
         covers_until=entries[fold_count - 1][0],
-        message_count=(summary['message_count'] if summary else 0) + fold_count,
+        message_count=(summary["message_count"] if summary else 0) + fold_count,
         content=content,
-        model_name=config.display_name
+        model_name=config.display_name,
     )
     return stored, usage
 
 
-def _summary_step(step_id: str, started_ms: int, count: int, state: str, detail: str = "") -> dict:
+def _summary_step(
+    step_id: str, started_ms: int, count: int, state: str, detail: str = ""
+) -> dict:
     """The step that shows a summary of the oldest messages being written ('running', 'done' or 'failed')."""
     plural = "message" if count == 1 else "messages"
     title, content = {
-        "running": (f"Summarizing {count} earlier {plural}",
-                    "They no longer fit the model's context window."),
-        "done": (f"Summarized {count} earlier {plural}",
-                 f"From here on the model gets a summary instead of them. {detail}".strip()),
-        "failed": ("Could not summarize earlier messages",
-                   f"The oldest messages that don't fit the context window are left out. ({detail})"),
+        "running": (
+            f"Summarizing {count} earlier {plural}",
+            "They no longer fit the model's context window.",
+        ),
+        "done": (
+            f"Summarized {count} earlier {plural}",
+            f"From here on the model gets a summary instead of them. {detail}".strip(),
+        ),
+        "failed": (
+            "Could not summarize earlier messages",
+            f"The oldest messages that don't fit the context window are left out. ({detail})",
+        ),
     }[state]
     now_ms = int(time.time() * 1000)
-    step = AgentStep(id=step_id, type="observation", title=title, content=content, timestamp=started_ms,
-                     duration=now_ms - started_ms if state != "running" else None)
+    step = AgentStep(
+        id=step_id,
+        type="observation",
+        title=title,
+        content=content,
+        timestamp=started_ms,
+        duration=now_ms - started_ms if state != "running" else None,
+    )
     return _step_to_dict(step)
 
 
 def _continue_step(step_id: str) -> dict:
     """The step that shows that the model was asked to go on after its own message, and with which words."""
-    step = AgentStep(id=step_id, type="observation", title="Asked to go on",
-                     content="The conversation ended with an answer, so the model got this note in place of a "
-                             f"message from you: {CONTINUE_NOTE}",
-                     timestamp=int(time.time() * 1000), duration=0)
+    step = AgentStep(
+        id=step_id,
+        type="observation",
+        title="Asked to go on",
+        content="The conversation ended with an answer, so the model got this note in place of a "
+        f"message from you: {CONTINUE_NOTE}",
+        timestamp=int(time.time() * 1000),
+        duration=0,
+    )
     return _step_to_dict(step)
 
 
 def _save_agent_message(
-    message_id: int,
-    conversation_id: str,
-    role_name: str,
-    msg_time: int,
-    content
+    message_id: int, conversation_id: str, role_name: str, msg_time: int, content
 ) -> None:
     """
     Save an agent message using JSONB storage.
@@ -408,26 +560,24 @@ def _save_agent_message(
     Extracts agent fields from various input formats and calls
     db.create_agent_message with proper column storage.
     """
-    logger.debug(f"Saving agent message - id: {message_id}, conversation: {conversation_id}")
+    logger.debug(
+        f"Saving agent message - id: {message_id}, conversation: {conversation_id}"
+    )
 
     # Handle different input formats
-    if hasattr(content, 'model_dump'):
+    if hasattr(content, "model_dump"):
         agent_data = content.model_dump()
     elif isinstance(content, dict):
         agent_data = content
     else:
         # Fallback for string content
-        agent_data = {
-            'finalResponse': str(content),
-            'steps': [],
-            'status': 'complete'
-        }
+        agent_data = {"finalResponse": str(content), "steps": [], "status": "complete"}
 
     # Extract fields with defaults
-    steps = agent_data.get('steps', [])
-    final_response = agent_data.get('finalResponse', '')
-    agent_status = agent_data.get('status', 'complete')
-    error = agent_data.get('error')
+    steps = agent_data.get("steps", [])
+    final_response = agent_data.get("finalResponse", "")
+    agent_status = agent_data.get("status", "complete")
+    error = agent_data.get("error")
 
     logger.debug(f"Agent message has {len(steps)} steps, status: {agent_status}")
 
@@ -439,22 +589,35 @@ def _save_agent_message(
         content=final_response,  # Response text (unified with text messages)
         status=agent_status,
         error=error,
-        steps=steps
+        steps=steps,
     )
 
 
-@router.post("/send",
-             response_model=Dict[str, int],
-             status_code=status.HTTP_201_CREATED,
-             responses={
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "Message content cannot be empty"},
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                          "description": "Internal server error"}
-             },
-             dependencies=[Depends(guest_write)])
-async def user_send_message(request_body: ApiMessageSend, response: Response,
-                             current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/send",
+    response_model=Dict[str, int],
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Message content cannot be empty",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+    },
+    dependencies=[Depends(guest_write)],
+)
+async def user_send_message(
+    request_body: ApiMessageSend,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Handles the sending of a message in a conversation.
 
@@ -463,21 +626,24 @@ async def user_send_message(request_body: ApiMessageSend, response: Response,
     order of a conversation, and the client's time is ignored, since device clocks drift.
     """
     crud_logger.info(
-        f"Message send called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}")
+        f"Message send called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}"
+    )
 
     try:
         # Files alone are a message too (a photo without a word)
-        if not request_body.content and not getattr(request_body, 'attachments', None):
+        if not request_body.content and not getattr(request_body, "attachments", None):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Message content cannot be empty"
+                detail="Message content cannot be empty",
             )
 
         # Verify ownership
-        if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
+        if not verify_conversation_ownership(
+            request_body.conversationId, current_user["user_id"]
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         message_id = int(time.time() * 1000)
@@ -485,39 +651,40 @@ async def user_send_message(request_body: ApiMessageSend, response: Response,
 
         # Extract content based on message type
         content_str = ""
-        message_type = getattr(request_body, 'type', 'text')
+        message_type = getattr(request_body, "type", "text")
 
-        if message_type == 'text':
+        if message_type == "text":
             # Check for top-level attachments (frontend sends them alongside content, not inside it)
-            top_level_attachments = getattr(request_body, 'attachments', None)
+            top_level_attachments = getattr(request_body, "attachments", None)
 
             if isinstance(request_body.content, str):
                 content_str = request_body.content
                 # Check for top-level attachments when content is a plain string
                 if top_level_attachments:
                     content_obj = {
-                        'content': content_str,
-                        'attachments': top_level_attachments
+                        "content": content_str,
+                        "attachments": top_level_attachments,
                     }
                     content_str = json.dumps(content_obj)
-                    crud_logger.info(f"Stored message with {len(top_level_attachments)} attachment(s) from top-level")
+                    crud_logger.info(
+                        f"Stored message with {len(top_level_attachments)} attachment(s) from top-level"
+                    )
             elif isinstance(request_body.content, dict):
-                content_str = request_body.content.get('content', '')
-                attachments = request_body.content.get('attachments', [])
+                content_str = request_body.content.get("content", "")
+                attachments = request_body.content.get("attachments", [])
                 # Also check top-level attachments if none in content
                 if not attachments and top_level_attachments:
                     attachments = top_level_attachments
                 if attachments:
-                    content_obj = {
-                        'content': content_str,
-                        'attachments': attachments
-                    }
+                    content_obj = {"content": content_str, "attachments": attachments}
                     content_str = json.dumps(content_obj)
-                    crud_logger.info(f"Stored message with {len(attachments)} attachment(s) from dict")
-            elif hasattr(request_body.content, 'content'):
+                    crud_logger.info(
+                        f"Stored message with {len(attachments)} attachment(s) from dict"
+                    )
+            elif hasattr(request_body.content, "content"):
                 # Handle TextContent model - include attachments if present
                 content_str = request_body.content.content
-                attachments = getattr(request_body.content, 'attachments', None)
+                attachments = getattr(request_body.content, "attachments", None)
                 # Also check top-level attachments
                 if not attachments and top_level_attachments:
                     attachments = top_level_attachments
@@ -525,34 +692,38 @@ async def user_send_message(request_body: ApiMessageSend, response: Response,
                     # Convert FileReference models or dicts to JSON-serializable dicts
                     attachment_dicts = []
                     for att in attachments:
-                        if hasattr(att, 'model_dump'):
+                        if hasattr(att, "model_dump"):
                             attachment_dicts.append(att.model_dump())
                         elif isinstance(att, dict):
                             attachment_dicts.append(att)
                     if attachment_dicts:
                         content_obj = {
-                            'content': content_str,
-                            'attachments': attachment_dicts
+                            "content": content_str,
+                            "attachments": attachment_dicts,
                         }
                         content_str = json.dumps(content_obj)
-                        crud_logger.info(f"Stored message with {len(attachment_dicts)} attachment(s) from TextContent model")
-        elif message_type == 'voice':
+                        crud_logger.info(
+                            f"Stored message with {len(attachment_dicts)} attachment(s) from TextContent model"
+                        )
+        elif message_type == "voice":
             if isinstance(request_body.content, dict):
                 content_str = json.dumps(request_body.content)
-            elif hasattr(request_body.content, 'model_dump'):
+            elif hasattr(request_body.content, "model_dump"):
                 content_str = json.dumps(request_body.content.model_dump())
             else:
                 content_str = str(request_body.content)
-        elif message_type == 'agent':
+        elif message_type == "agent":
             # Use JSONB storage for agent messages (same as streaming endpoint)
             _save_agent_message(
                 message_id=message_id,
                 conversation_id=request_body.conversationId,
                 role_name=request_body.roleName,
                 msg_time=msg_time,
-                content=request_body.content
+                content=request_body.content,
             )
-            crud_logger.info(f"Agent message sent successfully - Message ID: {message_id}")
+            crud_logger.info(
+                f"Agent message sent successfully - Message ID: {message_id}"
+            )
             return {"id": message_id, "time": msg_time}
 
         # For text/voice messages, use regular message storage
@@ -564,7 +735,7 @@ async def user_send_message(request_body: ApiMessageSend, response: Response,
             time=msg_time,
             msg_type=message_type,
             version=request_body.version or 1,
-            last_modified=msg_time
+            last_modified=msg_time,
         )
 
         crud_logger.info(f"Message sent successfully - Message ID: {message_id}")
@@ -576,53 +747,76 @@ async def user_send_message(request_body: ApiMessageSend, response: Response,
         crud_logger.error(f"Error sending message: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to send message. Please try again later."
+            detail="Failed to send message. Please try again later.",
         )
 
 
-@router.post("/generate",
-             response_model=MessageResponse,
-             status_code=status.HTTP_201_CREATED,
-             responses={
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "Conversation ID missing"},
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                          "description": "Internal server error"},
-                 status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse,
-                                                        "description": "No language model configured"}
-             },
-             dependencies=[Depends(rate_limit_guest)])
-async def generate_message(request_body: ApiMessageGenerate, response: Response,
-                            current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/generate",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Conversation ID missing",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No language model configured",
+        },
+    },
+    dependencies=[Depends(rate_limit_guest)],
+)
+async def generate_message(
+    request_body: ApiMessageGenerate,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Generates a message for a conversation based on the provided context.
     """
     crud_logger.info(
-        f"Generate message called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}")
+        f"Generate message called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}"
+    )
 
     try:
         # Verify ownership
-        if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
-            logger.warning(f"Access denied for user {current_user['user_id']} to conversation {request_body.conversationId}")
+        if not verify_conversation_ownership(
+            request_body.conversationId, current_user["user_id"]
+        ):
+            logger.warning(
+                f"Access denied for user {current_user['user_id']} to conversation {request_body.conversationId}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         if not request_body.conversationId:
             logger.warning("Generate message called without conversation ID")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Conversation ID missing or invalid in request"
+                detail="Conversation ID missing or invalid in request",
             )
 
         # Generate AI response from the conversation history
         config = _resolve_model_or_503(current_user, request_body.conversationId)
-        logger.debug(f"Generating reply for {request_body.conversationId} with {config.model_id}")
+        logger.debug(
+            f"Generating reply for {request_body.conversationId} with {config.model_id}"
+        )
         ai_response_content, usage = await generate_reply(
             config,
             request_body.conversationId,
-            system_prompt=request_body.systemPrompt or _system_prompt(current_user, request_body.conversationId)
+            system_prompt=request_body.systemPrompt
+            or _system_prompt(current_user, request_body.conversationId),
         )
 
         message_id = int(time.time() * 1000)
@@ -634,21 +828,23 @@ async def generate_message(request_body: ApiMessageGenerate, response: Response,
             role_name=request_body.roleName,
             content=ai_response_content,
             time=current_time,
-            msg_type='text',
+            msg_type="text",
             version=1,
-            last_modified=current_time
+            last_modified=current_time,
         )
 
-        logger.info(f"Generated message {message_id} - response length: {len(ai_response_content)} chars")
+        logger.info(
+            f"Generated message {message_id} - response length: {len(ai_response_content)} chars"
+        )
 
         return {
-            'id': message_id,
-            'conversationId': request_body.conversationId,
-            'roleName': request_body.roleName,
-            'content': ai_response_content,
-            'time': current_time,
-            'version': 1,
-            'lastModified': current_time
+            "id": message_id,
+            "conversationId": request_body.conversationId,
+            "roleName": request_body.roleName,
+            "content": ai_response_content,
+            "time": current_time,
+            "version": 1,
+            "lastModified": current_time,
         }
 
     except HTTPException:
@@ -657,24 +853,39 @@ async def generate_message(request_body: ApiMessageGenerate, response: Response,
         logger.error(f"Error generating message: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=answer_error(e, current_user)
+            detail=answer_error(e, current_user),
         )
 
 
-@router.patch("/patch",
-              response_model=MessageResponse,
-              status_code=status.HTTP_200_OK,
-              responses={
-                  status.HTTP_400_BAD_REQUEST: {"description": "Message ID missing or invalid request"},
-                  status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                  status.HTTP_404_NOT_FOUND: {"description": "Message not found"},
-                  status.HTTP_409_CONFLICT: {"model": ErrorResponse, "description": "Version conflict"},
-                  status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                           "description": "Internal server error"}
-              },
-              dependencies=[Depends(guest_write)])
-async def patch_message(request_body: MessagePatch, response: Response,
-                        current_user: dict = Depends(get_current_user)):
+@router.patch(
+    "/patch",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "description": "Message ID missing or invalid request"
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {"description": "Message not found"},
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": "Version conflict",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+    },
+    dependencies=[Depends(guest_write)],
+)
+async def patch_message(
+    request_body: MessagePatch,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Handles the patching of a message within a conversation.
 
@@ -684,49 +895,56 @@ async def patch_message(request_body: MessagePatch, response: Response,
     can be answered again (stream-generate).
     """
     crud_logger.info(
-        f"Patch message called - User: {current_user['user_id']}, Message: {request_body.id}, Conversation: {request_body.conversationId}")
+        f"Patch message called - User: {current_user['user_id']}, Message: {request_body.id}, Conversation: {request_body.conversationId}"
+    )
 
     try:
         if not request_body.id:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Message ID missing"
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Message ID missing"
             )
 
         # Verify ownership
-        if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
+        if not verify_conversation_ownership(
+            request_body.conversationId, current_user["user_id"]
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         current = db.get_message_by_id(request_body.id, request_body.conversationId)
 
         if current is None:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Message not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
             )
 
         # Check for version conflict
-        if current['version'] != request_body.version:
+        if current["version"] != request_body.version:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Version conflict: current version is {current['version']}, provided version is {request_body.version}"
+                detail=f"Version conflict: current version is {current['version']}, provided version is {request_body.version}",
             )
 
         # A text message with attachments is stored as {"content", "attachments"} JSON; keep them
         content = request_body.content
-        if (current.get('type') or 'text') == 'text' and (current['content'] or '').startswith('{'):
+        if (current.get("type") or "text") == "text" and (
+            current["content"] or ""
+        ).startswith("{"):
             try:
-                stored = json.loads(current['content'])
+                stored = json.loads(current["content"])
             except json.JSONDecodeError:
                 stored = None
-            if isinstance(stored, dict) and stored.get('attachments'):
-                content = json.dumps({**stored, 'content': request_body.content})
+            if isinstance(stored, dict) and stored.get("attachments"):
+                content = json.dumps({**stored, "content": request_body.content})
 
         # An answer keeps its tool calls and their results; the new text is its only text
-        stored_record = db.get_tool_record(request_body.id) if current.get('type') == 'agent' else None
+        stored_record = (
+            db.get_tool_record(request_body.id)
+            if current.get("type") == "agent"
+            else None
+        )
 
         # Update with version increment
         updated_message = db.update_message(
@@ -736,41 +954,46 @@ async def patch_message(request_body: MessagePatch, response: Response,
             version=request_body.version,
             last_modified=int(time.time()),
             delete_following=request_body.deleteFollowing,
-            tool_record=record_with_text(stored_record, request_body.content) if stored_record else None
+            tool_record=record_with_text(stored_record, request_body.content)
+            if stored_record
+            else None,
         )
 
         if not updated_message:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Version conflict during update"
+                detail="Version conflict during update",
             )
-        delete_message_tts_cache(request_body.id, request_body.conversationId)  # Speech of the old text
+        delete_message_tts_cache(
+            request_body.id, request_body.conversationId
+        )  # Speech of the old text
 
         # Parse content based on type
-        message_type = updated_message.get('type') or 'text'
-        content = updated_message['content']
+        message_type = updated_message.get("type") or "text"
+        content = updated_message["content"]
 
         # Try to parse JSON content for complex types
         try:
-            if message_type == 'text' and content.startswith('{'):
+            if message_type == "text" and content.startswith("{"):
                 content_obj = json.loads(content)
-                if 'content' in content_obj:
-                    content = content_obj['content']
+                if "content" in content_obj:
+                    content = content_obj["content"]
         except (json.JSONDecodeError, KeyError, AttributeError):
             pass
 
         crud_logger.info(
-            f"Message patched successfully - Message ID: {request_body.id}, New version: {updated_message['version']}")
+            f"Message patched successfully - Message ID: {request_body.id}, New version: {updated_message['version']}"
+        )
         return MessageResponse(
-            id=updated_message['id'],
-            conversationId=updated_message['conversationId'],
-            roleName=updated_message['roleName'],
+            id=updated_message["id"],
+            conversationId=updated_message["conversationId"],
+            roleName=updated_message["roleName"],
             content=content,
-            time=updated_message['time'],
+            time=updated_message["time"],
             type=message_type,
-            version=updated_message['version'],
-            lastModified=updated_message['lastModified'],
-            rating=updated_message.get('rating')
+            version=updated_message["version"],
+            lastModified=updated_message["lastModified"],
+            rating=updated_message.get("rating"),
         )
 
     except HTTPException:
@@ -779,48 +1002,63 @@ async def patch_message(request_body: MessagePatch, response: Response,
         crud_logger.error(f"Error patching message: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to update message. Please refresh and try again."
+            detail="Failed to update message. Please refresh and try again.",
         )
 
 
-@router.delete("/delete/{conversation_id}/{message_id}",
-               status_code=status.HTTP_204_NO_CONTENT,
-               responses={
-                   status.HTTP_400_BAD_REQUEST: {"description": "Conversation ID or Message ID missing"},
-                   status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                   status.HTTP_404_NOT_FOUND: {"description": "Message not found"},
-                   status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                            "description": "Internal server error"}
-               })
-async def delete_message(conversation_id: str, message_id: int, response: Response,
-                         current_user: dict = Depends(get_current_user)):
+@router.delete(
+    "/delete/{conversation_id}/{message_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "description": "Conversation ID or Message ID missing"
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {"description": "Message not found"},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+    },
+)
+async def delete_message(
+    conversation_id: str,
+    message_id: int,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Deletes a specific message within a conversation.
     """
     crud_logger.info(
-        f"Delete message called - User: {current_user['user_id']}, Message: {message_id}, Conversation: {conversation_id}")
+        f"Delete message called - User: {current_user['user_id']}, Message: {message_id}, Conversation: {conversation_id}"
+    )
 
     try:
         if not conversation_id or not message_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Conversation ID or Message ID missing"
+                detail="Conversation ID or Message ID missing",
             )
 
         # Verify ownership
-        if not verify_conversation_ownership(conversation_id, current_user['user_id']):
+        if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         deleted = db.delete_message(message_id, conversation_id)
 
         if not deleted:
-            crud_logger.warning(f"Message not found for deletion - Message ID: {message_id}")
+            crud_logger.warning(
+                f"Message not found for deletion - Message ID: {message_id}"
+            )
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Message not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
             )
 
         delete_message_tts_cache(message_id, conversation_id)
@@ -833,20 +1071,30 @@ async def delete_message(conversation_id: str, message_id: int, response: Respon
         crud_logger.error(f"Error deleting message: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete message. Please check your connection and try again."
+            detail="Failed to delete message. Please check your connection and try again.",
         )
 
 
-@router.post("/insert",
-             response_model=MessageResponse,
-             status_code=status.HTTP_201_CREATED,
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_404_NOT_FOUND: {"description": "Message not found"},
-                 status.HTTP_409_CONFLICT: {"model": ErrorResponse, "description": "No room next to the message"},
-             },
-             dependencies=[Depends(guest_write)])
-async def insert_message(request_body: MessageInsert, current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/insert",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {"description": "Message not found"},
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": "No room next to the message",
+        },
+    },
+    dependencies=[Depends(guest_write)],
+)
+async def insert_message(
+    request_body: MessageInsert, current_user: dict = Depends(get_current_user)
+):
     """
     Insert a text message of the user, the assistant or the system before or after a message, without an answer.
 
@@ -856,108 +1104,141 @@ async def insert_message(request_body: MessageInsert, current_user: dict = Depen
     """
     crud_logger.info(
         f"Insert message called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}, "
-        f"{request_body.position} {request_body.messageId}")
+        f"{request_body.position} {request_body.messageId}"
+    )
 
-    if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
-    if db.get_message_by_id(request_body.messageId, request_body.conversationId) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+    if not verify_conversation_ownership(
+        request_body.conversationId, current_user["user_id"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
+    if (
+        db.get_message_by_id(request_body.messageId, request_body.conversationId)
+        is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
+        )
 
     inserted = db.insert_message_next_to(
         conversation_id=request_body.conversationId,
         message_id=request_body.messageId,
         before=request_body.position == "before",
         role_name=request_body.roleName,
-        content=request_body.content
+        content=request_body.content,
     )
     if inserted is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="There is no room for a message here; insert it next to another message")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="There is no room for a message here; insert it next to another message",
+        )
 
     return MessageResponse(
-        id=inserted['id'],
-        conversationId=inserted['conversationId'],
-        roleName=inserted['roleName'],
-        content=inserted['content'],
-        time=inserted['time'],
-        type='text',
-        version=inserted['version'],
-        lastModified=inserted['lastModified'],
-        rating=inserted.get('rating')
+        id=inserted["id"],
+        conversationId=inserted["conversationId"],
+        roleName=inserted["roleName"],
+        content=inserted["content"],
+        time=inserted["time"],
+        type="text",
+        version=inserted["version"],
+        lastModified=inserted["lastModified"],
+        rating=inserted.get("rating"),
     )
 
 
-@router.post("/rate",
-             response_model=MessageResponse,
-             status_code=status.HTTP_200_OK,
-             responses={
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "Invalid request"},
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "Message not found"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                          "description": "Internal server error"}
-             })
-async def rate_message(request_body: RateMessageRequest, response: Response,
-                       current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/rate",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Invalid request",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "Message not found",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+    },
+)
+async def rate_message(
+    request_body: RateMessageRequest,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Rate a message within a conversation.
     """
     crud_logger.info(
-        f"Rate message called - User: {current_user['user_id']}, Message: {request_body.id}, Rating: {request_body.rating}")
+        f"Rate message called - User: {current_user['user_id']}, Message: {request_body.id}, Rating: {request_body.rating}"
+    )
 
     try:
         # Validate rating value (None is allowed to remove rating)
         if request_body.rating is not None and request_body.rating not in [0, 1]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Rating must be 0 (thumbs down), 1 (thumbs up), or null to remove rating"
+                detail="Rating must be 0 (thumbs down), 1 (thumbs up), or null to remove rating",
             )
 
         # Verify ownership
-        if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
+        if not verify_conversation_ownership(
+            request_body.conversationId, current_user["user_id"]
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         # Update the rating
         updated_message = db.update_message_rating(
-            request_body.id,
-            request_body.conversationId,
-            request_body.rating
+            request_body.id, request_body.conversationId, request_body.rating
         )
 
         if not updated_message:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Message not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
             )
 
         # Parse content based on type
-        message_type = updated_message.get('type') or 'text'
-        content = updated_message['content']
+        message_type = updated_message.get("type") or "text"
+        content = updated_message["content"]
 
         # Try to parse JSON content for complex types
         try:
-            if message_type == 'text' and content.startswith('{'):
+            if message_type == "text" and content.startswith("{"):
                 content_obj = json.loads(content)
-                if 'content' in content_obj:
-                    content = content_obj['content']
+                if "content" in content_obj:
+                    content = content_obj["content"]
         except (json.JSONDecodeError, KeyError, AttributeError):
             pass
 
-        rating_text = "removed" if request_body.rating is None else str(request_body.rating)
-        crud_logger.info(f"Message rated successfully - Message ID: {request_body.id}, Rating: {rating_text}")
+        rating_text = (
+            "removed" if request_body.rating is None else str(request_body.rating)
+        )
+        crud_logger.info(
+            f"Message rated successfully - Message ID: {request_body.id}, Rating: {rating_text}"
+        )
         return MessageResponse(
-            id=updated_message['id'],
-            conversationId=updated_message['conversationId'],
-            roleName=updated_message['roleName'],
+            id=updated_message["id"],
+            conversationId=updated_message["conversationId"],
+            roleName=updated_message["roleName"],
             content=content,
-            time=updated_message['time'],
+            time=updated_message["time"],
             type=message_type,
-            version=updated_message['version'],
-            lastModified=updated_message['lastModified'],
-            rating=updated_message.get('rating')
+            version=updated_message["version"],
+            lastModified=updated_message["lastModified"],
+            rating=updated_message.get("rating"),
         )
 
     except HTTPException:
@@ -966,7 +1247,7 @@ async def rate_message(request_body: RateMessageRequest, response: Response,
         crud_logger.error(f"Error rating message: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to rate message"
+            detail="Failed to rate message",
         )
 
 
@@ -974,18 +1255,29 @@ def _alternative_response(row: Optional[dict], what: str) -> dict:
     """The answer as stored after a switch or delete of a version, as the sync sends it."""
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=what)
-    delete_message_tts_cache(row['id'], row['conversationId'])
+    delete_message_tts_cache(row["id"], row["conversationId"])
     format_messages_for_client([row])
     return row
 
 
-@router.post("/alternatives/switch",
-             response_model=MessageResponse,
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "No such answer or version"}
-             })
-async def switch_alternative(request_body: AlternativeSwitchRequest, current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/alternatives/switch",
+    response_model=MessageResponse,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "No such answer or version",
+        },
+    },
+)
+async def switch_alternative(
+    request_body: AlternativeSwitchRequest,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Show another version of an answer (docs/answer_versions.md): it takes the answer's place in
     the conversation, so the next answers get it, and the version shown so far is kept. The
@@ -993,22 +1285,41 @@ async def switch_alternative(request_body: AlternativeSwitchRequest, current_use
 
     :return: The answer as now stored.
     """
-    if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
-    row = db.switch_answer_alternative(request_body.messageId, request_body.conversationId, request_body.position)
-    crud_logger.info(f"Answer {request_body.messageId} switched to version {request_body.position} - "
-                     f"User: {current_user['user_id']}")
+    if not verify_conversation_ownership(
+        request_body.conversationId, current_user["user_id"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
+    row = db.switch_answer_alternative(
+        request_body.messageId, request_body.conversationId, request_body.position
+    )
+    crud_logger.info(
+        f"Answer {request_body.messageId} switched to version {request_body.position} - "
+        f"User: {current_user['user_id']}"
+    )
     return _alternative_response(row, "The answer has no such version")
 
 
-@router.post("/alternatives/delete",
-             response_model=MessageResponse,
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_404_NOT_FOUND: {"model": ErrorResponse,
-                                             "description": "No such answer, or it has no other version"}
-             })
-async def delete_alternative(request_body: AlternativeDeleteRequest, current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/alternatives/delete",
+    response_model=MessageResponse,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "No such answer, or it has no other version",
+        },
+    },
+)
+async def delete_alternative(
+    request_body: AlternativeDeleteRequest,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Delete the version of an answer that is shown (docs/answer_versions.md): the next one is
     shown in its place, the previous one if it was the last. An answer without other versions
@@ -1016,39 +1327,70 @@ async def delete_alternative(request_body: AlternativeDeleteRequest, current_use
 
     :return: The answer as now stored.
     """
-    if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
-    row = db.delete_answer_alternative(request_body.messageId, request_body.conversationId)
-    crud_logger.info(f"Deleted the version shown of answer {request_body.messageId} - User: {current_user['user_id']}")
+    if not verify_conversation_ownership(
+        request_body.conversationId, current_user["user_id"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
+    row = db.delete_answer_alternative(
+        request_body.messageId, request_body.conversationId
+    )
+    crud_logger.info(
+        f"Deleted the version shown of answer {request_body.messageId} - User: {current_user['user_id']}"
+    )
     return _alternative_response(row, "The answer has no other version")
 
 
-@router.post("/regenerate",
-             response_model=MessageResponse,
-             status_code=status.HTTP_200_OK,
-             responses={
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "Invalid request"},
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "Message not found"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                          "description": "Internal server error"},
-                 status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse,
-                                                        "description": "No language model configured"}
-             },
-             dependencies=[Depends(rate_limit_guest)])
-async def regenerate_message(request_body: RegenerateMessageRequest, response: Response,
-                              current_user: dict = Depends(get_current_user)):
+@router.post(
+    "/regenerate",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Invalid request",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "Message not found",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No language model configured",
+        },
+    },
+    dependencies=[Depends(rate_limit_guest)],
+)
+async def regenerate_message(
+    request_body: RegenerateMessageRequest,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Handles the regeneration of an AI message within a conversation.
     """
-    crud_logger.info(f"Regenerate message called - User: {current_user['user_id']}, Message: {request_body.id}")
+    crud_logger.info(
+        f"Regenerate message called - User: {current_user['user_id']}, Message: {request_body.id}"
+    )
 
     try:
         # Verify ownership
-        if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
+        if not verify_conversation_ownership(
+            request_body.conversationId, current_user["user_id"]
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         # Get the message to regenerate
@@ -1056,15 +1398,14 @@ async def regenerate_message(request_body: RegenerateMessageRequest, response: R
 
         if not message:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Message not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
             )
 
         # Verify it's an AI message
-        if message['roleName'] == 'user':
+        if message["roleName"] == "user":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Can only regenerate AI messages"
+                detail="Can only regenerate AI messages",
             )
 
         # Generate a new AI response from the messages before this one
@@ -1074,33 +1415,35 @@ async def regenerate_message(request_body: RegenerateMessageRequest, response: R
                 config,
                 request_body.conversationId,
                 system_prompt=_system_prompt(current_user, request_body.conversationId),
-                before_message=message
+                before_message=message,
             )
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
         # Update the message with new content
-        current_version = message['version'] or 1
+        current_version = message["version"] or 1
         updated_message = db.update_message(
             message_id=request_body.id,
             conversation_id=request_body.conversationId,
             content=ai_response_content,
             version=current_version,
-            last_modified=int(time.time())
+            last_modified=int(time.time()),
         )
 
         if updated_message:
-            crud_logger.info(f"Message regenerated successfully - Message ID: {request_body.id}")
+            crud_logger.info(
+                f"Message regenerated successfully - Message ID: {request_body.id}"
+            )
             return MessageResponse(
-                id=updated_message['id'],
-                conversationId=updated_message['conversationId'],
-                roleName=updated_message['roleName'],
-                content=updated_message['content'],
-                time=updated_message['time'],
-                type=updated_message.get('type') or 'text',
-                version=updated_message['version'],
-                lastModified=updated_message['lastModified'],
-                rating=updated_message.get('rating')
+                id=updated_message["id"],
+                conversationId=updated_message["conversationId"],
+                roleName=updated_message["roleName"],
+                content=updated_message["content"],
+                time=updated_message["time"],
+                type=updated_message.get("type") or "text",
+                version=updated_message["version"],
+                lastModified=updated_message["lastModified"],
+                rating=updated_message.get("rating"),
             )
 
         return None
@@ -1111,42 +1454,56 @@ async def regenerate_message(request_body: RegenerateMessageRequest, response: R
         crud_logger.error(f"Error regenerating message: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=answer_error(e, current_user)
+            detail=answer_error(e, current_user),
         )
 
 
-@router.post("/send-and-generate",
-             response_model=SendAndGenerateResponse,
-             status_code=status.HTTP_201_CREATED,
-             responses={
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "Invalid request"},
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                          "description": "Internal server error"},
-                 status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse,
-                                                        "description": "No language model configured"}
-             },
-             dependencies=[Depends(guest_write)])
+@router.post(
+    "/send-and-generate",
+    response_model=SendAndGenerateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Invalid request",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No language model configured",
+        },
+    },
+    dependencies=[Depends(guest_write)],
+)
 async def send_and_generate_message(
-        request_body: ApiMessageSendAndGenerate,
-        request: Request,
-        response: Response,
-        current_user: dict = Depends(get_current_user)
+    request_body: ApiMessageSendAndGenerate,
+    request: Request,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Handles the processing and storage of user-generated messages while optionally
     generating AI responses.
     """
     try:
-        if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
+        if not verify_conversation_ownership(
+            request_body.conversationId, current_user["user_id"]
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         # An answer counts against the guests' limit like the other generating endpoints,
         # before anything is stored (agent messages are stored without an answer)
-        if request_body.generateResponse and request_body.type != 'agent':
+        if request_body.generateResponse and request_body.type != "agent":
             count_guest_request(request, current_user, "answers")
 
         # The server stamps the time, as in /send
@@ -1154,34 +1511,38 @@ async def send_and_generate_message(
         user_message_time = user_message_id // 1000
         content_str = ""
         message_type = request_body.type
-        if message_type == 'text':
+        if message_type == "text":
             # Check for top-level attachments (frontend sends them alongside content, not inside it)
-            top_level_attachments = getattr(request_body, 'attachments', None)
+            top_level_attachments = getattr(request_body, "attachments", None)
 
             if isinstance(request_body.content, str):
                 content_str = request_body.content
                 # Check for top-level attachments when content is a plain string
                 if top_level_attachments:
                     content_obj = {
-                        'content': content_str,
-                        'attachments': top_level_attachments
+                        "content": content_str,
+                        "attachments": top_level_attachments,
                     }
                     content_str = json.dumps(content_obj)
-                    crud_logger.info(f"[send_and_generate] Stored message with {len(top_level_attachments)} attachment(s) from top-level")
+                    crud_logger.info(
+                        f"[send_and_generate] Stored message with {len(top_level_attachments)} attachment(s) from top-level"
+                    )
             elif isinstance(request_body.content, dict):
-                content_str = request_body.content.get('content', '')
-                attachments = request_body.content.get('attachments', [])
+                content_str = request_body.content.get("content", "")
+                attachments = request_body.content.get("attachments", [])
                 # Also check top-level attachments if none in content
                 if not attachments and top_level_attachments:
                     attachments = top_level_attachments
                 if attachments:
-                    content_obj = {'content': content_str, 'attachments': attachments}
+                    content_obj = {"content": content_str, "attachments": attachments}
                     content_str = json.dumps(content_obj)
-                    crud_logger.info(f"[send_and_generate] Stored message with {len(attachments)} attachment(s) from dict")
-            elif hasattr(request_body.content, 'content'):
+                    crud_logger.info(
+                        f"[send_and_generate] Stored message with {len(attachments)} attachment(s) from dict"
+                    )
+            elif hasattr(request_body.content, "content"):
                 # Handle TextContent model - include attachments if present
                 content_str = request_body.content.content
-                attachments = getattr(request_body.content, 'attachments', None)
+                attachments = getattr(request_body.content, "attachments", None)
                 # Also check top-level attachments
                 if not attachments and top_level_attachments:
                     attachments = top_level_attachments
@@ -1189,57 +1550,65 @@ async def send_and_generate_message(
                     # Convert FileReference models to dicts for JSON storage
                     attachment_dicts = []
                     for att in attachments:
-                        if hasattr(att, 'model_dump'):
+                        if hasattr(att, "model_dump"):
                             attachment_dicts.append(att.model_dump())
                         elif isinstance(att, dict):
                             attachment_dicts.append(att)
                     if attachment_dicts:
                         content_obj = {
-                            'content': content_str,
-                            'attachments': attachment_dicts
+                            "content": content_str,
+                            "attachments": attachment_dicts,
                         }
                         content_str = json.dumps(content_obj)
-                        crud_logger.info(f"[send_and_generate] Stored message with {len(attachment_dicts)} attachment(s) from TextContent model")
-        elif message_type == 'voice':
+                        crud_logger.info(
+                            f"[send_and_generate] Stored message with {len(attachment_dicts)} attachment(s) from TextContent model"
+                        )
+        elif message_type == "voice":
             if isinstance(request_body.content, dict):
                 content_str = json.dumps(request_body.content)
-            elif hasattr(request_body.content, 'model_dump'):
+            elif hasattr(request_body.content, "model_dump"):
                 content_str = json.dumps(request_body.content.model_dump())
             else:
                 content_str = str(request_body.content)
-        elif message_type == 'agent':
+        elif message_type == "agent":
             # Use JSONB storage for agent messages (same as streaming endpoint)
             _save_agent_message(
                 message_id=user_message_id,
                 conversation_id=request_body.conversationId,
                 role_name=request_body.roleName,
                 msg_time=user_message_time,
-                content=request_body.content
+                content=request_body.content,
             )
             # Extract agent fields for response
-            if hasattr(request_body.content, 'model_dump'):
+            if hasattr(request_body.content, "model_dump"):
                 agent_data = request_body.content.model_dump()
             elif isinstance(request_body.content, dict):
                 agent_data = request_body.content
             else:
-                agent_data = {'finalResponse': str(request_body.content), 'steps': [], 'status': 'complete'}
+                agent_data = {
+                    "finalResponse": str(request_body.content),
+                    "steps": [],
+                    "status": "complete",
+                }
 
             user_message_response = MessageResponse(
                 id=user_message_id,
                 conversationId=request_body.conversationId,
                 roleName=request_body.roleName,
-                content='',  # Empty for JSONB-stored agent messages
+                content="",  # Empty for JSONB-stored agent messages
                 time=user_message_time,
-                type='agent',
+                type="agent",
                 version=request_body.version or 1,
                 lastModified=user_message_time,
-                steps=agent_data.get('steps', []),
-                finalResponse=agent_data.get('finalResponse', ''),
-                status=agent_data.get('status', 'complete'),
-                error=agent_data.get('error')
+                steps=agent_data.get("steps", []),
+                finalResponse=agent_data.get("finalResponse", ""),
+                status=agent_data.get("status", "complete"),
+                error=agent_data.get("error"),
             )
             # Agent messages don't need AI generation - return immediately
-            return SendAndGenerateResponse(userMessage=user_message_response, aiMessage=None)
+            return SendAndGenerateResponse(
+                userMessage=user_message_response, aiMessage=None
+            )
 
         # For text/voice messages, use regular message storage
         db.create_message(
@@ -1250,7 +1619,7 @@ async def send_and_generate_message(
             time=user_message_time,
             msg_type=message_type,
             version=request_body.version or 1,
-            last_modified=user_message_time
+            last_modified=user_message_time,
         )
 
         user_message_response = MessageResponse(
@@ -1261,7 +1630,7 @@ async def send_and_generate_message(
             time=user_message_time,
             type=message_type,
             version=request_body.version or 1,
-            lastModified=user_message_time
+            lastModified=user_message_time,
         )
 
         ai_message_response = None
@@ -1270,7 +1639,7 @@ async def send_and_generate_message(
             ai_response_content, usage = await generate_reply(
                 config,
                 request_body.conversationId,
-                system_prompt=_system_prompt(current_user, request_body.conversationId)
+                system_prompt=_system_prompt(current_user, request_body.conversationId),
             )
 
             ai_message_id = int(time.time() * 1000) + 1
@@ -1282,9 +1651,9 @@ async def send_and_generate_message(
                 role_name=request_body.aiParticipant,
                 content=ai_response_content,
                 time=current_time,
-                msg_type='text',
+                msg_type="text",
                 version=1,
-                last_modified=current_time
+                last_modified=current_time,
             )
 
             ai_message_response = MessageResponse(
@@ -1293,14 +1662,13 @@ async def send_and_generate_message(
                 roleName=request_body.aiParticipant,
                 content=ai_response_content,
                 time=current_time,
-                type='text',
+                type="text",
                 version=1,
-                lastModified=current_time
+                lastModified=current_time,
             )
 
         return SendAndGenerateResponse(
-            userMessage=user_message_response,
-            aiMessage=ai_message_response
+            userMessage=user_message_response, aiMessage=ai_message_response
         )
 
     except HTTPException:
@@ -1309,33 +1677,40 @@ async def send_and_generate_message(
         logger.error(f"Error in send_and_generate: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=answer_error(e, current_user)
+            detail=answer_error(e, current_user),
         )
 
 
 def _versions_of(row: Optional[dict]) -> dict:
     """An answer's version counter and its versions, for the browser (docs/answer_versions.md)."""
     row = row or {}
-    position = row.get('alternative_position')
-    others = db.get_alternative_counts([row['id']]).get(row['id'], 0) if position else 0
+    position = row.get("alternative_position")
+    others = db.get_alternative_counts([row["id"]]).get(row["id"], 0) if position else 0
     return {
-        "version": row.get('version') or 1,
+        "version": row.get("version") or 1,
         "alternativePosition": position if others else None,
         "alternativeCount": others + 1 if others else None,
     }
 
 
-@router.post("/stream-generate",
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse,
-                                                          "description": "Internal server error"}
-             },
-             dependencies=[Depends(rate_limit_guest)])
+@router.post(
+    "/stream-generate",
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+    },
+    dependencies=[Depends(rate_limit_guest)],
+)
 async def stream_generate(
     request_body: StreamGenerateRequest,
     current_user: dict = Depends(get_current_user),
-    hide: bool = Depends(family_mode)
+    hide: bool = Depends(family_mode),
 ):
     """
     Stream agent reasoning steps and final response using Server-Sent Events.
@@ -1368,28 +1743,40 @@ async def stream_generate(
     groups of the conversation's persona.
     """
     crud_logger.info(
-        f"Stream generate called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}")
+        f"Stream generate called - User: {current_user['user_id']}, Conversation: {request_body.conversationId}"
+    )
 
     # Verify ownership before starting stream
-    if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
+    if not verify_conversation_ownership(
+        request_body.conversationId, current_user["user_id"]
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied to this conversation"
+            detail="Access denied to this conversation",
         )
     if answer_runs.running(request_body.conversationId) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ANSWER_RUNNING_MESSAGE)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=ANSWER_RUNNING_MESSAGE
+        )
 
     # Regenerate: a new version of a stored answer (docs/answer_versions.md). An answer the server
     # doesn't have (stopped in an older version of the app) gets a new answer instead
     regenerated = None
     if request_body.regenerateId is not None:
-        regenerated = db.get_message_by_id(request_body.regenerateId, request_body.conversationId)
-        if regenerated is not None and regenerated['roleName'] in ('user', 'system'):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only answers can be regenerated")
+        regenerated = db.get_message_by_id(
+            request_body.regenerateId, request_body.conversationId
+        )
+        if regenerated is not None and regenerated["roleName"] in ("user", "system"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only answers can be regenerated",
+            )
 
     # Resolve the model before the stream starts, so a model the user may not use is a 403
     try:
-        config = _resolve_model(current_user, request_body.conversationId, request_body.modelId)
+        config = _resolve_model(
+            current_user, request_body.conversationId, request_body.modelId
+        )
     except NoModelAvailableError as e:
         config = None
         crud_logger.error(f"Stream generate without a model: {e}")
@@ -1397,10 +1784,12 @@ async def stream_generate(
     async def event_generator(run: answer_runs.AnswerRun) -> AsyncGenerator[dict, None]:
         """The events of the answer, which its run (a task of its own) passes on to the streams."""
         # A new version of an answer keeps the answer's id, so its place in the conversation
-        message_id = regenerated['id'] if regenerated else int(time.time() * 1000)
+        message_id = regenerated["id"] if regenerated else int(time.time() * 1000)
         current_time = int(time.time())
         steps = []  # Step dicts in order of first appearance (not models)
-        step_positions: dict[str, int] = {}  # Step id -> index in steps, for replaced steps
+        step_positions: dict[
+            str, int
+        ] = {}  # Step id -> index in steps, for replaced steps
         final_response = ""
         answer_record: list = []  # The answer's tool calls and results as the model got them
         usage: Optional[Usage] = None
@@ -1410,9 +1799,9 @@ async def stream_generate(
 
         def step_event(step_dict: dict) -> dict:
             """Record a step (a known id replaces the earlier one) and make its event."""
-            position = step_positions.get(step_dict['id'])
+            position = step_positions.get(step_dict["id"])
             if position is None:
-                step_positions[step_dict['id']] = len(steps)
+                step_positions[step_dict["id"]] = len(steps)
                 steps.append(step_dict)
             else:
                 steps[position] = step_dict
@@ -1428,7 +1817,9 @@ async def stream_generate(
                 total.add(usage)
             return total
 
-        def store(answer_status: str, error: Optional[str] = None) -> Tuple[Optional[dict], Optional[dict]]:
+        def store(
+            answer_status: str, error: Optional[str] = None
+        ) -> Tuple[Optional[dict], Optional[dict]]:
             """
             Store the answer as it is now, with the model that answered and its usage: a new
             message, or a new version of the regenerated answer. Never awaits (it also runs
@@ -1447,31 +1838,41 @@ async def stream_generate(
                 model_id=config.id,
                 model_name=config.display_name,
                 usage=answer_usage.to_api(config) if answer_usage else None,
-                tool_record=answer_record  # The tools that ran before an error or a stop did run
+                tool_record=answer_record,  # The tools that ran before an error or a stop did run
             )
             row = None
             if regenerated is not None:
-                row = db.store_answer_version(message_id, request_body.conversationId, **fields)
+                row = db.store_answer_version(
+                    message_id, request_body.conversationId, **fields
+                )
                 delete_message_tts_cache(message_id, request_body.conversationId)
             if row is None:  # Not regenerated, or the answer was deleted meanwhile
-                row = db.create_agent_message(message_id=message_id, conversation_id=request_body.conversationId,
-                                              role_name=request_body.aiParticipant, **fields)
+                row = db.create_agent_message(
+                    message_id=message_id,
+                    conversation_id=request_body.conversationId,
+                    role_name=request_body.aiParticipant,
+                    **fields,
+                )
             stored = True
-            return row, fields['usage']
+            return row, fields["usage"]
 
-        def done_event(row: Optional[dict], usage_data: Optional[dict], **extra) -> dict:
+        def done_event(
+            row: Optional[dict], usage_data: Optional[dict], **extra
+        ) -> dict:
             """The done event of the stored answer."""
             return {
                 "event": "done",
-                "data": json.dumps({
-                    "messageId": message_id,
-                    "conversationId": request_body.conversationId,
-                    "modelId": config.id,
-                    "modelName": config.display_name,
-                    "usage": usage_data,
-                    **_versions_of(row),
-                    **extra
-                })
+                "data": json.dumps(
+                    {
+                        "messageId": message_id,
+                        "conversationId": request_body.conversationId,
+                        "modelId": config.id,
+                        "modelName": config.display_name,
+                        "usage": usage_data,
+                        **_versions_of(row),
+                        **extra,
+                    }
+                ),
             }
 
         # Send message envelope FIRST - provides metadata before any content
@@ -1483,35 +1884,50 @@ async def stream_generate(
             type="agent",
             modelId=config.id if config else None,
             modelName=config.display_name if config else None,
-            runId=run.id
+            runId=run.id,
         )
-        yield {
-            "event": "message_start",
-            "data": json.dumps(message_start.model_dump())
-        }
+        yield {"event": "message_start", "data": json.dumps(message_start.model_dump())}
 
         if config is None:
-            yield {
-                "event": "error",
-                "data": json.dumps({"error": NO_MODEL_MESSAGE})
-            }
+            yield {"event": "error", "data": json.dumps({"error": NO_MODEL_MESSAGE})}
             return
 
         try:
-            tools, history_builder, system_prompt, token_budget, mcp_notices, memory = await _answer_context(
-                current_user, request_body.conversationId, config, answer_id=message_id, hide=hide,
-                before_message=regenerated)
+            (
+                tools,
+                history_builder,
+                system_prompt,
+                token_budget,
+                mcp_notices,
+                memory,
+            ) = await _answer_context(
+                current_user,
+                request_body.conversationId,
+                config,
+                answer_id=message_id,
+                hide=hide,
+                before_message=regenerated,
+            )
             # MCP servers of the agent that give no tools this time (unreachable, or not signed in)
             for notice in mcp_notices:
                 now_ms = int(time.time() * 1000)
-                yield step_event(_step_to_dict(AgentStep(id=f"mcp-{notice.server_id}-{now_ms}", timestamp=now_ms,
-                                                         **notice_step(notice))))
+                yield step_event(
+                    _step_to_dict(
+                        AgentStep(
+                            id=f"mcp-{notice.server_id}-{now_ms}",
+                            timestamp=now_ms,
+                            **notice_step(notice),
+                        )
+                    )
+                )
 
             # Build the conversation history: the summary of the oldest messages, then as many messages
             # as fit the model's context window, with their attachments and the images of tool results.
             # A new version of an answer gets the history before it, without a summary that covers it.
             # A side chat's history starts with its parent's (docs/side_chats.md)
-            summary = history_builder.history_summary(request_body.conversationId, regenerated)
+            summary = history_builder.history_summary(
+                request_body.conversationId, regenerated
+            )
             side_chat = db.get_fork(request_body.conversationId) is not None
             entries, available_attachments = await history_builder.build_entries(
                 request_body.conversationId,
@@ -1519,47 +1935,79 @@ async def stream_generate(
                 supports_vision=config.supports_vision,
                 summary=summary,
                 before_message=regenerated,
-                scale_uploads=config.scale_uploads
+                scale_uploads=config.scale_uploads,
             )
             # The memory notes the user messages were sent with, and one for the newest when the
             # memory changed since the model was told last: it stays with that message (memory_snapshot)
-            entries = memory_snapshot.with_notes(entries, memory, request_body.conversationId)
+            entries = memory_snapshot.with_notes(
+                entries, memory, request_body.conversationId
+            )
             # At most the images the model's provider takes, the oldest left out (backend/llm/images.py),
             # so that the budget and the summary count only what is sent
-            max_images, read_file = image_limit(config), reads_files(tools if config.supports_tools else None)
+            max_images, read_file = (
+                image_limit(config),
+                reads_files(tools if config.supports_tools else None),
+            )
             entries = limit_entry_images(entries, max_images, read_file)
 
             # Fold the oldest messages into the summary once the history nearly fills the window. Not
             # in a side chat: its oldest messages are its parent's, and fit() leaves them out first
             message_cap = message_token_cap(config)
-            fold_count = 0 if side_chat else messages_to_summarize(entries, summary, token_budget, message_cap)
+            fold_count = (
+                0
+                if side_chat
+                else messages_to_summarize(entries, summary, token_budget, message_cap)
+            )
             if fold_count:
                 started_ms = int(time.time() * 1000)
                 step_id = f"{SUMMARY_STEP_PREFIX}{started_ms}"
-                yield step_event(_summary_step(step_id, started_ms, fold_count, "running"))
+                yield step_event(
+                    _summary_step(step_id, started_ms, fold_count, "running")
+                )
                 summary_usage = Usage()
                 try:
                     summary, summary_usage = await _fold_into_summary(
-                        request_body.conversationId, config, entries, fold_count, summary, token_budget)
+                        request_body.conversationId,
+                        config,
+                        entries,
+                        fold_count,
+                        summary,
+                        token_budget,
+                    )
                     entries = entries[fold_count:]
-                    covered = summary['message_count']
-                    detail = (f"It covers all {covered} messages up to here." if covered > fold_count else "")
-                    yield step_event(_summary_step(step_id, started_ms, fold_count, "done", detail))
+                    covered = summary["message_count"]
+                    detail = (
+                        f"It covers all {covered} messages up to here."
+                        if covered > fold_count
+                        else ""
+                    )
+                    yield step_event(
+                        _summary_step(step_id, started_ms, fold_count, "done", detail)
+                    )
                     yield {
                         "event": "summary",
-                        "data": json.dumps(ConversationSummary.from_row(summary).model_dump())
+                        "data": json.dumps(
+                            ConversationSummary.from_row(summary).model_dump()
+                        ),
                     }
                 except SummaryFailed as e:
                     summary_usage = e.usage
-                    crud_logger.warning(f"Summary of {request_body.conversationId} failed ({e.reason}): {e}")
-                    yield step_event(_summary_step(step_id, started_ms, fold_count, "failed", e.reason))
+                    crud_logger.warning(
+                        f"Summary of {request_body.conversationId} failed ({e.reason}): {e}"
+                    )
+                    yield step_event(
+                        _summary_step(
+                            step_id, started_ms, fold_count, "failed", e.reason
+                        )
+                    )
             history_messages = history_builder.assemble(
-                request_body.conversationId, entries, summary, token_budget, message_cap)
+                request_body.conversationId, entries, summary, token_budget, message_cap
+            )
 
             if not history_messages:
                 yield {
                     "event": "error",
-                    "data": json.dumps({"error": "No messages found in conversation"})
+                    "data": json.dumps({"error": "No messages found in conversation"}),
                 }
                 return
 
@@ -1569,66 +2017,68 @@ async def stream_generate(
                 history_messages.append(continue_message())
                 yield step_event(_continue_step(f"continue-{message_id}"))
 
-            if not any(message.get('role') == 'user' for message in history_messages):
+            if not any(message.get("role") == "user" for message in history_messages):
                 yield {
                     "event": "error",
-                    "data": json.dumps({"error": "No user message found in conversation"})
+                    "data": json.dumps(
+                        {"error": "No user message found in conversation"}
+                    ),
                 }
                 return
             # The images the request keeps, loaded (the history carries references to their files)
-            history_messages = await resolve_images(limit_images(history_messages, max_images, read_file))
+            history_messages = await resolve_images(
+                limit_images(history_messages, max_images, read_file)
+            )
 
             # Log the attachments of the conversation
             if available_attachments:
                 counts = {
-                    attachment_type.value: sum(1 for att in available_attachments if att.attachment_type == attachment_type)
+                    attachment_type.value: sum(
+                        1
+                        for att in available_attachments
+                        if att.attachment_type == attachment_type
+                    )
                     for attachment_type in AttachmentType
                 }
                 crud_logger.info(f"Attachments in conversation: {counts}")
 
             crud_logger.info(
                 f"Running agent with {config.display_name} ({config.provider_name}) on "
-                f"{len(history_messages)} messages" + (f", a new version of {message_id}" if regenerated else ""))
+                f"{len(history_messages)} messages"
+                + (f", a new version of {message_id}" if regenerated else "")
+            )
 
             async for event_type, event_data in run_agent(
-                config,
-                history_messages,
-                system_prompt=system_prompt,
-                tools=tools
+                config, history_messages, system_prompt=system_prompt, tools=tools
             ):
                 if event_type == "step":
                     answered = True
                     yield step_event(_step_to_dict(event_data))
                 elif event_type == "step_delta":
                     # Keep the stored step current, in case the stream breaks before the step completes
-                    position = step_positions.get(event_data['id'])
+                    position = step_positions.get(event_data["id"])
                     if position is not None:
-                        steps[position]['content'] += event_data['delta']
-                    yield {
-                        "event": "step_delta",
-                        "data": json.dumps(event_data)
-                    }
+                        steps[position]["content"] += event_data["delta"]
+                    yield {"event": "step_delta", "data": json.dumps(event_data)}
                 elif event_type == "token":
                     answered = True
                     final_response += event_data
-                    yield {
-                        "event": "token",
-                        "data": event_data
-                    }
+                    yield {"event": "token", "data": event_data}
                 elif event_type == "tool_record":
                     answer_record = event_data
                 elif event_type == "usage":
                     usage = event_data
 
             # Save using JSONB storage, with the model that answered and its usage
-            row, usage_data = store('complete')
+            row, usage_data = store("complete")
 
             # Signal completion
             yield done_event(row, usage_data)
 
             crud_logger.info(
                 f"Stream generate completed - Message ID: {message_id}, "
-                f"tokens in/out: {usage.input_tokens if usage else 0}/{usage.output_tokens if usage else 0}")
+                f"tokens in/out: {usage.input_tokens if usage else 0}/{usage.output_tokens if usage else 0}"
+            )
 
         except (asyncio.CancelledError, GeneratorExit):
             # Stopped: Stop (POST /api/message/stop), or the server shuts down. What the model wrote
@@ -1636,11 +2086,16 @@ async def stream_generate(
             # done (emitted, not yielded: nothing may await here)
             if answered and not stored:
                 try:
-                    row, usage_data = store('complete')
+                    row, usage_data = store("complete")
                     run.emit(done_event(row, usage_data, stopped=True))
-                    crud_logger.info(f"Stream generate stopped - Message ID: {message_id}, kept what was written")
+                    crud_logger.info(
+                        f"Stream generate stopped - Message ID: {message_id}, kept what was written"
+                    )
                 except Exception as e:
-                    crud_logger.error(f"Could not keep the stopped answer {message_id}: {e}", exc_info=True)
+                    crud_logger.error(
+                        f"Could not keep the stopped answer {message_id}: {e}",
+                        exc_info=True,
+                    )
             raise
 
         except Exception as e:
@@ -1650,32 +2105,38 @@ async def stream_generate(
             # Save error state using JSONB storage, with the usage until the error
             error_event = {"error": error_text}
             if not stored:
-                row, _ = store('error', error_text)
+                row, _ = store("error", error_text)
                 error_event.update(messageId=message_id, **_versions_of(row))
 
-            yield {
-                "event": "error",
-                "data": json.dumps(error_event)
-            }
+            yield {"event": "error", "data": json.dumps(error_event)}
 
     # The answer runs on its own; this stream only follows it (a closed stream doesn't stop it)
     try:
-        run = answer_runs.start(request_body.conversationId, current_user['user_id'], event_generator)
+        run = answer_runs.start(
+            request_body.conversationId, current_user["user_id"], event_generator
+        )
     except answer_runs.AnswerRunning:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ANSWER_RUNNING_MESSAGE)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=ANSWER_RUNNING_MESSAGE
+        )
     return EventSourceResponse(run.follow())
 
 
-@router.get("/stream/{conversation_id}",
-            responses={
-                status.HTTP_204_NO_CONTENT: {"description": "No answer is being written"},
-                status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"}
-            })
+@router.get(
+    "/stream/{conversation_id}",
+    responses={
+        status.HTTP_204_NO_CONTENT: {"description": "No answer is being written"},
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+    },
+)
 async def follow_answer(
     conversation_id: str,
     run_id: Optional[str] = Query(None, alias="runId"),
     after: int = Query(0, ge=0),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Follow the answer that is being written in a conversation (docs/background_answers.md): an SSE
@@ -1688,22 +2149,37 @@ async def follow_answer(
     also if it ended meanwhile (kept for a while, answer_runs.KEEP_SECONDS). 204 when there is
     nothing to follow: the stored answer comes with the next sync.
     """
-    if not verify_conversation_ownership(conversation_id, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
-    run = answer_runs.current(conversation_id) if run_id else answer_runs.running(conversation_id)
-    if run is None or run.user_id != current_user['user_id'] or (run_id and run.id != run_id):
+    if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
+    run = (
+        answer_runs.current(conversation_id)
+        if run_id
+        else answer_runs.running(conversation_id)
+    )
+    if (
+        run is None
+        or run.user_id != current_user["user_id"]
+        or (run_id and run.id != run_id)
+    ):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return EventSourceResponse(run.follow(after))
 
 
-@router.post("/stop",
-             response_model=StopAnswerResponse,
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"}
-             })
+@router.post(
+    "/stop",
+    response_model=StopAnswerResponse,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        }
+    },
+)
 async def stop_answer(
-    request_body: StopAnswerRequest,
-    current_user: dict = Depends(get_current_user)
+    request_body: StopAnswerRequest, current_user: dict = Depends(get_current_user)
 ) -> StopAnswerResponse:
     """
     Stop the answer that is being written in a conversation (the Stop button; closing the app
@@ -1711,31 +2187,55 @@ async def stop_answer(
     regenerated answer; this returns once it is stored. With runId only that answer is stopped,
     so a late Stop can't stop a newer one. Stopping an answer that has ended does nothing.
     """
-    if not verify_conversation_ownership(request_body.conversationId, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
+    if not verify_conversation_ownership(
+        request_body.conversationId, current_user["user_id"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
     run = answer_runs.running(request_body.conversationId)
-    if run is None or run.user_id != current_user['user_id'] or (request_body.runId and run.id != request_body.runId):
+    if (
+        run is None
+        or run.user_id != current_user["user_id"]
+        or (request_body.runId and run.id != request_body.runId)
+    ):
         return StopAnswerResponse(stopped=False)
-    crud_logger.info(f"Stop answer - User: {current_user['user_id']}, Conversation: {request_body.conversationId}")
+    crud_logger.info(
+        f"Stop answer - User: {current_user['user_id']}, Conversation: {request_body.conversationId}"
+    )
     return StopAnswerResponse(stopped=await answer_runs.stop(run))
 
 
-@router.post("/summarize",
-             response_model=ConversationSummary,
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_409_CONFLICT: {"model": ErrorResponse,
-                                            "description": "No messages after the summary"},
-                 status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ErrorResponse,
-                                                        "description": "Too short to summarize"},
-                 status.HTTP_502_BAD_GATEWAY: {"model": ErrorResponse,
-                                               "description": "The model could not write a summary"},
-                 status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse, "description": "No model configured"}
-             },
-             dependencies=[Depends(rate_limit_guest)])
+@router.post(
+    "/summarize",
+    response_model=ConversationSummary,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": "No messages after the summary",
+        },
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": ErrorResponse,
+            "description": "Too short to summarize",
+        },
+        status.HTTP_502_BAD_GATEWAY: {
+            "model": ErrorResponse,
+            "description": "The model could not write a summary",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No model configured",
+        },
+    },
+    dependencies=[Depends(rate_limit_guest)],
+)
 async def summarize_conversation(
-    request_body: SummarizeRequest,
-    current_user: dict = Depends(get_current_user)
+    request_body: SummarizeRequest, current_user: dict = Depends(get_current_user)
 ) -> ConversationSummary:
     """
     Fold all messages of a conversation so far into its summary, at the user's request.
@@ -1752,52 +2252,88 @@ async def summarize_conversation(
         503 without a model.
     """
     conversation_id = request_body.conversationId
-    if not verify_conversation_ownership(conversation_id, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
+    if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
 
     if db.get_fork(conversation_id) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="A side chat isn't summarized: its oldest messages are its conversation's.")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A side chat isn't summarized: its oldest messages are its conversation's.",
+        )
 
     config = _resolve_model_or_503(current_user, conversation_id)
-    _, history_builder, _, token_budget, _, _ = await _answer_context(current_user, conversation_id, config, mcp=False)
+    _, history_builder, _, token_budget, _, _ = await _answer_context(
+        current_user, conversation_id, config, mcp=False
+    )
     summary = db.get_conversation_summary(conversation_id)
     # Placeholders for all attachments: the summary keeps their file names and ids
     entries, _ = await history_builder.build_entries(
-        conversation_id, include_attachments=False, supports_vision=config.supports_vision, summary=summary)
+        conversation_id,
+        include_attachments=False,
+        supports_vision=config.supports_vision,
+        summary=summary,
+    )
     if not entries:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="There are no messages after the summary to summarize.")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="There are no messages after the summary to summarize.",
+        )
 
     try:
         stored, usage = await _fold_into_summary(
-            conversation_id, config, entries, len(entries), summary, token_budget, on_request=True)
+            conversation_id,
+            config,
+            entries,
+            len(entries),
+            summary,
+            token_budget,
+            on_request=True,
+        )
     except SummaryFailed as e:
-        crud_logger.warning(f"Summary of {conversation_id} on request failed ({e.reason}): {e}; "
-                            f"tokens in/out: {e.usage.input_tokens}/{e.usage.output_tokens}")
+        crud_logger.warning(
+            f"Summary of {conversation_id} on request failed ({e.reason}): {e}; "
+            f"tokens in/out: {e.usage.input_tokens}/{e.usage.output_tokens}"
+        )
         if e.reason in ("too_short", "not_smaller"):
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                                detail="The conversation is too short to summarize: a summary would be "
-                                       "no shorter than its messages.")
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
-                            detail=f"{config.display_name} could not write a summary ({e.reason}).")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The conversation is too short to summarize: a summary would be "
+                "no shorter than its messages.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"{config.display_name} could not write a summary ({e.reason}).",
+        )
 
-    crud_logger.info(f"Conversation {conversation_id} summarized on request by user {current_user['user_id']}: "
-                     f"{len(entries)} messages with {config.display_name}, "
-                     f"tokens in/out: {usage.input_tokens}/{usage.output_tokens}")
+    crud_logger.info(
+        f"Conversation {conversation_id} summarized on request by user {current_user['user_id']}: "
+        f"{len(entries)} messages with {config.display_name}, "
+        f"tokens in/out: {usage.input_tokens}/{usage.output_tokens}"
+    )
     return ConversationSummary.from_row(stored)
 
 
-@router.post("/context-size",
-             response_model=ContextSize,
-             responses={
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse, "description": "No model configured"}
-             })
+@router.post(
+    "/context-size",
+    response_model=ContextSize,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No model configured",
+        },
+    },
+)
 async def context_size(
     request_body: ContextSizeRequest,
     current_user: dict = Depends(get_current_user),
-    hide: bool = Depends(family_mode)
+    hide: bool = Depends(family_mode),
 ) -> ContextSize:
     """
     About how many input tokens the next answer in a conversation sends (the token
@@ -1812,28 +2348,53 @@ async def context_size(
     :raises HTTPException: 403 without access to the conversation or the model, 503 without a model.
     """
     conversation_id = request_body.conversationId
-    if not verify_conversation_ownership(conversation_id, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
+    if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
 
     config = _resolve_model_or_503(current_user, conversation_id, request_body.modelId)
-    tools, history_builder, system_prompt, token_budget, _, memory = await _answer_context(
-        current_user, conversation_id, config, mcp=False, hide=hide)
+    (
+        tools,
+        history_builder,
+        system_prompt,
+        token_budget,
+        _,
+        memory,
+    ) = await _answer_context(
+        current_user, conversation_id, config, mcp=False, hide=hide
+    )
     summary = history_builder.history_summary(conversation_id)
     side_chat = db.get_fork(conversation_id) is not None
     entries, _ = await history_builder.build_entries(
-        conversation_id, include_attachments=True, supports_vision=config.supports_vision, summary=summary,
-        scale_uploads=config.scale_uploads)
-    entries = memory_snapshot.with_notes(entries, memory, conversation_id, store=False)  # Estimated, not stored
+        conversation_id,
+        include_attachments=True,
+        supports_vision=config.supports_vision,
+        summary=summary,
+        scale_uploads=config.scale_uploads,
+    )
+    entries = memory_snapshot.with_notes(
+        entries, memory, conversation_id, store=False
+    )  # Estimated, not stored
     # Only the images the model's provider takes count (backend/llm/images.py)
-    entries = limit_entry_images(entries, image_limit(config), reads_files(tools if config.supports_tools else None))
+    entries = limit_entry_images(
+        entries,
+        image_limit(config),
+        reads_files(tools if config.supports_tools else None),
+    )
     message_cap = message_token_cap(config)
-    kept = history_builder.fit(conversation_id, entries, summary, token_budget, message_cap)
+    kept = history_builder.fit(
+        conversation_id, entries, summary, token_budget, message_cap
+    )
 
     system_tokens = estimate_tokens(system_prompt)
     tool_tokens = estimate_tokens(json.dumps(tools.openai_schemas())) if tools else 0
     history_tokens = sum(entry_tokens(message, message_cap) for message in kept)
     if summary:
-        history_tokens += estimate_tokens(summary_message(summary['content'])["content"])
+        history_tokens += estimate_tokens(
+            summary_message(summary["content"])["content"]
+        )
     message_count = len(kept)
     return ContextSize(
         modelId=config.id,
@@ -1845,27 +2406,40 @@ async def context_size(
         historyBudget=token_budget,
         messageCount=message_count,
         leftOutCount=len(entries) - message_count,
-        summarizes=not side_chat and messages_to_summarize(entries, summary, token_budget, message_cap) > 0,
+        summarizes=not side_chat
+        and messages_to_summarize(entries, summary, token_budget, message_cap) > 0,
     )
 
 
 def _shown_system_prompt(parts: AnswerParts, in_family_mode: bool) -> SystemPrompt:
     """The system prompt as the chat shows it: a device in family mode doesn't get the section on hidden content."""
-    content = without_hide_section(parts.base_prompt) if in_family_mode else parts.base_prompt
-    return SystemPrompt(content=content, custom=parts.own_prompt, tokens=estimate_tokens(content))
+    content = (
+        without_hide_section(parts.base_prompt) if in_family_mode else parts.base_prompt
+    )
+    return SystemPrompt(
+        content=content, custom=parts.own_prompt, tokens=estimate_tokens(content)
+    )
 
 
-@router.get("/system-prompt",
-            response_model=SystemPrompt,
-            responses={
-                status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse, "description": "No model configured"}
-            })
+@router.get(
+    "/system-prompt",
+    response_model=SystemPrompt,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No model configured",
+        },
+    },
+)
 async def get_system_prompt(
     conversationId: str,
     modelId: Optional[int] = None,
     current_user: dict = Depends(get_current_user),
-    hide: bool = Depends(family_mode)
+    hide: bool = Depends(family_mode),
 ) -> SystemPrompt:
     """
     The system prompt the next answer in a conversation gets, as its model gets it. Manual
@@ -1877,23 +2451,36 @@ async def get_system_prompt(
 
     :raises HTTPException: 403 without access to the conversation or the model, 503 without a model.
     """
-    if not verify_conversation_ownership(conversationId, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
+    if not verify_conversation_ownership(conversationId, current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
     config = _resolve_model_or_503(current_user, conversationId, modelId)
-    return _shown_system_prompt(await _answer_parts(current_user, conversationId, config, hide=hide), hide)
+    return _shown_system_prompt(
+        await _answer_parts(current_user, conversationId, config, hide=hide), hide
+    )
 
 
-@router.put("/system-prompt",
-            response_model=SystemPrompt,
-            responses={
-                status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse, "description": "No model configured"}
-            },
-            dependencies=[Depends(guest_write)])
+@router.put(
+    "/system-prompt",
+    response_model=SystemPrompt,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "No model configured",
+        },
+    },
+    dependencies=[Depends(guest_write)],
+)
 async def set_system_prompt(
     request_body: SystemPromptUpdate,
     current_user: dict = Depends(get_current_user),
-    hide: bool = Depends(family_mode)
+    hide: bool = Depends(family_mode),
 ) -> SystemPrompt:
     """
     Set a conversation's own system prompt (manual editing): from now on its answers get this
@@ -1907,43 +2494,75 @@ async def set_system_prompt(
     :raises HTTPException: 403 without access to the conversation or the model, 503 without a model.
     """
     conversation_id = request_body.conversationId
-    if not verify_conversation_ownership(conversation_id, current_user['user_id']):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this conversation")
+    if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
     config = _resolve_model_or_503(current_user, conversation_id, request_body.modelId)
 
     content = request_body.content
     if content is not None and hide:
         # A device in family mode was shown the prompt without its hidden lines and without the
         # section on hidden content: a save keeps what the device didn't see
-        previous = (db.get_conversation_by_id(conversation_id) or {}).get('system_prompt')
+        previous = (db.get_conversation_by_id(conversation_id) or {}).get(
+            "system_prompt"
+        )
         if previous is None:
-            previous = (await _answer_parts(current_user, conversation_id, config, mcp=False, hide=hide)).base_prompt
+            previous = (
+                await _answer_parts(
+                    current_user, conversation_id, config, mcp=False, hide=hide
+                )
+            ).base_prompt
         else:
             content = restore_hidden(previous, content)
         section = hide_section(previous)
         if section and not hide_section(content):
             content = f"{content.rstrip()}\n\n{section}" if content.strip() else section
 
-    db.update_conversation(conversation_id, current_user['user_id'], system_prompt=content)
-    crud_logger.info(f"System prompt of conversation {conversation_id} "
-                     f"{'reset' if content is None else f'set ({len(content)} characters)'}")
-    return _shown_system_prompt(await _answer_parts(current_user, conversation_id, config, hide=hide), hide)
+    db.update_conversation(
+        conversation_id, current_user["user_id"], system_prompt=content
+    )
+    crud_logger.info(
+        f"System prompt of conversation {conversation_id} "
+        f"{'reset' if content is None else f'set ({len(content)} characters)'}"
+    )
+    return _shown_system_prompt(
+        await _answer_parts(current_user, conversation_id, config, hide=hide), hide
+    )
 
 
-@router.post("/tts/{conversation_id}/{message_id}",
-             responses={
-                 status.HTTP_200_OK: {"content": {"audio/mpeg": {}}, "description": "TTS audio file"},
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "Message has no text content"},
-                 status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Access denied"},
-                 status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "Message not found"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse, "description": "TTS generation failed"}
-             })
+@router.post(
+    "/tts/{conversation_id}/{message_id}",
+    responses={
+        status.HTTP_200_OK: {
+            "content": {"audio/mpeg": {}},
+            "description": "TTS audio file",
+        },
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "Message has no text content",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "Message not found",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "TTS generation failed",
+        },
+    },
+)
 async def generate_tts(
     conversation_id: str,
     message_id: int,
     request: Request,
     language: str = "en",
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Generate text-to-speech audio for a message.
@@ -1965,10 +2584,10 @@ async def generate_tts(
 
     try:
         # Verify ownership
-        if not verify_conversation_ownership(conversation_id, current_user['user_id']):
+        if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation"
+                detail="Access denied to this conversation",
             )
 
         # Check for cached audio first
@@ -1978,24 +2597,26 @@ async def generate_tts(
             return Response(
                 content=cached_audio,
                 media_type="audio/mpeg",
-                headers={"X-TTS-Cached": "true"}
+                headers={"X-TTS-Cached": "true"},
             )
 
         # Get message content from database
         db_message = db.get_message_by_id(message_id, conversation_id)
         if not db_message:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
+            )
 
         # Extract text content from unified 'content' column
         # Both text and agent messages now store response in 'content'
         text_content = ""
-        raw_content = db_message.get('content', '')
+        raw_content = db_message.get("content", "")
 
         # Text messages may have JSON with attachments, need to parse
         try:
-            if raw_content.startswith('{'):
+            if raw_content.startswith("{"):
                 content_obj = json.loads(raw_content)
-                text_content = content_obj.get('content', raw_content)
+                text_content = content_obj.get("content", raw_content)
             else:
                 text_content = raw_content
         except (json.JSONDecodeError, AttributeError):
@@ -2004,7 +2625,7 @@ async def generate_tts(
         if not text_content or not text_content.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Message has no text content"
+                detail="Message has no text content",
             )
 
         # New speech costs a model call or two; cached speech (above) is free
@@ -2020,13 +2641,19 @@ async def generate_tts(
             final_text = preprocessed
         else:
             # Try to generate preprocessed text
-            preprocessed = await preprocess_for_tts(text_content, config=resolve_auxiliary_model())
+            preprocessed = await preprocess_for_tts(
+                text_content, config=resolve_auxiliary_model()
+            )
             if preprocessed:
                 final_text = preprocessed
                 cache_preprocessed_text(message_id, conversation_id, preprocessed)
-                crud_logger.info(f"Generated and cached preprocessed text for message {message_id}")
+                crud_logger.info(
+                    f"Generated and cached preprocessed text for message {message_id}"
+                )
             else:
-                crud_logger.debug(f"Using original text for message {message_id} (preprocessing skipped or failed)")
+                crud_logger.debug(
+                    f"Using original text for message {message_id} (preprocessing skipped or failed)"
+                )
 
         # Generate TTS audio and save to cache
         audio_path = get_tts_audio_path(message_id, conversation_id)
@@ -2035,14 +2662,16 @@ async def generate_tts(
         if not audio_bytes:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="TTS generation failed"
+                detail="TTS generation failed",
             )
 
-        crud_logger.info(f"Generated TTS audio for message {message_id}: {len(audio_bytes)} bytes")
+        crud_logger.info(
+            f"Generated TTS audio for message {message_id}: {len(audio_bytes)} bytes"
+        )
         return Response(
             content=audio_bytes,
             media_type="audio/mpeg",
-            headers={"X-TTS-Cached": "false"}
+            headers={"X-TTS-Cached": "false"},
         )
 
     except HTTPException:
@@ -2051,5 +2680,5 @@ async def generate_tts(
         crud_logger.error(f"Error generating TTS: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="TTS generation failed"
+            detail="TTS generation failed",
         )

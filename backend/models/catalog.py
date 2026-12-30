@@ -5,6 +5,7 @@ The API contract is described in docs/model_catalog_api.md. Providers are
 read-only: they come from the server's catalog file (MODEL_CATALOG_FILE), and
 their API keys only from environment variables, which responses never contain.
 """
+
 from datetime import datetime
 from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, Field
@@ -18,13 +19,24 @@ ReasoningMode = Literal["none", "optional", "always"]
 ModelApi = Literal["chat_completions", "responses"]
 Currency = Literal["USD", "EUR"]
 # Tool groups a persona can use; the keys of backend.llm.tools.TOOL_GROUPS
-ToolGroup = Literal["files", "web_search", "web_fetch", "knowledge_graph", "knowledge_base", "past_chats", "auto_hide", "user_mcp"]
+ToolGroup = Literal[
+    "files",
+    "web_search",
+    "web_fetch",
+    "knowledge_graph",
+    "knowledge_base",
+    "past_chats",
+    "auto_hide",
+    "user_mcp",
+]
 
 
 # Providers
 
+
 class ProviderBase(BaseModel):
     """One API account, as defined in the catalog file."""
+
     name: str
     kind: ProviderKind
     baseUrl: Optional[str] = None  # None = the SDK default
@@ -49,6 +61,7 @@ class ProviderOut(ProviderBase):
 
 class FetchedModel(BaseModel):
     """One entry of a provider's GET /models list."""
+
     id: str
     ownedBy: Optional[str] = None
     contextWindow: Optional[int] = None
@@ -61,6 +74,7 @@ class FetchModelsResponse(BaseModel):
 
 class ModelTestResult(BaseModel):
     """Result of POST /api/admin/models/{id}/test: one short request to the model."""
+
     ok: bool
     latencyMs: int
     reply: Optional[str] = None
@@ -69,8 +83,10 @@ class ModelTestResult(BaseModel):
 
 # Models
 
+
 class ModelBase(BaseModel):
     """One model offered in the picker."""
+
     providerId: int
     displayName: str
     modelId: str  # API model name
@@ -82,8 +98,12 @@ class ModelBase(BaseModel):
     reasoningPassback: bool = False
     contextWindow: Optional[int] = None
     maxOutputTokens: Optional[int] = None
-    maxImages: Optional[int] = Field(default=None, ge=1)  # Images per request its provider takes; None = no limit
-    scaleUploads: bool = True  # The user's images go to it scaled to 1568 px; False: as uploaded
+    maxImages: Optional[int] = Field(
+        default=None, ge=1
+    )  # Images per request its provider takes; None = no limit
+    scaleUploads: bool = (
+        True  # The user's images go to it scaled to 1568 px; False: as uploaded
+    )
     temperature: Optional[float] = None
     topP: Optional[float] = None
     reasoningEffort: Optional[str] = None
@@ -91,7 +111,9 @@ class ModelBase(BaseModel):
     privacyTier: Optional[PrivacyTier] = None  # None = inherit from the provider
     inputPricePerMtok: Optional[float] = None  # In the provider's currency
     outputPricePerMtok: Optional[float] = None
-    cachedInputPricePerMtok: Optional[float] = None  # Input read from the provider's cache; None = the input price
+    cachedInputPricePerMtok: Optional[float] = (
+        None  # Input read from the provider's cache; None = the input price
+    )
     isAuxiliary: bool = False  # Used for titles and speech preprocessing
     availableToGuests: bool = False
     enabled: bool = True
@@ -105,6 +127,7 @@ class ModelCreate(ModelBase):
 
 class ModelUpdate(BaseModel):
     """Partial update; fields left out stay unchanged. Send null to clear an optional field."""
+
     providerId: Optional[int] = None
     displayName: Optional[str] = None
     modelId: Optional[str] = None
@@ -142,6 +165,7 @@ class ModelOut(ModelBase):
 
 class PublicModel(BaseModel):
     """A model as the picker sees it (GET /api/models)."""
+
     id: int
     displayName: str
     description: Optional[str] = None
@@ -159,8 +183,10 @@ class PublicModel(BaseModel):
 
 # Personas
 
+
 class PersonaVariable(BaseModel):
     """A {{name}} placeholder in a persona's system prompt."""
+
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     label: str
     default: Optional[str] = None
@@ -171,7 +197,9 @@ class PersonaBase(BaseModel):
     description: Optional[str] = None
     systemPrompt: str  # May use {{variables}} and the built-ins {{date}}, {{user_name}}, {{language}}
     variables: List[PersonaVariable] = []
-    tools: Optional[List[ToolGroup]] = None  # None = every tool the server has enabled except opt-in ones, [] = none
+    tools: Optional[List[ToolGroup]] = (
+        None  # None = every tool the server has enabled except opt-in ones, [] = none
+    )
     availableToGuests: bool = False
     enabled: bool = True
     sortOrder: int = 0  # Higher numbers come first
@@ -179,9 +207,15 @@ class PersonaBase(BaseModel):
     # With the knowledge base: saves on its own (the save rules, the memory review, the nightly consolidation);
     # off, only when its prompt says so or the user asks (docs/knowledge_base.md, "Saving on its own")
     autoMemory: bool = True
-    mcpServers: Optional[List[str]] = None  # Slugs of the admin MCP servers it uses (docs/mcp.md); None = none
-    skills: Optional[List[str]] = None  # Names of its skills (docs/skills.md), in this order; None = none
-    hidden: bool = False  # Hidden with all its chats and its own knowledge base in family mode
+    mcpServers: Optional[List[str]] = (
+        None  # Slugs of the admin MCP servers it uses (docs/mcp.md); None = none
+    )
+    skills: Optional[List[str]] = (
+        None  # Names of its skills (docs/skills.md), in this order; None = none
+    )
+    hidden: bool = (
+        False  # Hidden with all its chats and its own knowledge base in family mode
+    )
     # Every user's (guests too with availableToGuests); else only its creator's. Catalog files: left out = public
     public: bool = False
     # Its image, a data URL. Sent: any image (at most 10 MB), kept as a WebP of at most 256 pixels
@@ -195,11 +229,14 @@ class PersonaCreate(PersonaBase):
 
 class PersonaUpdate(BaseModel):
     """Partial update; fields left out stay unchanged."""
+
     name: Optional[str] = None
     description: Optional[str] = None
     systemPrompt: Optional[str] = None
     variables: Optional[List[PersonaVariable]] = None
-    tools: Optional[List[ToolGroup]] = None  # Send null for every enabled tool (without the opt-in ones)
+    tools: Optional[List[ToolGroup]] = (
+        None  # Send null for every enabled tool (without the opt-in ones)
+    )
     availableToGuests: Optional[bool] = None
     enabled: Optional[bool] = None
     sortOrder: Optional[int] = None
@@ -218,6 +255,7 @@ class PersonaOut(PersonaBase):
 
 class PublicPersona(BaseModel):
     """A persona as the picker sees it (GET /api/personas)."""
+
     id: int
     name: str
     description: Optional[str] = None
@@ -231,11 +269,16 @@ class PublicPersona(BaseModel):
 
 class ToolGroupStatus(BaseModel):
     """One entry of GET /api/admin/tools: a tool group and whether the server enables it."""
+
     id: ToolGroup
     available: bool
-    reason: Optional[str] = None  # Why it is unavailable, e.g. "TAVILY_API_KEY is not set"
+    reason: Optional[str] = (
+        None  # Why it is unavailable, e.g. "TAVILY_API_KEY is not set"
+    )
     optIn: bool = False  # Only for personas that select it, never part of tools null (the knowledge base)
-    requires: Optional[ToolGroup] = None  # Works only together with this group (past_chats: knowledge_base)
+    requires: Optional[ToolGroup] = (
+        None  # Works only together with this group (past_chats: knowledge_base)
+    )
 
 
 # Skills (docs/skills.md): the limits of the SKILL.md standard (agentskills.io), the text about 5,000 tokens
@@ -247,9 +290,15 @@ SKILL_CONTENT_MAX = 20000
 
 
 class SkillBase(BaseModel):
-    name: str = Field(pattern=SKILL_NAME_PATTERN, max_length=SKILL_NAME_MAX)  # "image-generation"
-    description: str = Field(min_length=1, max_length=SKILL_DESCRIPTION_MAX)  # What it does and when to use it
-    content: str = Field(min_length=1, max_length=SKILL_CONTENT_MAX)  # The instructions, Markdown
+    name: str = Field(
+        pattern=SKILL_NAME_PATTERN, max_length=SKILL_NAME_MAX
+    )  # "image-generation"
+    description: str = Field(
+        min_length=1, max_length=SKILL_DESCRIPTION_MAX
+    )  # What it does and when to use it
+    content: str = Field(
+        min_length=1, max_length=SKILL_CONTENT_MAX
+    )  # The instructions, Markdown
     enabled: bool = True
 
 
@@ -259,14 +308,20 @@ class SkillCreate(SkillBase):
 
 class SkillUpdate(BaseModel):
     """Partial update; fields left out stay unchanged. A new name is also changed in the agents that have it."""
-    name: Optional[str] = Field(None, pattern=SKILL_NAME_PATTERN, max_length=SKILL_NAME_MAX)
-    description: Optional[str] = Field(None, min_length=1, max_length=SKILL_DESCRIPTION_MAX)
+
+    name: Optional[str] = Field(
+        None, pattern=SKILL_NAME_PATTERN, max_length=SKILL_NAME_MAX
+    )
+    description: Optional[str] = Field(
+        None, min_length=1, max_length=SKILL_DESCRIPTION_MAX
+    )
     content: Optional[str] = Field(None, min_length=1, max_length=SKILL_CONTENT_MAX)
     enabled: Optional[bool] = None
 
 
 class SkillAgent(BaseModel):
     """An agent that has a skill."""
+
     id: int
     name: str
 
@@ -280,17 +335,23 @@ class SkillOut(SkillBase):
 
 class SkillImport(BaseModel):
     """POST /api/admin/skills/import: one SKILL.md file."""
-    text: str = Field(max_length=200_000)  # The whole file: YAML frontmatter (name, description), then the text
+
+    text: str = Field(
+        max_length=200_000
+    )  # The whole file: YAML frontmatter (name, description), then the text
     replace: bool = False  # Replace the skill of that name; without it an existing name is a conflict (409)
 
 
 class SkillImportResult(BaseModel):
     skill: SkillOut
     created: bool  # False: an existing skill was replaced
-    ignored: List[str] = []  # Frontmatter keys the app doesn't use (license, allowed-tools, ...)
+    ignored: List[
+        str
+    ] = []  # Frontmatter keys the app doesn't use (license, allowed-tools, ...)
 
 
 # Import and export
+
 
 class ImportCounts(BaseModel):
     created: int = 0
@@ -303,6 +364,7 @@ class ImportResult(BaseModel):
 
     Providers are not imported (they come from the server's catalog file).
     """
+
     models: ImportCounts
     personas: ImportCounts
     mcpServers: ImportCounts = ImportCounts()  # The admin MCP servers (docs/mcp.md)

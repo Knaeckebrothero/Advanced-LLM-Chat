@@ -1,6 +1,7 @@
 """
 Settings-related models.
 """
+
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
@@ -46,6 +47,7 @@ class AppSettings(BaseModel):
         means no agent. Left out in an update, the stored value is kept.
     :type defaultPersonaId: Optional[int]
     """
+
     theme: str
     language: str
     defaultModelId: Optional[int] = None
@@ -73,4 +75,5 @@ class AppSettingsResponse(AppSettings):
         application settings.
     :type lastUpdated: int
     """
+
     lastUpdated: int  # Unix timestamp

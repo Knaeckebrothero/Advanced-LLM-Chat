@@ -31,6 +31,7 @@ Usage:
 
 Flags can be combined and execute in this order: --prod -> --force-reset -> --seed
 """
+
 import argparse
 import logging
 import os
@@ -204,9 +205,7 @@ def create_database_if_not_exists(
             return False
 
         # Create the database
-        cursor.execute(
-            sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name))
-        )
+        cursor.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
         logger.info(f"  ✓ Created database '{db_name}'")
         return True
 
@@ -291,7 +290,9 @@ def drop_all_tables(engine, logger: logging.Logger) -> None:
         # Drop functions
         logger.info("  Dropping functions...")
         conn.execute(text("DROP FUNCTION IF EXISTS update_timestamp() CASCADE"))
-        conn.execute(text("DROP FUNCTION IF EXISTS update_conversation_timestamp() CASCADE"))
+        conn.execute(
+            text("DROP FUNCTION IF EXISTS update_conversation_timestamp() CASCADE")
+        )
 
         # Drop tables
         logger.info("  Dropping tables...")
@@ -307,9 +308,16 @@ def drop_all_tables(engine, logger: logging.Logger) -> None:
     logger.info("  ✓ All tables dropped")
 
 
-def execute_schema_sql(engine, schema_path: Path, logger: logging.Logger, backfill_file_owners: bool = False,
-                       link_files: bool = False, fill_memory: bool = False, add_creators: bool = False,
-                       add_public: bool = False) -> bool:
+def execute_schema_sql(
+    engine,
+    schema_path: Path,
+    logger: logging.Logger,
+    backfill_file_owners: bool = False,
+    link_files: bool = False,
+    fill_memory: bool = False,
+    add_creators: bool = False,
+    add_public: bool = False,
+) -> bool:
     """
     Execute the schema SQL file to create tables, indexes, and triggers.
 
@@ -349,41 +357,61 @@ def execute_schema_sql(engine, schema_path: Path, logger: logging.Logger, backfi
             conn.execute(text(schema_sql))
             if backfill_file_owners:
                 from backend.database.db import backfill_uploaded_files
+
                 added, unowned = backfill_uploaded_files(conn)
             if link_files:
                 from backend.database.db import backfill_file_conversations
+
                 linked = backfill_file_conversations(conn)
             if fill_memory:
                 from backend.database.db import backfill_message_memory
+
                 filled = backfill_message_memory(conn)
             if add_creators:
-                from backend.database.db import backfill_persona_creators, reverse_sort_orders
+                from backend.database.db import (
+                    backfill_persona_creators,
+                    reverse_sort_orders,
+                )
+
                 reverse_sort_orders(conn)
                 creators = backfill_persona_creators(conn)
             if add_public:
                 from backend.database.db import backfill_persona_public
+
                 public = backfill_persona_public(conn)
             conn.commit()
 
         logger.info(f"  ✓ Executed schema from {schema_path.name}")
         if backfill_file_owners:
-            logger.info(f"  ✓ Created uploaded_files: {added} existing file(s) got the owner of the "
-                        f"conversation that references them")
+            logger.info(
+                f"  ✓ Created uploaded_files: {added} existing file(s) got the owner of the "
+                f"conversation that references them"
+            )
             if unowned:
-                logger.warning(f"  ⚠ {unowned} uploaded file(s) in FILES_DIR are referenced by no message: "
-                               f"they have no owner and can't be read any more")
+                logger.warning(
+                    f"  ⚠ {unowned} uploaded file(s) in FILES_DIR are referenced by no message: "
+                    f"they have no owner and can't be read any more"
+                )
         if link_files:
-            logger.info(f"  ✓ Files belong to conversations now: {linked} existing file(s) got the "
-                        f"conversation whose message attaches them")
+            logger.info(
+                f"  ✓ Files belong to conversations now: {linked} existing file(s) got the "
+                f"conversation whose message attaches them"
+            )
         if fill_memory:
-            logger.info(f"  ✓ Messages belong to a memory now: {filled} existing message(s) got the one of "
-                        f"their conversation's agent")
+            logger.info(
+                f"  ✓ Messages belong to a memory now: {filled} existing message(s) got the one of "
+                f"their conversation's agent"
+            )
         if add_creators:
-            logger.info(f"  ✓ Higher sort orders come first now: turned the existing ones around; {creators} "
-                        f"hidden agent(s) got the user who talks to them as creator")
+            logger.info(
+                f"  ✓ Higher sort orders come first now: turned the existing ones around; {creators} "
+                f"hidden agent(s) got the user who talks to them as creator"
+            )
         if add_public:
-            logger.info(f"  ✓ Agents are their creator's until made public now: {public} existing agent(s) "
-                        f"are public, hidden ones with a creator stay their creator's")
+            logger.info(
+                f"  ✓ Agents are their creator's until made public now: {public} existing agent(s) "
+                f"are public, hidden ones with a creator stay their creator's"
+            )
         return True
 
     except Exception as e:
@@ -424,7 +452,9 @@ def insert_seed_data(engine, seed_path: Path, logger: logging.Logger) -> bool:
             result = conn.execute(text("SELECT COUNT(*) FROM conversations"))
             conv_count = result.scalar()
 
-        logger.info(f"  ✓ Inserted seed data ({user_count} users, {conv_count} conversations)")
+        logger.info(
+            f"  ✓ Inserted seed data ({user_count} users, {conv_count} conversations)"
+        )
         return True
 
     except Exception as e:
@@ -457,7 +487,7 @@ def parse_schema_columns(schema_path: Path) -> dict[str, list[tuple[str, str]]]:
 
     # Find all CREATE TABLE blocks
     # Pattern matches: CREATE TABLE IF NOT EXISTS table_name (...)
-    table_pattern = r'CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\s*\((.*?)\);'
+    table_pattern = r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\s*\((.*?)\);"
     table_matches = re.findall(table_pattern, content, re.DOTALL | re.IGNORECASE)
 
     for table_name, columns_block in table_matches:
@@ -465,24 +495,33 @@ def parse_schema_columns(schema_path: Path) -> dict[str, list[tuple[str, str]]]:
 
         # Split by comma, but be careful with commas inside parentheses (e.g., REFERENCES users(id))
         # We'll use a simple approach: split by newlines and process each line
-        lines = columns_block.strip().split('\n')
+        lines = columns_block.strip().split("\n")
 
         for line in lines:
             line = line.strip()
 
             # Skip empty lines and comments
-            if not line or line.startswith('--'):
+            if not line or line.startswith("--"):
                 continue
 
             # Strip inline comments, otherwise they end up in ALTER TABLE statements
-            line = re.sub(r'\s*--.*$', '', line)
+            line = re.sub(r"\s*--.*$", "", line)
 
             # Remove trailing comma if present
-            if line.endswith(','):
+            if line.endswith(","):
                 line = line[:-1].strip()
 
             # Skip constraint definitions (PRIMARY KEY, FOREIGN KEY, etc.)
-            if any(line.upper().startswith(kw) for kw in ['PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE', 'CHECK', 'CONSTRAINT']):
+            if any(
+                line.upper().startswith(kw)
+                for kw in [
+                    "PRIMARY KEY",
+                    "FOREIGN KEY",
+                    "UNIQUE",
+                    "CHECK",
+                    "CONSTRAINT",
+                ]
+            ):
                 continue
 
             # Extract column name (first word, handling quoted identifiers)
@@ -545,7 +584,9 @@ def migrate_schema(engine, logger: logging.Logger) -> bool:
                     continue
 
                 # Get existing columns with their types for comparison
-                existing_cols_info = {col["name"]: col for col in inspector.get_columns(table_name)}
+                existing_cols_info = {
+                    col["name"]: col for col in inspector.get_columns(table_name)
+                }
                 existing_col_names = set(existing_cols_info.keys())
                 expected_col_names = {col[0] for col in expected_columns}
 
@@ -553,7 +594,9 @@ def migrate_schema(engine, logger: logging.Logger) -> bool:
                 orphaned_cols = existing_col_names - expected_col_names
                 if orphaned_cols:
                     for col in orphaned_cols:
-                        logger.warning(f"    ⚠ Column '{col}' in '{table_name}' not in schema (orphaned, left untouched)")
+                        logger.warning(
+                            f"    ⚠ Column '{col}' in '{table_name}' not in schema (orphaned, left untouched)"
+                        )
                     warnings_count += len(orphaned_cols)
 
                 # Add missing columns
@@ -565,10 +608,14 @@ def migrate_schema(engine, logger: logging.Logger) -> bool:
 
                         try:
                             conn.execute(text(alter_sql))
-                            logger.info(f"    ✓ Added column '{col_name}' to '{table_name}'")
+                            logger.info(
+                                f"    ✓ Added column '{col_name}' to '{table_name}'"
+                            )
                             columns_added += 1
                         except Exception as e:
-                            logger.warning(f"    ⚠ Could not add column '{col_name}' to '{table_name}': {e}")
+                            logger.warning(
+                                f"    ⚠ Could not add column '{col_name}' to '{table_name}': {e}"
+                            )
                             logger.warning(f"      Manual migration may be required")
                             warnings_count += 1
 
@@ -581,7 +628,9 @@ def migrate_schema(engine, logger: logging.Logger) -> bool:
             logger.info("  ✓ Schema is up to date, no columns to add")
 
         if warnings_count > 0:
-            logger.warning(f"  ⚠ {warnings_count} warning(s) - some changes may require manual migration")
+            logger.warning(
+                f"  ⚠ {warnings_count} warning(s) - some changes may require manual migration"
+            )
 
         return True
 
@@ -635,7 +684,7 @@ def initialize_database(args: argparse.Namespace, logger: logging.Logger) -> boo
         True if initialization successful, False otherwise.
     """
     # Determine total steps based on flags
-    prod_mode = getattr(args, 'prod', False)
+    prod_mode = getattr(args, "prod", False)
     total_steps = 4  # Base: check db, schema, seed check, verify
     if prod_mode:
         total_steps += 1
@@ -660,7 +709,9 @@ def initialize_database(args: argparse.Namespace, logger: logging.Logger) -> boo
     except Exception as e:
         logger.error(f"  ✗ Failed to check/create database: {e}")
         logger.info("")
-        logger.info("  Hint: Make sure PostgreSQL is running and credentials are correct.")
+        logger.info(
+            "  Hint: Make sure PostgreSQL is running and credentials are correct."
+        )
         logger.info(f"  Tried to connect to: {args.host}:{args.port} as '{args.user}'")
         return False
 
@@ -668,8 +719,14 @@ def initialize_database(args: argparse.Namespace, logger: logging.Logger) -> boo
     engine = get_engine(args.host, args.port, args.user, args.password, args.database)
 
     # Rebuild the indexes once after the switch from the Alpine image, enable pgvector
-    from backend.database.db import (files_lack_conversations, messages_lack_memory, personas_lack_creator,
-                                     personas_lack_public, prepare_database)
+    from backend.database.db import (
+        files_lack_conversations,
+        messages_lack_memory,
+        personas_lack_creator,
+        personas_lack_public,
+        prepare_database,
+    )
+
     prepare_database(engine)
 
     # Before the migration adds the columns: this run links the existing files to their conversations,
@@ -693,7 +750,9 @@ def initialize_database(args: argparse.Namespace, logger: logging.Logger) -> boo
     if args.force_reset:
         current_step += 1
         logger.info("")
-        logger.info(f"[{current_step}/{total_steps}] Force reset - dropping all tables...")
+        logger.info(
+            f"[{current_step}/{total_steps}] Force reset - dropping all tables..."
+        )
         logger.warning("  ⚠ WARNING: All existing data will be deleted!")
         drop_all_tables(engine, logger)
     elif not prod_mode:
@@ -704,10 +763,20 @@ def initialize_database(args: argparse.Namespace, logger: logging.Logger) -> boo
     # creates uploaded_files gives the existing files their owner
     current_step += 1
     logger.info("")
-    logger.info(f"[{current_step}/{total_steps}] Creating/updating tables from schema...")
+    logger.info(
+        f"[{current_step}/{total_steps}] Creating/updating tables from schema..."
+    )
     backfill_file_owners = not inspect(engine).has_table("uploaded_files")
-    if not execute_schema_sql(engine, SCHEMA_FILE, logger, backfill_file_owners, link_files, fill_memory,
-                              add_creators, add_public):
+    if not execute_schema_sql(
+        engine,
+        SCHEMA_FILE,
+        logger,
+        backfill_file_owners,
+        link_files,
+        fill_memory,
+        add_creators,
+        add_public,
+    ):
         return False
 
     # Step 5: Insert seed data if requested (runs LAST)
@@ -718,7 +787,9 @@ def initialize_database(args: argparse.Namespace, logger: logging.Logger) -> boo
         if not insert_seed_data(engine, SEED_FILE, logger):
             logger.warning("  ⚠ Seed data insertion had issues, but continuing...")
     else:
-        logger.info(f"[{current_step}/{total_steps}] Skipping seed data (use --seed to insert test data)")
+        logger.info(
+            f"[{current_step}/{total_steps}] Skipping seed data (use --seed to insert test data)"
+        )
 
     # Verify schema
     logger.info("")

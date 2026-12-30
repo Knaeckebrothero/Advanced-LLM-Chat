@@ -76,8 +76,19 @@ def needs_preprocessing(text: str) -> bool:
 
     # Check for markdown indicators
     markdown_indicators = [
-        '**', '```', '|', '# ', '## ', '### ',
-        '- ', '* ', '1. ', '[', '](', '<', '>'
+        "**",
+        "```",
+        "|",
+        "# ",
+        "## ",
+        "### ",
+        "- ",
+        "* ",
+        "1. ",
+        "[",
+        "](",
+        "<",
+        ">",
     ]
 
     for indicator in markdown_indicators:
@@ -87,7 +98,9 @@ def needs_preprocessing(text: str) -> bool:
     return False
 
 
-async def preprocess_for_tts(text: str, config: Optional[ModelConfig] = None) -> Optional[str]:
+async def preprocess_for_tts(
+    text: str, config: Optional[ModelConfig] = None
+) -> Optional[str]:
     """
     Preprocess text using LLM to optimize for TTS.
 
@@ -113,18 +126,22 @@ async def preprocess_for_tts(text: str, config: Optional[ModelConfig] = None) ->
             logger.warning("No model configured for TTS preprocessing")
             return None
 
-        logger.info(f"Preprocessing text for TTS with {config.model_id}: {len(text)} chars")
+        logger.info(
+            f"Preprocessing text for TTS with {config.model_id}: {len(text)} chars"
+        )
 
         # The instructions go in the system prompt, the text in the user message
         processed_text, usage = await complete(
             config,
             [{"role": "user", "content": text}],
-            system_prompt=TTS_PREPROCESS_PROMPT
+            system_prompt=TTS_PREPROCESS_PROMPT,
         )
 
         if processed_text and isinstance(processed_text, str):
             processed_text = processed_text.strip()
-            logger.info(f"TTS preprocessing complete: {len(text)} -> {len(processed_text)} chars")
+            logger.info(
+                f"TTS preprocessing complete: {len(text)} -> {len(processed_text)} chars"
+            )
             return processed_text
 
         logger.warning("TTS preprocessing returned empty or invalid response")

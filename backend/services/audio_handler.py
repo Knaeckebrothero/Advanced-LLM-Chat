@@ -27,7 +27,12 @@ from ..config import (
     LOCAL_WHISPER_MODEL,
     WHISPER_LOCAL_FALLBACK,
 )
-from .file_utils import SUPPORTED_AUDIO_TYPES, is_audio, get_file_path, get_audio_extension
+from .file_utils import (
+    SUPPORTED_AUDIO_TYPES,
+    is_audio,
+    get_file_path,
+    get_audio_extension,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +42,9 @@ _whisper_model = None  # Local Whisper model (cached after first load)
 
 # The one thread the local model is loaded and run in: off the event loop, and a second
 # transcription waits for the first without holding a thread of the shared pool
-_local_whisper_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-whisper")
+_local_whisper_thread = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="local-whisper"
+)
 
 
 # Re-export for backwards compatibility
@@ -63,8 +70,12 @@ def _get_openai_client() -> Optional[AsyncOpenAI]:
         logger.info("No OPENAI_API_KEY configured for the Whisper API")
         return None
 
-    _openai_client = AsyncOpenAI(api_key=api_key, base_url=WHISPER_BASE_URL, timeout=WHISPER_TIMEOUT)
-    logger.info(f"OpenAI Audio client initialized: model={WHISPER_MODEL}, base_url={WHISPER_BASE_URL}, timeout={WHISPER_TIMEOUT}s")
+    _openai_client = AsyncOpenAI(
+        api_key=api_key, base_url=WHISPER_BASE_URL, timeout=WHISPER_TIMEOUT
+    )
+    logger.info(
+        f"OpenAI Audio client initialized: model={WHISPER_MODEL}, base_url={WHISPER_BASE_URL}, timeout={WHISPER_TIMEOUT}s"
+    )
     return _openai_client
 
 
@@ -82,6 +93,7 @@ def _get_local_whisper_model():
 
     try:
         import whisper
+
         logger.info(f"Loading local Whisper model: {LOCAL_WHISPER_MODEL}")
         _whisper_model = whisper.load_model(LOCAL_WHISPER_MODEL)
         logger.info("Local Whisper model loaded successfully")
@@ -111,7 +123,7 @@ async def _transcribe_with_openai(file_path: Path) -> Optional[str]:
     try:
         logger.info(f"Transcribing with OpenAI API: {file_path}")
 
-        with open(file_path, 'rb') as audio_file:
+        with open(file_path, "rb") as audio_file:
             kwargs = {"model": WHISPER_MODEL, "file": audio_file}
             if WHISPER_LANGUAGE:
                 kwargs["language"] = WHISPER_LANGUAGE
@@ -151,13 +163,13 @@ def _transcribe_local(file_path: Path, language: Optional[str] = None) -> Option
 
         # Transcribe with options
         options = {
-            'fp16': False,  # Use FP32 for CPU compatibility
+            "fp16": False,  # Use FP32 for CPU compatibility
         }
         if language:
-            options['language'] = language
+            options["language"] = language
 
         result = model.transcribe(str(file_path), **options)
-        transcript = result.get('text', '').strip()
+        transcript = result.get("text", "").strip()
 
         if transcript:
             logger.info(f"Local transcription complete: {len(transcript)} characters")
@@ -179,10 +191,14 @@ def transcribe_audio(file_path: Path, language: Optional[str] = None) -> Optiona
     return _transcribe_local(file_path, language)
 
 
-async def _transcribe_local_in_thread(file_path: Path, language: Optional[str] = None) -> Optional[str]:
+async def _transcribe_local_in_thread(
+    file_path: Path, language: Optional[str] = None
+) -> Optional[str]:
     """_transcribe_local() in the local model's thread: loading the model and transcribing block for long."""
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_local_whisper_thread, _transcribe_local, file_path, language)
+    return await loop.run_in_executor(
+        _local_whisper_thread, _transcribe_local, file_path, language
+    )
 
 
 async def process_audio(file_path: Path, file_id: str) -> dict:
@@ -202,11 +218,7 @@ async def process_audio(file_path: Path, file_id: str) -> dict:
         Dict with 'transcript_path' and 'transcript' on success.
     """
     output_dir = file_path.parent
-    result = {
-        'transcript_path': None,
-        'transcript': None,
-        'error': None
-    }
+    result = {"transcript_path": None, "transcript": None, "error": None}
 
     transcript = None
 
@@ -225,16 +237,16 @@ async def process_audio(file_path: Path, file_id: str) -> dict:
         # Save transcript to file
         transcript_path = output_dir / f"{file_id}_transcript.txt"
         try:
-            with open(transcript_path, 'w', encoding='utf-8') as f:
+            with open(transcript_path, "w", encoding="utf-8") as f:
                 f.write(transcript)
-            result['transcript_path'] = transcript_path
-            result['transcript'] = transcript
+            result["transcript_path"] = transcript_path
+            result["transcript"] = transcript
             logger.info(f"Saved transcript to {transcript_path}")
         except Exception as e:
             logger.error(f"Error saving transcript: {e}")
-            result['error'] = str(e)
+            result["error"] = str(e)
     else:
-        result['error'] = "Transcription failed or returned empty text"
+        result["error"] = "Transcription failed or returned empty text"
 
     return result
 
@@ -254,7 +266,7 @@ def get_transcript(file_id: str) -> Optional[str]:
 
     if transcript_path.exists():
         try:
-            with open(transcript_path, 'r', encoding='utf-8') as f:
+            with open(transcript_path, "r", encoding="utf-8") as f:
                 return f.read()
         except Exception as e:
             logger.error(f"Error reading transcript file {transcript_path}: {e}")
@@ -277,8 +289,4 @@ def prepare_audio_for_llm(file_id: str, name: str) -> Optional[dict]:
     if not transcript:
         return None
 
-    return {
-        'text': transcript,
-        'name': name,
-        'type': 'audio_transcript'
-    }
+    return {"text": transcript, "name": name, "type": "audio_transcript"}

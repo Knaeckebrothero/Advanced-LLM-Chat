@@ -5,11 +5,21 @@ Every stored file belongs to a user (table uploaded_files): the one who uploaded
 it, or the one a tool created it for (docs/files.md). The other endpoints answer
 404 for files of other users, as for missing files.
 """
+
 import asyncio
 import logging
 from typing import List, Literal, Optional
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    File,
+    status,
+)
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from backend.config import GUEST_FILES_MAX_MB, MAX_UPLOAD_FILES
@@ -27,33 +37,49 @@ router = APIRouter(prefix="/api/files", tags=["Files"])
 logger = logging.getLogger(__name__)
 
 # MIME types that trigger document processing
-PDF_MIME_TYPES = {'application/pdf'}
+PDF_MIME_TYPES = {"application/pdf"}
 
 
 class UploadedFileResponse(BaseModel):
     """Response model for a single uploaded file."""
+
     fileId: str
     transcript: Optional[str] = None
 
 
-@router.post("/upload",
-             response_model=List[UploadedFileResponse],
-             status_code=status.HTTP_201_CREATED,
-             responses={
-                 status.HTTP_400_BAD_REQUEST: {"model": ErrorResponse, "description": "No files, or too many"},
-                 # status.HTTP_413_PAYLOAD_TOO_LARGE: {"model": ErrorResponse, "description": "File too large"},
-                 # Does not work with the current version of starlette, use ENTITY_TOO_LARGE instead
-                 status.HTTP_413_REQUEST_ENTITY_TOO_LARGE: {"model": ErrorResponse, "description": "File too large"},
-                 status.HTTP_429_TOO_MANY_REQUESTS: {"model": ErrorResponse,
-                                                     "description": "A guest has uploaded too many files"},
-                 status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse, "description": "Internal server error"},
-                 status.HTTP_507_INSUFFICIENT_STORAGE: {"model": ErrorResponse,
-                                                        "description": "The guests' files take too much space"}
-             })
+@router.post(
+    "/upload",
+    response_model=List[UploadedFileResponse],
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {
+            "model": ErrorResponse,
+            "description": "No files, or too many",
+        },
+        # status.HTTP_413_PAYLOAD_TOO_LARGE: {"model": ErrorResponse, "description": "File too large"},
+        # Does not work with the current version of starlette, use ENTITY_TOO_LARGE instead
+        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE: {
+            "model": ErrorResponse,
+            "description": "File too large",
+        },
+        status.HTTP_429_TOO_MANY_REQUESTS: {
+            "model": ErrorResponse,
+            "description": "A guest has uploaded too many files",
+        },
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "model": ErrorResponse,
+            "description": "Internal server error",
+        },
+        status.HTTP_507_INSUFFICIENT_STORAGE: {
+            "model": ErrorResponse,
+            "description": "The guests' files take too much space",
+        },
+    },
+)
 async def upload_files(
-        request: Request,
-        files: List[UploadFile] = File(...),
-        current_user: dict = Depends(get_current_user)
+    request: Request,
+    files: List[UploadFile] = File(...),
+    current_user: dict = Depends(get_current_user),
 ):
     """
     Handles the upload of multiple files via a POST request. This endpoint validates
@@ -86,11 +112,16 @@ async def upload_files(
         if not files:
             raise HTTPException(status_code=400, detail="No files provided")
         if len(files) > MAX_UPLOAD_FILES:
-            raise HTTPException(status_code=400, detail=f"At most {MAX_UPLOAD_FILES} files at once")
+            raise HTTPException(
+                status_code=400, detail=f"At most {MAX_UPLOAD_FILES} files at once"
+            )
         # The size the upload declares, before anything is read into memory
         for file in files:
             if file.size is not None and file.size > file_store.MAX_FILE_SIZE:
-                raise HTTPException(status_code=413, detail=f"File {file.filename} exceeds maximum size of 10MB")
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File {file.filename} exceeds maximum size of 10MB",
+                )
 
         if current_user.get("is_guest"):
             await _check_guest_storage()
@@ -106,16 +137,25 @@ async def upload_files(
             # Never more in memory than a file may have
             contents = await file.read(file_store.MAX_FILE_SIZE + 1)
             if len(contents) > file_store.MAX_FILE_SIZE:
-                raise HTTPException(status_code=413, detail=f"File {file.filename} exceeds maximum size of 10MB")
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File {file.filename} exceeds maximum size of 10MB",
+                )
 
             # Stored under a new file ID with the original extension, recorded for the uploader. It
             # gets its conversation when the message that attaches it is stored
             stored = await asyncio.to_thread(
-                file_store.store, contents, current_user['user_id'],
-                name=Path(file.filename).name if file.filename else None, mime_type=file.content_type)
-            file_id, file_path = stored['file_id'], stored['path']
+                file_store.store,
+                contents,
+                current_user["user_id"],
+                name=Path(file.filename).name if file.filename else None,
+                mime_type=file.content_type,
+            )
+            file_id, file_path = stored["file_id"], stored["path"]
 
-            logger.info(f"Uploaded file: {file.filename} -> {file_id} (size: {len(contents)} bytes) saved to {file_path}")
+            logger.info(
+                f"Uploaded file: {file.filename} -> {file_id} (size: {len(contents)} bytes) saved to {file_path}"
+            )
 
             # Initialize response for this file
             file_response = UploadedFileResponse(fileId=file_id)
@@ -125,11 +165,15 @@ async def upload_files(
             if file.content_type in PDF_MIME_TYPES:
                 logger.info(f"Processing PDF: {file_id}")
                 try:
-                    result = await asyncio.to_thread(process_pdf_safely, file_path, file_id)
-                    if result.get('error'):
+                    result = await asyncio.to_thread(
+                        process_pdf_safely, file_path, file_id
+                    )
+                    if result.get("error"):
                         logger.warning(f"PDF processing had errors: {result['error']}")
                     else:
-                        logger.info(f"PDF processed: {result['page_count']} pages extracted")
+                        logger.info(
+                            f"PDF processed: {result['page_count']} pages extracted"
+                        )
                 except Exception as e:
                     logger.error(f"Error processing PDF {file_id}: {e}")
                     # Continue - file is uploaded, just not processed
@@ -139,11 +183,15 @@ async def upload_files(
                 logger.info(f"Processing audio file: {file_id}")
                 try:
                     result = await process_audio(file_path, file_id)
-                    if result.get('transcript'):
-                        file_response.transcript = result['transcript']
-                        logger.info(f"Audio transcribed: {len(result['transcript'])} characters")
-                    elif result.get('error'):
-                        logger.warning(f"Audio transcription had errors: {result['error']}")
+                    if result.get("transcript"):
+                        file_response.transcript = result["transcript"]
+                        logger.info(
+                            f"Audio transcribed: {len(result['transcript'])} characters"
+                        )
+                    elif result.get("error"):
+                        logger.warning(
+                            f"Audio transcription had errors: {result['error']}"
+                        )
                 except Exception as e:
                     logger.error(f"Error processing audio {file_id}: {e}")
                     # Continue - file is uploaded, just not transcribed
@@ -171,9 +219,13 @@ async def _check_guest_storage() -> None:
     """
     taken = await asyncio.to_thread(lambda: stored_bytes(db.get_guest_file_ids()))
     if taken >= GUEST_FILES_MAX_MB * 1024 * 1024:
-        logger.warning(f"Guests' files take {taken} bytes, over GUEST_FILES_MAX_MB={GUEST_FILES_MAX_MB}")
-        raise HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
-                            detail="Guests can't upload files right now. Please try again later.")
+        logger.warning(
+            f"Guests' files take {taken} bytes, over GUEST_FILES_MAX_MB={GUEST_FILES_MAX_MB}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+            detail="Guests can't upload files right now. Please try again later.",
+        )
 
 
 def _own_file_path(file_id: str, current_user: dict) -> Path:
@@ -184,7 +236,7 @@ def _own_file_path(file_id: str, current_user: dict) -> Path:
 
     :raises HTTPException: 404 if the file is missing or not the user's
     """
-    if not verify_file_ownership(file_id, current_user['user_id']):
+    if not verify_file_ownership(file_id, current_user["user_id"]):
         raise HTTPException(status_code=404, detail="File not found")
 
     file_path = get_file_path(file_id)
@@ -199,37 +251,43 @@ def _get_media_type(file_path: Path) -> str:
     """
     extension_to_media_type = {
         # Images
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.png': 'image/png',
-        '.gif': 'image/gif',
-        '.webp': 'image/webp',
-        '.avif': 'image/avif',
-        '.svg': 'image/svg+xml',
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".avif": "image/avif",
+        ".svg": "image/svg+xml",
         # Documents
-        '.pdf': 'application/pdf',
-        '.txt': 'text/plain',
-        '.md': 'text/markdown',
-        '.json': 'application/json',
+        ".pdf": "application/pdf",
+        ".txt": "text/plain",
+        ".md": "text/markdown",
+        ".json": "application/json",
         # Audio
-        '.mp3': 'audio/mpeg',
-        '.wav': 'audio/wav',
-        '.ogg': 'audio/ogg',
-        '.webm': 'audio/webm',
-        '.m4a': 'audio/mp4',
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".ogg": "audio/ogg",
+        ".webm": "audio/webm",
+        ".m4a": "audio/mp4",
         # Fallback
     }
-    return extension_to_media_type.get(file_path.suffix.lower(), 'application/octet-stream')
+    return extension_to_media_type.get(
+        file_path.suffix.lower(), "application/octet-stream"
+    )
 
 
-@router.get("",
-            responses={
-                status.HTTP_200_OK: {"description": "The conversation's files, oldest first"},
-                status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Not authenticated"}
-            })
+@router.get(
+    "",
+    responses={
+        status.HTTP_200_OK: {"description": "The conversation's files, oldest first"},
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Not authenticated",
+        },
+    },
+)
 async def list_conversation_files(
-        conversationId: str,
-        current_user: dict = Depends(get_current_user)
+    conversationId: str, current_user: dict = Depends(get_current_user)
 ) -> List[dict]:
     """
     The files of a conversation, oldest first: what its messages attach and what tools created
@@ -239,21 +297,30 @@ async def list_conversation_files(
 
     Only the user's own files: a conversation of somebody else has none, like a missing one.
     """
-    rows = await asyncio.to_thread(file_store.conversation_files, conversationId, current_user['user_id'])
+    rows = await asyncio.to_thread(
+        file_store.conversation_files, conversationId, current_user["user_id"]
+    )
     return [file_store.file_entry(row) for row in rows]
 
 
-@router.get("/all",
-            responses={
-                status.HTTP_200_OK: {"description": "The files of all the user's conversations"},
-                status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Not authenticated"}
-            })
+@router.get(
+    "/all",
+    responses={
+        status.HTTP_200_OK: {
+            "description": "The files of all the user's conversations"
+        },
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Not authenticated",
+        },
+    },
+)
 async def list_all_files(
-        offset: int = Query(0, ge=0),
-        limit: int = Query(100, ge=1, le=200),
-        source: Optional[Literal["upload", "tool"]] = None,
-        current_user: dict = Depends(get_current_user),
-        hide: bool = Depends(family_mode)
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
+    source: Optional[Literal["upload", "tool"]] = None,
+    current_user: dict = Depends(get_current_user),
+    hide: bool = Depends(family_mode),
 ) -> dict:
     """
     The files of all the user's conversations, for "All files" in the settings (docs/files.md):
@@ -265,22 +332,36 @@ async def list_all_files(
     Files in no conversation (of deleted messages and conversations) are not listed, and a
     device in family mode gets none of hidden conversations.
     """
-    found = await asyncio.to_thread(file_store.all_files, current_user['user_id'], source=source,
-                                    family_mode=hide, limit=limit, offset=offset)
-    return {"files": [file_store.file_entry(row) for row in found["files"]],
-            "counts": found["counts"], "size": found["bytes"]}
+    found = await asyncio.to_thread(
+        file_store.all_files,
+        current_user["user_id"],
+        source=source,
+        family_mode=hide,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "files": [file_store.file_entry(row) for row in found["files"]],
+        "counts": found["counts"],
+        "size": found["bytes"],
+    }
 
 
-@router.get("/{file_id}",
-            responses={
-                status.HTTP_200_OK: {"description": "File content"},
-                status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Not authenticated"},
-                status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "File not found"}
-            })
-async def get_file(
-        file_id: str,
-        current_user: dict = Depends(get_current_user)
-):
+@router.get(
+    "/{file_id}",
+    responses={
+        status.HTTP_200_OK: {"description": "File content"},
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Not authenticated",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "File not found",
+        },
+    },
+)
+async def get_file(file_id: str, current_user: dict = Depends(get_current_user)):
     """
     Retrieves a file by its ID.
 
@@ -298,23 +379,29 @@ async def get_file(
 
     media_type = _get_media_type(file_path)
 
-    return FileResponse(
-        path=file_path,
-        media_type=media_type,
-        filename=file_path.name
-    )
+    return FileResponse(path=file_path, media_type=media_type, filename=file_path.name)
 
 
-@router.get("/{file_id}/thumbnail",
-            responses={
-                status.HTTP_200_OK: {"description": "A preview of the image or the PDF's first page (WebP)"},
-                status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Not authenticated"},
-                status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "File not found, or no image or PDF"}
-            })
+@router.get(
+    "/{file_id}/thumbnail",
+    responses={
+        status.HTTP_200_OK: {
+            "description": "A preview of the image or the PDF's first page (WebP)"
+        },
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Not authenticated",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "File not found, or no image or PDF",
+        },
+    },
+)
 async def get_file_thumbnail(
-        file_id: str,
-        size: Literal["small", "large"] = "small",
-        current_user: dict = Depends(get_current_user)
+    file_id: str,
+    size: Literal["small", "large"] = "small",
+    current_user: dict = Depends(get_current_user),
 ):
     """
     A preview of an image, or of a PDF's first page, for the chat: at most 256 (small)
@@ -326,21 +413,29 @@ async def get_file_thumbnail(
     if preview is None:
         raise HTTPException(status_code=404, detail="No preview for this file")
     # A file's content never changes, so neither does its preview
-    return FileResponse(path=preview, media_type="image/webp",
-                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return FileResponse(
+        path=preview,
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
 
 
-@router.get("/{file_id}/text",
-            response_class=PlainTextResponse,
-            responses={
-                status.HTTP_200_OK: {"description": "Extracted text content or transcript"},
-                status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Not authenticated"},
-                status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "File or text not found"}
-            })
-async def get_file_text(
-        file_id: str,
-        current_user: dict = Depends(get_current_user)
-):
+@router.get(
+    "/{file_id}/text",
+    response_class=PlainTextResponse,
+    responses={
+        status.HTTP_200_OK: {"description": "Extracted text content or transcript"},
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Not authenticated",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "File or text not found",
+        },
+    },
+)
+async def get_file_text(file_id: str, current_user: dict = Depends(get_current_user)):
     """
     Retrieves extracted text content for a document or transcript for audio.
 
@@ -369,23 +464,29 @@ async def get_file_text(
 
     if text_content is None:
         raise HTTPException(
-            status_code=404,
-            detail="No text content available for this file"
+            status_code=404, detail="No text content available for this file"
         )
 
-    return PlainTextResponse(content=text_content, media_type="text/plain; charset=utf-8")
+    return PlainTextResponse(
+        content=text_content, media_type="text/plain; charset=utf-8"
+    )
 
 
-@router.delete("/{file_id}",
-               status_code=status.HTTP_204_NO_CONTENT,
-               responses={
-                   status.HTTP_401_UNAUTHORIZED: {"model": ErrorResponse, "description": "Not authenticated"},
-                   status.HTTP_404_NOT_FOUND: {"model": ErrorResponse, "description": "File not found"}
-               })
-async def delete_file(
-        file_id: str,
-        current_user: dict = Depends(get_current_user)
-):
+@router.delete(
+    "/{file_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "Not authenticated",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "File not found",
+        },
+    },
+)
+async def delete_file(file_id: str, current_user: dict = Depends(get_current_user)):
     """
     Delete a file and its associated data.
 
@@ -408,6 +509,7 @@ async def delete_file(
         # Clear the description cache for this file
         try:
             from backend.services.cache.description_cache import get_description_cache
+
             cache = get_description_cache()
             await cache.delete_by_file(file_id)
         except Exception as e:
@@ -417,7 +519,4 @@ async def delete_file(
 
     except Exception as e:
         logger.error(f"Error deleting file {file_id}: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to delete file"
-        )
+        raise HTTPException(status_code=500, detail="Failed to delete file")

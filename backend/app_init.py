@@ -31,6 +31,7 @@ Usage:
     # Production mode: migrate PostgreSQL schema only (skips Neo4j)
     python backend/app_init.py --prod
 """
+
 import argparse
 import logging
 import os
@@ -50,7 +51,9 @@ load_dotenv(find_dotenv())
 
 # Constants
 BASE_DIR = Path(__file__).parent.parent  # Project root
-FILESYSTEM_DIR = Path(os.getenv("FILESYSTEM_PATH", "filesystem"))  # TODO: Change this to use the .env
+FILESYSTEM_DIR = Path(
+    os.getenv("FILESYSTEM_PATH", "filesystem")
+)  # TODO: Change this to use the .env
 DEVCERTS_DIR = Path("devcerts")
 ENV_EXAMPLE = BASE_DIR / ".env.example"
 ENV_FILE = BASE_DIR / ".env"
@@ -248,7 +251,12 @@ def setup_ssl_certificates(logger: logging.Logger) -> bool:
         return False
 
 
-def run_db_init(logger: logging.Logger, force_reset: bool = False, seed: bool = False, prod: bool = False) -> bool:
+def run_db_init(
+    logger: logging.Logger,
+    force_reset: bool = False,
+    seed: bool = False,
+    prod: bool = False,
+) -> bool:
     """
     Run the database initialization script.
 
@@ -323,10 +331,14 @@ def run_catalog_seed(logger: logging.Logger, catalog_file_path: str) -> bool:
             return False
 
         providers = result.providers
-        logger.info(f"  ✓ Providers: {providers.created} created, {providers.updated} updated")
+        logger.info(
+            f"  ✓ Providers: {providers.created} created, {providers.updated} updated"
+        )
         for section in ("models", "personas"):
             counts = getattr(result, section)
-            logger.info(f"  ✓ {section.capitalize()}: {counts.created} created, {counts.kept} kept as they are")
+            logger.info(
+                f"  ✓ {section.capitalize()}: {counts.created} created, {counts.kept} kept as they are"
+            )
         for error in result.errors:
             logger.warning(f"  ⚠ {error}")
         return True
@@ -336,7 +348,9 @@ def run_catalog_seed(logger: logging.Logger, catalog_file_path: str) -> bool:
         return False
 
 
-def run_neo4j_init(logger: logging.Logger, force_reset: bool = False, seed: bool = True) -> bool:
+def run_neo4j_init(
+    logger: logging.Logger, force_reset: bool = False, seed: bool = True
+) -> bool:
     """
     Run the Neo4j knowledge graph initialization script.
 
@@ -378,11 +392,18 @@ def run_neo4j_init(logger: logging.Logger, force_reset: bool = False, seed: bool
         return True  # Don't fail the whole init if Neo4j is not available
     except Exception as e:
         logger.warning(f"  ⚠ Error running Neo4j initialization: {e}")
-        logger.info("  Hint: Make sure Neo4j is running: cd docker && docker compose --profile graph up -d neo4j")
+        logger.info(
+            "  Hint: Make sure Neo4j is running: cd docker && docker compose --profile graph up -d neo4j"
+        )
         return True  # Don't fail the whole init if Neo4j is not available
 
 
-def verify_setup(logger: logging.Logger, skip_db: bool = False, skip_certs: bool = False, skip_neo4j: bool = False) -> bool:
+def verify_setup(
+    logger: logging.Logger,
+    skip_db: bool = False,
+    skip_certs: bool = False,
+    skip_neo4j: bool = False,
+) -> bool:
     """
     Verify that all components are properly initialized.
 
@@ -424,6 +445,7 @@ def verify_setup(logger: logging.Logger, skip_db: bool = False, skip_certs: bool
     if not skip_db:
         try:
             from backend.database import db
+
             # Try to get engine - this verifies connection config is valid
             if db.engine:
                 logger.info("  ✓ PostgreSQL connection configured")
@@ -436,10 +458,13 @@ def verify_setup(logger: logging.Logger, skip_db: bool = False, skip_certs: bool
     if not skip_neo4j:
         try:
             from backend.database.neo4j_db import neo4j_db
+
             if neo4j_db.is_connected():
                 logger.info("  ✓ Neo4j connection verified")
             else:
-                logger.warning("  ⚠ Neo4j not connected (knowledge graph features unavailable)")
+                logger.warning(
+                    "  ⚠ Neo4j not connected (knowledge graph features unavailable)"
+                )
         except Exception as e:
             logger.warning(f"  ⚠ Could not verify Neo4j: {e}")
 
@@ -470,12 +495,15 @@ def main() -> int:
     if args.prod:
         logger.info("    (Production migration mode - Neo4j skipped)")
     elif neo4j_disabled:
-        logger.info("    (Neo4j disabled - set NEO4J_ENABLED=true to initialize the knowledge graph)")
+        logger.info(
+            "    (Neo4j disabled - set NEO4J_ENABLED=true to initialize the knowledge graph)"
+        )
     logger.info("")
 
     # The model catalog is seeded whenever a catalog file is configured (also with --prod);
     # MODEL_CATALOG_FILE defaults to catalog/models.json, an empty value disables it
     from backend.config import MODEL_CATALOG_FILE
+
     catalog_file_path = MODEL_CATALOG_FILE
     seed_catalog = bool(catalog_file_path) and not args.skip_db
 
@@ -518,7 +546,9 @@ def main() -> int:
         logger.info("=== Setup Complete (filesystem only) ===")
         logger.info("")
         logger.info("Next steps:")
-        logger.info("  1. Configure .env file with your PostgreSQL and Neo4j credentials")
+        logger.info(
+            "  1. Configure .env file with your PostgreSQL and Neo4j credentials"
+        )
         logger.info("  2. Run: python backend/app_init.py")
         return 0
 
@@ -535,7 +565,9 @@ def main() -> int:
     if not args.skip_db:
         current_step += 1
         logger.info("")
-        logger.info(f"[{current_step}/{total_steps}] Initializing PostgreSQL database...")
+        logger.info(
+            f"[{current_step}/{total_steps}] Initializing PostgreSQL database..."
+        )
         if not run_db_init(logger, args.force_reset, args.seed, args.prod):
             logger.error("")
             logger.error("PostgreSQL initialization failed. Aborting.")
@@ -548,14 +580,18 @@ def main() -> int:
         logger.info(f"[{current_step}/{total_steps}] Seeding model catalog...")
         if not run_catalog_seed(logger, catalog_file_path):
             logger.error("")
-            logger.error("Model catalog seeding failed (check MODEL_CATALOG_FILE). Aborting.")
+            logger.error(
+                "Model catalog seeding failed (check MODEL_CATALOG_FILE). Aborting."
+            )
             return 1
 
     # Step 5: Initialize Neo4j knowledge graph
     if not args.skip_neo4j:
         current_step += 1
         logger.info("")
-        logger.info(f"[{current_step}/{total_steps}] Initializing Neo4j knowledge graph...")
+        logger.info(
+            f"[{current_step}/{total_steps}] Initializing Neo4j knowledge graph..."
+        )
         # Neo4j init doesn't fail the whole process if unavailable
         run_neo4j_init(logger, args.force_reset, args.seed)
 

@@ -10,6 +10,7 @@ Providers are only written by seeding from MODEL_CATALOG_FILE (upsert_provider);
 the API lists them. Their keys come from environment variables, so the views
 only say whether the variable is set (apiKeySet).
 """
+
 import logging
 import re
 from typing import Optional
@@ -17,7 +18,13 @@ from typing import Optional
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
-from backend.catalog.resolver import api_key_set, is_guest, model_usable, persona_of_another, persona_usable
+from backend.catalog.resolver import (
+    api_key_set,
+    is_guest,
+    model_usable,
+    persona_of_another,
+    persona_usable,
+)
 from backend.database import db
 from backend.llm.tools import TOOL_GROUPS, tool_group_status
 from backend.services.mcp.servers import McpError, check_persona_servers
@@ -42,21 +49,25 @@ log = logging.getLogger(__name__)
 
 class CatalogError(Exception):
     """Invalid catalog input (HTTP 400)."""
+
     status_code = 400
 
 
 class CatalogNotFound(CatalogError):
     """The provider, model or persona does not exist (HTTP 404)."""
+
     status_code = 404
 
 
 class CatalogConflict(CatalogError):
     """A name is already taken (HTTP 409)."""
+
     status_code = 409
 
 
 class CatalogNotAllowed(CatalogError):
     """The user may not use this model or persona (HTTP 403)."""
+
     status_code = 403
 
 
@@ -74,7 +85,13 @@ PROVIDER_FIELDS = {
     "notes": "notes",
     "enabled": "enabled",
 }
-PROVIDER_NULLABLE = {"base_url", "api_key_env", "reported_cost_unit", "default_headers", "notes"}
+PROVIDER_NULLABLE = {
+    "base_url",
+    "api_key_env",
+    "reported_cost_unit",
+    "default_headers",
+    "notes",
+}
 
 MODEL_FIELDS = {
     "providerId": "provider_id",
@@ -105,9 +122,19 @@ MODEL_FIELDS = {
     "notes": "notes",
 }
 MODEL_NULLABLE = {
-    "description", "context_window", "max_output_tokens", "max_images", "temperature", "top_p",
-    "reasoning_effort", "extra_body", "privacy_tier", "input_price_per_mtok",
-    "output_price_per_mtok", "cached_input_price_per_mtok", "notes",
+    "description",
+    "context_window",
+    "max_output_tokens",
+    "max_images",
+    "temperature",
+    "top_p",
+    "reasoning_effort",
+    "extra_body",
+    "privacy_tier",
+    "input_price_per_mtok",
+    "output_price_per_mtok",
+    "cached_input_price_per_mtok",
+    "notes",
 }
 
 PERSONA_FIELDS = {
@@ -128,7 +155,14 @@ PERSONA_FIELDS = {
     "avatar": "avatar",
 }
 # tools: NULL = every enabled tool, so null in an update selects all tools again; mcp_servers, skills: NULL = none
-PERSONA_NULLABLE = {"description", "variables", "tools", "mcp_servers", "skills", "avatar"}
+PERSONA_NULLABLE = {
+    "description",
+    "variables",
+    "tools",
+    "mcp_servers",
+    "skills",
+    "avatar",
+}
 
 # Columns that must not be empty strings
 REQUIRED_TEXT_COLUMNS = {"name", "display_name", "model_id", "system_prompt"}
@@ -141,6 +175,7 @@ ENV_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(_KEY|_TOKEN)$")
 # =========================================================================
 # Input conversion and validation
 # =========================================================================
+
 
 def _to_columns(data: BaseModel, fields: dict, nullable: set, *, partial: bool) -> dict:
     """
@@ -257,6 +292,7 @@ def _write(operation, what: str):
 # API views
 # =========================================================================
 
+
 def _float(value) -> Optional[float]:
     return float(value) if value is not None else None
 
@@ -348,7 +384,9 @@ def _variables(row: dict) -> list[PersonaVariable]:
         try:
             result.append(PersonaVariable(**variable))
         except (TypeError, ValueError) as e:
-            log.warning(f"Persona {row['id']}: skipping malformed variable {variable!r}: {e}")
+            log.warning(
+                f"Persona {row['id']}: skipping malformed variable {variable!r}: {e}"
+            )
     return result
 
 
@@ -404,6 +442,7 @@ def persona_public(row: dict) -> PublicPersona:
 # Picker lists (every user, guests filtered)
 # =========================================================================
 
+
 def public_models(user: Optional[dict]) -> list[PublicModel]:
     """Enabled models of enabled providers the user may use, by sort order and name."""
     rows = db.get_llm_models(enabled_only=True, guests_only=is_guest(user))
@@ -419,6 +458,7 @@ def public_personas(user: Optional[dict]) -> list[PublicPersona]:
 # =========================================================================
 # Providers
 # =========================================================================
+
 
 def list_providers() -> list[ProviderOut]:
     """All providers with their model counts, by name."""
@@ -459,6 +499,7 @@ def upsert_provider(data: ProviderBase) -> bool:
 # =========================================================================
 # Models
 # =========================================================================
+
 
 def list_models() -> list[ModelOut]:
     """All models (including disabled ones), by sort order and name."""
@@ -517,13 +558,17 @@ def delete_model(model_id: int) -> None:
 # Personas
 # =========================================================================
 
+
 def list_personas(user: Optional[dict] = None) -> list[PersonaOut]:
     """
     All personas (including disabled ones), higher sort order first, then name. With a user,
     without the ones of other creators that aren't public.
     """
-    return [persona_out(row) for row in db.get_personas()
-            if user is None or not persona_of_another(row, user)]
+    return [
+        persona_out(row)
+        for row in db.get_personas()
+        if user is None or not persona_of_another(row, user)
+    ]
 
 
 def _persona_for(persona_id: int, user: Optional[dict]) -> dict:
@@ -559,7 +604,9 @@ def create_persona(data: PersonaCreate, user: Optional[dict] = None) -> PersonaO
     return persona_out(row)
 
 
-def update_persona(persona_id: int, data: PersonaUpdate, user: Optional[dict] = None) -> PersonaOut:
+def update_persona(
+    persona_id: int, data: PersonaUpdate, user: Optional[dict] = None
+) -> PersonaOut:
     """
     Update the fields of a persona that were sent, as user (the admin, None when importing
     without one). A persona without a creator that isn't public becomes the user's.
@@ -573,7 +620,10 @@ def update_persona(persona_id: int, data: PersonaUpdate, user: Optional[dict] = 
     """
     existing = _persona_for(persona_id, user)
     values = _to_columns(data, PERSONA_FIELDS, PERSONA_NULLABLE, partial=True)
-    if not values.get("public", existing.get("public")) and existing.get("created_by") is None:
+    if (
+        not values.get("public", existing.get("public"))
+        and existing.get("created_by") is None
+    ):
         values["created_by"] = _creator_id(user)
     _prepare_avatar(values, existing)
     if "variables" in values:
@@ -583,7 +633,10 @@ def update_persona(persona_id: int, data: PersonaUpdate, user: Optional[dict] = 
     _check_mcp_servers(values)
     _check_skills(values)
 
-    row = _write(lambda: db.update_persona(persona_id, values), f"persona named '{values.get('name')}'")
+    row = _write(
+        lambda: db.update_persona(persona_id, values),
+        f"persona named '{values.get('name')}'",
+    )
     return persona_out(row)
 
 
@@ -608,6 +661,7 @@ def _prepare_avatar(values: dict, existing: Optional[dict]) -> None:
             del values["avatar"]
         return
     from backend.services.file_store import agent_image
+
     try:
         values["avatar"] = agent_image(avatar)
     except ValueError as e:
@@ -625,6 +679,7 @@ def _creator_id(user: Optional[dict]) -> Optional[int]:
 # Tools
 # =========================================================================
 
+
 def list_tool_groups() -> list[ToolGroupStatus]:
     """Every tool group a persona can select, with whether the server enables it."""
     return [ToolGroupStatus(**status) for status in tool_group_status()]
@@ -633,6 +688,7 @@ def list_tool_groups() -> list[ToolGroupStatus]:
 # =========================================================================
 # Checks for conversations and settings
 # =========================================================================
+
 
 def check_model_choice(user: Optional[dict], model_id: Optional[int]) -> None:
     """

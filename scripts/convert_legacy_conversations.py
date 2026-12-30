@@ -16,6 +16,7 @@ Usage:
 Each OLD.json becomes OLD.converted.json, next to it or in DIR. Only the standard
 library is used, so it runs without the app's environment.
 """
+
 import argparse
 import json
 import sys
@@ -44,10 +45,14 @@ def iso_time(message: dict) -> str | None:
     """The message's time as ISO 8601: its time field, or else its id (Unix seconds)."""
     value = message.get("time")
     if isinstance(value, str) and value:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))  # Raises if it isn't a time
+        datetime.fromisoformat(
+            value.replace("Z", "+00:00")
+        )  # Raises if it isn't a time
         return value
     if isinstance(message.get("id"), (int, float)):
-        return datetime.fromtimestamp(message["id"], tz=timezone.utc).isoformat(timespec="milliseconds")
+        return datetime.fromtimestamp(message["id"], tz=timezone.utc).isoformat(
+            timespec="milliseconds"
+        )
     return None
 
 
@@ -67,13 +72,21 @@ def convert(path: Path, name: str | None = None) -> tuple[dict, list[str]]:
 
     notes, messages = [], []
     for number, old in enumerate(old_messages, start=1):
-        role = ROLE_NAMES.get(str(old.get("role", "")).lower()) if isinstance(old, dict) else None
+        role = (
+            ROLE_NAMES.get(str(old.get("role", "")).lower())
+            if isinstance(old, dict)
+            else None
+        )
         if role is None:
-            notes.append(f"message {number} skipped: unknown role {old.get('role') if isinstance(old, dict) else old!r}")
+            notes.append(
+                f"message {number} skipped: unknown role {old.get('role') if isinstance(old, dict) else old!r}"
+            )
             continue
         content = old.get("content")
         if not isinstance(content, str):
-            content = json.dumps(content, ensure_ascii=False) if content is not None else ""
+            content = (
+                json.dumps(content, ensure_ascii=False) if content is not None else ""
+            )
         if not content.strip():
             notes.append(f"message {number} skipped: empty")
             continue
@@ -81,7 +94,9 @@ def convert(path: Path, name: str | None = None) -> tuple[dict, list[str]]:
         if time is None:
             notes.append(f"message {number} skipped: no time")
             continue
-        messages.append({"roleName": role, "type": "text", "time": time, "content": content})
+        messages.append(
+            {"roleName": role, "type": "text", "time": time, "content": content}
+        )
 
     if not messages:
         raise ValueError("no messages to convert")
@@ -92,7 +107,9 @@ def convert(path: Path, name: str | None = None) -> tuple[dict, list[str]]:
     file = {
         "type": FILE_TYPE,
         "version": FILE_VERSION,
-        "exportedAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "exportedAt": datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z"),
         "conversation": {
             "name": name or (title_from(first_user) if first_user else path.stem),
             "createdAt": messages[0]["time"],
@@ -104,9 +121,18 @@ def convert(path: Path, name: str | None = None) -> tuple[dict, list[str]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Convert conversations of the old app (2023/24) for the import.")
-    parser.add_argument("files", nargs="+", type=Path, help="exported conversations of the old app")
-    parser.add_argument("-o", "--output-dir", type=Path, help="where to write the converted files (default: next to each file)")
+    parser = argparse.ArgumentParser(
+        description="Convert conversations of the old app (2023/24) for the import."
+    )
+    parser.add_argument(
+        "files", nargs="+", type=Path, help="exported conversations of the old app"
+    )
+    parser.add_argument(
+        "-o",
+        "--output-dir",
+        type=Path,
+        help="where to write the converted files (default: next to each file)",
+    )
     parser.add_argument("--name", help="name of the conversation (only with one file)")
     args = parser.parse_args()
     if args.name and len(args.files) > 1:
@@ -123,8 +149,12 @@ def main() -> int:
             failed += 1
             continue
         target = (args.output_dir or path.parent) / f"{path.stem}.converted.json"
-        target.write_text(json.dumps(file, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"{path} -> {target}: \"{file['conversation']['name']}\", {len(file['messages'])} messages")
+        target.write_text(
+            json.dumps(file, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f'{path} -> {target}: "{file["conversation"]["name"]}", {len(file["messages"])} messages'
+        )
         for note in notes:
             print(f"  note: {note}")
     return 1 if failed else 0
