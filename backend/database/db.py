@@ -1845,7 +1845,8 @@ class Database:
         Conversations the memory review should read: of a signed-in user, with an enabled persona
         that selects the knowledge base, a message newer than the last review, no new message since
         idle_before but one after active_after, and no failed review after retry_before. Quiet
-        for longest first. The caller still checks that the user may use the persona.
+        for longest first. Not the chats with a story's builder, which are about the story. The caller
+        still checks that the user may use the persona.
 
         Returns:
             Rows with id, userId, persona_id, memory_reviewed_until and last_message_id.
@@ -1860,6 +1861,7 @@ class Database:
                                    AND p.tools @> '["knowledge_base"]'::jsonb
                 JOIN messages m ON m."conversationId" = c.id AND m."roleName" <> 'system'
                 WHERE c."lastMessageAt" < :idle_before AND c."lastMessageAt" > :active_after
+                  AND c.story_of IS NULL
                   AND (c.memory_review_failed_at IS NULL OR c.memory_review_failed_at < :retry_before)
                 GROUP BY c.id
                 HAVING max(m.id) > coalesce(c.memory_reviewed_until, 0)
@@ -1897,6 +1899,7 @@ class Database:
                                    AND p.tools @> '["knowledge_base"]'::jsonb AND p.auto_memory IS NOT FALSE
                 JOIN messages m ON m."conversationId" = c.id AND m."roleName" <> 'system'
                                    AND m.id > :after_id AND m.id <= :until_id
+                WHERE c.story_of IS NULL
                 GROUP BY c."userId", p.own_memory, p.id, c.id
                 ORDER BY min(m.id)
             """),

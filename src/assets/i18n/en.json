@@ -1263,33 +1263,15 @@
       "subtitle": "Knows the chat and the story. Tell it what to change.",
       "close": "Close the builder",
       "placeholder": "What should change?",
-      "send": "Send",
-      "thinking": "Thinking…",
-      "helloSoon": "I'm still reading the chat. As soon as I have the scenes, you can tell me what should be different.",
-      "helloOne": "I found one scene.",
-      "hello": "I found {{count}} scenes.",
-      "helloLeftOut": "Messages {{messages}} are in none of them, since they aren't part of the story.",
-      "helloAsk": "Tell me if something should be different.",
-      "ideaShorter": "Make “{{title}}” shorter",
-      "ideaMerge": "Which scenes could be one?",
-      "ideaReword": "Reword the refused lines",
-      "ideaNarrate": "Let the narrator lead over them",
       "askRefused": "What did the voice service refuse in scene {{number}}, “{{title}}”?",
       "askNotWritten": "Scene {{number}}, “{{title}}”, wasn't written. What can we do?",
-      "scenes": "scene {{scenes}}",
-      "doing": {
-        "read": "Reading the story",
-        "write": "Writing",
-        "edit": "Editing",
-        "change": "Changing the story",
-        "voice": "Making the voices"
-      },
-      "did": {
+      "steps": {
         "read": "Read the story",
-        "write": "Written anew",
-        "edit": "Edited",
-        "change": "Changed the story",
-        "voice": "Voices made"
+        "write": "Write scenes",
+        "edit": "Edit a scene",
+        "change": "Change the story",
+        "voice": "Make the voices",
+        "result": "Result: {{title}}"
       }
     }
   }

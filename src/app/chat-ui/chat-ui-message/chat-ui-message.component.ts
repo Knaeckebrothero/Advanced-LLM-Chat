@@ -2,6 +2,17 @@ import {
   ChangeDetectorRef, Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges, ViewChild,
   ElementRef
 } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { MarkdownModule } from 'ngx-markdown';
+import { AudioMessageComponent } from '../../components/audio-message/audio-message.component';
+import { ModelSelectComponent } from '../../components/catalog/model-select.component';
+import { FileTileComponent } from '../../components/file-tile/file-tile.component';
+import { AgentStepsComponent } from './agent-steps/agent-steps.component';
+import { SpeechPlayerComponent } from './speech-player/speech-player.component';
 import { Message, AgentStatus } from '../../data/objects/message';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { Router } from '@angular/router';
@@ -15,7 +26,7 @@ import { SpeechService } from '../../services/speech.service';
 import { SettingsStateService } from '../../services/settings-state.service';
 import { CatalogService } from '../../services/catalog.service';
 import { IMessageUsage, IPublicModel } from '../../data/models/catalog.model';
-import { TranslateService } from '@ngx-translate/core';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { Observable } from 'rxjs';
 import { describeHttpError } from '../../catalog-admin/catalog-admin.utils';
 import { NOTE_ROUTE, noteMarkdown, noteSlugFromHref } from '../../knowledge-base/kb-markdown';
@@ -25,7 +36,7 @@ import { MessageWithSyncStatus } from '../../repositories/message.repository';
 import { IFileRef } from '../../data/models/file.model';
 import { IAgentStep } from '../../data/models/message.model';
 import { ISpeech } from '../../data/models/speech.model';
-import { stepFiles, unplacedFiles } from './answer-files/answer-files.component';
+import { AnswerFilesComponent, stepFiles, unplacedFiles } from './answer-files/answer-files.component';
 import { AnswerPart, FILE_LINK, answerParts, findFile } from './answer-parts';
 
 // The IDs the server gives stored files (backend FILE_ID_PATTERN); a file not uploaded yet has another
@@ -44,7 +55,12 @@ const unfoldedMessages = new Set<Message['id']>();
   selector: 'app-chat-ui-message',
   templateUrl: './chat-ui-message.component.html',
   styleUrls: ['./chat-ui-message.component.scss'],
-  standalone: false
+  standalone: true,
+  imports: [
+    AgentStepsComponent, AnswerFilesComponent, AudioMessageComponent, CommonModule, FileTileComponent, FormsModule,
+    MarkdownModule, MatButtonModule, MatIconModule, MatTooltipModule, ModelSelectComponent, SpeechPlayerComponent,
+    TranslateModule
+  ]
 })
 export class ChatUiMessageComponent implements OnChanges, OnDestroy {
   // Pass the message object from the parent component

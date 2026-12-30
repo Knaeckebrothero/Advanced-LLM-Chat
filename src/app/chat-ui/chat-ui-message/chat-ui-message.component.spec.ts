@@ -8,7 +8,7 @@ describe('ChatUiMessageComponent', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      declarations: [ChatUiMessageComponent]
+      imports: [ChatUiMessageComponent]
     });
     fixture = TestBed.createComponent(ChatUiMessageComponent);
     component = fixture.componentInstance;

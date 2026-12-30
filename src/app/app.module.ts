@@ -9,16 +9,10 @@ import { AuthCallbackComponent } from './auth/auth-callback/auth-callback.compon
 import { AuthGuard } from './auth/auth.guard';
 import { LoginComponent } from './login/login.component';
 import { ChatUiInputfieldComponent } from './chat-ui/chat-ui-inputfield/chat-ui-inputfield.component';
-import { AudioMessageComponent } from './components/audio-message/audio-message.component';
-import { AgentStepsComponent } from './chat-ui/chat-ui-message/agent-steps/agent-steps.component';
-import { ElicitationCardComponent } from './chat-ui/chat-ui-message/agent-steps/elicitation-card/elicitation-card.component';
-import { AnswerFilesComponent } from './chat-ui/chat-ui-message/answer-files/answer-files.component';
-import { SpeechPlayerComponent } from './chat-ui/chat-ui-message/speech-player/speech-player.component';
-import { FileTileComponent } from './components/file-tile/file-tile.component';
+import { PanelEdgeComponent } from './components/panel-edge/panel-edge.component';
 import { ChatUiSummaryComponent } from './chat-ui/chat-ui-summary/chat-ui-summary.component';
 import { SystemPromptComponent } from './chat-ui/system-prompt/system-prompt.component';
 import { ModelPickerComponent } from './chat-ui/model-picker/model-picker.component';
-import { ModelSelectComponent } from './components/catalog/model-select.component';
 import { adminGuard } from './auth/admin.guard';
 import { memberGuard } from './auth/member.guard';
 import { knowledgeBaseMatcher } from './knowledge-base/knowledge-base.route';
@@ -103,8 +97,6 @@ export function HttpLoaderFactory(http: HttpClient) {
   declarations: [
     AppComponent,
     ChatUiComponent,
-    ChatUiMessageComponent,
-    AgentStepsComponent,
     ChatUiSummaryComponent,
     SideChatPanelComponent,
     StatusBarComponent,
@@ -130,11 +122,9 @@ export function HttpLoaderFactory(http: HttpClient) {
     MatMenuModule,
     CommonModule,
     ChatUiInputfieldComponent,
-    ElicitationCardComponent,
-    AnswerFilesComponent,
-    SpeechPlayerComponent,
+    ChatUiMessageComponent,
+    PanelEdgeComponent,
     ListenBarComponent,
-    FileTileComponent,
     SystemPromptComponent,
     RouterModule.forRoot(routes),
     ServiceWorkerModule.register(
@@ -146,9 +136,7 @@ export function HttpLoaderFactory(http: HttpClient) {
     SidebarComponent,
     ConversationComponent,
     SettingsComponent,
-    AudioMessageComponent,
     ModelPickerComponent,
-    ModelSelectComponent,
     TranslateModule.forRoot({
       loader: {
         provide: TranslateLoader,

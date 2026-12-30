@@ -140,6 +140,11 @@ class SourceMessage(BaseModel):
 
 class StoryBuilder(BaseModel):
     conversationId: str
+    name: str
+    # What answers in it, changed like any conversation's (PATCH /api/conversation/{id})
+    modelId: Optional[int] = None
+    personaId: Optional[int] = None  # None: the builder without an agent
+    personaValues: Optional[dict] = None
 
 
 class StoryCredits(BaseModel):
@@ -367,4 +372,10 @@ async def get_builder(conversation_id: str, user: dict = Depends(_owned)):
             hidden=bool(chat.get("hidden")),
             story_of=conversation_id,
         )
-    return {"conversationId": builder["id"]}
+    return {
+        "conversationId": builder["id"],
+        "name": builder["name"],
+        "modelId": builder.get("model_id"),
+        "personaId": builder.get("persona_id"),
+        "personaValues": builder.get("persona_values"),
+    }

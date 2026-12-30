@@ -6,7 +6,10 @@
 .scene {
   border: 1px solid var(--theme-border);
   border-radius: 14px;
-  background: var(--theme-surface);
+  // From the page: frosted on a background image
+  background: var(--story-card);
+  backdrop-filter: var(--story-card-filter);
+  -webkit-backdrop-filter: var(--story-card-filter);
   color: var(--theme-text);
 
   &--open {

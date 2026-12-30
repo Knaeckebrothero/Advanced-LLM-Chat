@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import traceback
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -1058,6 +1059,44 @@ async def test_builder():
         bad = [{**scenes[0], "first": "9.1"}]
         results, _ = await ask("Wrong", calls("story_change", {"scenes": bad}))
         assert "have to be paragraphs of the chat" in results[-1], results
+
+        # An agent picked for it keeps its prompt, tools and memory, and gets the builder's
+        from backend.catalog import service
+        from backend.models.catalog import PersonaCreate
+
+        agent = service.create_persona(
+            PersonaCreate(
+                name=f"Archivist {uuid4().hex[:8]}",
+                systemPrompt="You are the archivist of the lighthouse.",
+                tools=["knowledge_base"],
+                public=True,
+            )
+        )
+        response = await browser.call(
+            "PATCH", f"/api/conversation/{builder}", json={"personaId": agent.id}
+        )
+        assert response.status_code == 200, response.text
+        found = await browser.story(conversation, "POST", "/builder")
+        assert found["conversationId"] == builder and found["personaId"] == agent.id
+        results, _ = await ask("What is there now?", calls("story_read", {}))
+        assert "Title: Night" in results[-1], results
+        request = base.model.requests[0]
+        prompt = request["messages"][0]["content"]
+        assert prompt.startswith("You are the archivist"), prompt[:200]
+        assert "In this chat you are the builder of a story" in prompt, prompt
+        assert "[2.2] *Later" in prompt and "{{" not in prompt, prompt[-300:]
+        assert prompt.index("## ") < prompt.index("# The story"), prompt
+        tools = {t["function"]["name"] for t in request["tools"]}
+        assert {"story_read", "story_voice", "kb_search", "memory_add"} <= tools, tools
+        # What is said about the story isn't about the user: no memory review and no journal
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        day = timedelta(days=1)
+        reviewed = base.db.get_conversations_for_memory_review(
+            now + day, now - day, now
+        )
+        dreamed = base.db.get_memory_dream_activity(0, 2**62)
+        assert builder not in {row["id"] for row in reviewed}, reviewed
+        assert builder not in {row["conversation_id"] for row in dreamed}, dreamed
 
         # It isn't one of the user's chats: the past chats don't have it
         from backend.services import past_chats

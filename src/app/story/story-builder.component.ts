@@ -1,43 +1,52 @@
 import {
   AfterViewChecked, Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, ViewChild
 } from '@angular/core';
-import { AsyncPipe, NgTemplateOutlet } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { AsyncPipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { MarkdownComponent } from 'ngx-markdown';
-import { Subscription } from 'rxjs';
+import { BehaviorSubject, combineLatest, Observable, Subscription } from 'rxjs';
+import { map, shareReplay } from 'rxjs/operators';
 import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
-import { AgentContent, Message } from '../data/objects/message';
-import { IStory } from '../data/models/story.model';
+import { ChatUiInputfieldComponent } from '../chat-ui/chat-ui-inputfield/chat-ui-inputfield.component';
+import { ChatUiMessageComponent } from '../chat-ui/chat-ui-message/chat-ui-message.component';
+import { transcriptOf, voiceMessageOf } from '../chat-ui/composer-files';
+import { MessageHost } from '../chat-ui/message-host';
+import { ModelPickerComponent, SelectionSource } from '../chat-ui/model-picker/model-picker.component';
+import { PanelEdgeComponent } from '../components/panel-edge/panel-edge.component';
+import { IConversationSelection, IPublicModel, IPublicPersona, PersonaValues } from '../data/models/catalog.model';
+import { IStory, IStoryBuilder } from '../data/models/story.model';
+import { FilePreview } from '../data/objects/file-preview';
+import { Message } from '../data/objects/message';
 import { ApiService } from '../services/api.service';
+import { CatalogService } from '../services/catalog.service';
 import { NotificationService } from '../services/notification.service';
+import { SettingsStateService } from '../services/settings-state.service';
 import { StreamingService } from '../services/streaming.service';
+import { UIStateService } from '../services/ui-state.service';
 import { BuilderChat } from './builder-chat';
 
-/** A tool the builder used, as its answer shows it. */
-interface IDone {
-  id: string;
-  text: string;
-  running: boolean;
-}
-
-// The builder's tools (backend/services/tools/story_tools.py) by the titles their steps have
-const TOOLS: Record<string, string> = {
-  'Read the story': 'read', 'Write scenes': 'write', 'Edit a scene': 'edit', 'Change the story': 'change', 'Make the voices': 'voice'
-};
-
-/** The chat with the story's builder, beside the story: it changes it with its tools as the user asks. */
+/**
+ * The chat with the story's builder, beside the story: it changes it with its tools as the user
+ * asks. It is a side chat like the main chat's (SideChatPanelComponent): the chat's messages and
+ * composer, with a model and an agent of its own.
+ */
 @Component({
   selector: 'app-story-builder',
   standalone: true,
-  imports: [AsyncPipe, FormsModule, MarkdownComponent, MatButtonModule, MatIconModule, MatProgressSpinnerModule, NgTemplateOutlet, TranslateModule],
+  imports: [
+    AsyncPipe, ChatUiInputfieldComponent, ChatUiMessageComponent, MatButtonModule, MatIconModule, ModelPickerComponent,
+    PanelEdgeComponent, TranslateModule
+  ],
   templateUrl: './story-builder.component.html',
-  styleUrls: ['./story-builder.component.scss']
+  styleUrls: ['../chat-ui/side-chat-panel/side-chat-panel.component.scss', './story-builder.component.scss'],
+  // Its messages ask it for what they need (ChatUiMessageComponent)
+  providers: [{ provide: MessageHost, useExisting: StoryBuilderComponent }],
+  // Files dropped on the panel are its composer's
+  host: { 'data-drop-area': '' }
 })
-export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestroy {
+export class StoryBuilderComponent implements MessageHost, SelectionSource, OnInit, AfterViewChecked, OnDestroy {
   @Input({ required: true }) story!: IStory;
   @Output() closed = new EventEmitter<void>();
   /** The builder did something: the story may be another one. */
@@ -45,10 +54,19 @@ export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestro
   @ViewChild('talk') private talk?: ElementRef<HTMLElement>;
 
   chat: BuilderChat | null = null;
-  text = '';
-  sending = false;
-  error: string | null = null;
+  error: string | null = null;  // The chat couldn't be opened
+  // Files attached in the composer, sent with the next message
+  pendingFiles: FilePreview[] = [];
+  // A voice message waits for its transcript before it is sent
+  transcribing = false;
 
+  readonly selection$ = new BehaviorSubject<IConversationSelection>({ modelId: null, personaId: null, personaValues: null });
+  readonly effectiveModel$: Observable<IPublicModel | null>;
+  readonly activePersona$: Observable<IPublicPersona | null>;
+
+  private builder: IStoryBuilder | null = null;
+  private persona: IPublicPersona | null = null;
+  private sending = false;
   private subscriptions = new Subscription();
   private opening: Promise<BuilderChat> | null = null;
   private atEnd = true;  // The view follows the newest message until the user scrolls up
@@ -60,11 +78,25 @@ export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestro
   };
 
   constructor(
+    readonly uiState: UIStateService,
     private api: ApiService,
     private streaming: StreamingService,
     private notifications: NotificationService,
-    private translate: TranslateService
-  ) {}
+    private snackBar: MatSnackBar,
+    private translate: TranslateService,
+    catalog: CatalogService,
+    settings: SettingsStateService
+  ) {
+    this.effectiveModel$ = combineLatest([this.selection$, catalog.models$, settings.settings$]).pipe(
+      map(([selection, models, current]) => catalog.resolveModel(selection.modelId, current?.defaultModelId, models)),
+      shareReplay(1)
+    );
+    this.activePersona$ = combineLatest([this.selection$, catalog.personas$]).pipe(
+      map(([selection, personas]) => personas.find(persona => persona.id === selection.personaId) ?? null),
+      shareReplay(1)
+    );
+    this.subscriptions.add(this.activePersona$.subscribe(persona => this.persona = persona));
+  }
 
   ngOnInit(): void {
     document.addEventListener('visibilitychange', this.onVisible);
@@ -83,63 +115,9 @@ export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestro
     this.chat?.close();
   }
 
-  /** An answer is being written. */
-  get answering(): boolean {
-    return this.chat?.answers.isStreaming$.value ?? false;
-  }
-
   get messages(): Message[] {
     const writing = this.chat?.answers.streamingMessage$.value;
     return this.chat?.messages.filter(message => message.id !== writing?.id) ?? [];
-  }
-
-  /** What the builder found, before anybody said something: made here, no model is asked for it. */
-  get hello(): string[] {
-    const { scenes, leftOut } = this.story;
-    if (!scenes.length) return [this.translate.instant('story.builder.helloSoon')];
-    const lines = [this.translate.instant(scenes.length === 1 ? 'story.builder.helloOne' : 'story.builder.hello', { count: scenes.length })];
-    if (leftOut) lines.push(this.translate.instant('story.builder.helloLeftOut', { messages: leftOut }));
-    lines.push(this.translate.instant('story.builder.helloAsk'));
-    return lines;
-  }
-
-  /** Things to tap instead of typing them. */
-  get ideas(): string[] {
-    if (this.answering || this.sending) return [];
-    const say = (key: string, params = {}) => this.translate.instant(`story.builder.${key}`, params) as string;
-    if (this.story.scenes.some(scene => scene.parts.some(part => part.status === 'refused'))) {
-      return [say('ideaReword'), say('ideaNarrate')];
-    }
-    const written = this.story.scenes.filter(scene => scene.script);
-    if (this.messages.length || this.story.running || !written.length) return [];
-    const longest = written.reduce((a, b) => b.characters > a.characters ? b : a);
-    return [say('ideaShorter', { title: longest.title }), ...(written.length > 2 ? [say('ideaMerge')] : [])];
-  }
-
-  /** Say something to the builder. */
-  async send(text = this.text): Promise<void> {
-    text = text.trim();
-    if (!text || this.sending || this.answering) return;
-    this.sending = true;
-    this.error = null;
-    this.atEnd = true;
-    this.text = '';
-    try {
-      const chat = await this.connect();
-      await chat.send(text, this.story.modelId ?? undefined);
-    } catch (error) {
-      console.error('The builder did not get the message:', error);
-      this.error = describeHttpError(error, this.translate);
-      this.text ||= text;  // To send it again
-    } finally {
-      this.sending = false;
-    }
-  }
-
-  onKey(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    void this.send();
   }
 
   onScroll(): void {
@@ -147,31 +125,146 @@ export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestro
     this.atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 40;
   }
 
-  words(message: Message): string {
-    return message.isText() || message.isAgent() ? message.content.content : '';
+  // Writing
+
+  /** Say something to the builder. */
+  async send(text: string, files: FilePreview[] = []): Promise<void> {
+    text = text.trim();
+    if ((!text && !files.length) || this.sending || this.isStreaming) return;
+    this.sending = true;
+    this.atEnd = true;
+    try {
+      const chat = await this.connect();
+      this.error = null;
+      await chat.send(text, files);
+    } catch (error) {
+      this.failed(error);
+    } finally {
+      this.sending = false;
+    }
   }
 
-  /** What the builder did for an answer. */
-  done(message: Message): IDone[] {
-    if (!message.isAgent()) return [];
-    const { steps, status } = message.content as AgentContent;
-    const finished = new Set(steps.filter(step => step.type === 'tool_result').map(step => step.callId));
-    const over = status === 'complete' || status === 'error';
-    return steps.filter(step => step.type === 'tool_call' && TOOLS[step.title]).map(step => {
-      const running = !over && !finished.has(step.callId);
-      const scenes = numbersOf(step.content);
-      const key = `story.builder.${running ? 'doing' : 'did'}.${TOOLS[step.title]}`;
-      const text = this.translate.instant(key) as string;
-      return { id: step.id, running, text: scenes ? `${text}: ${this.translate.instant('story.builder.scenes', { scenes })}` : text };
+  onMessageSent(text: string): void {
+    if (this.sending || this.isStreaming) return;
+    const files = this.pendingFiles;
+    this.pendingFiles = [];
+    void this.send(text, files);
+  }
+
+  /** Files attached in the composer are kept for the next message, a voice message is sent on its own. */
+  async onFilesSelected(files: FilePreview[]): Promise<void> {
+    const voice = voiceMessageOf(files);
+    if (!voice) {
+      this.pendingFiles = files;
+      return;
+    }
+    if (this.transcribing) return;
+    this.transcribing = true;
+    const transcript = await transcriptOf(voice);
+    this.transcribing = false;
+    await this.send(transcript, [voice]);
+  }
+
+  // The model and agent (the picker in the composer)
+
+  selectModel(modelId: number | null): Promise<void> {
+    return this.select({ modelId });
+  }
+
+  selectPersona(persona: IPublicPersona | null, values: PersonaValues | null = null): Promise<void> {
+    return this.select({
+      personaId: persona?.id ?? null, personaValues: persona && values && Object.keys(values).length ? values : null
     });
   }
 
-  failure(message: Message): string | null {
-    return message.isAgent() && message.content.status === 'error' ? message.content.error ?? '' : null;
+  private async select(changes: Partial<IConversationSelection>): Promise<void> {
+    const before = this.selection$.value;
+    const selection = { ...before, ...changes };
+    this.selection$.next(selection);
+    try {
+      await this.api.updateConversationSelection(this.builder!.conversationId, this.builder!.name, selection);
+    } catch (error) {
+      this.selection$.next(before);
+      this.failed(error);
+    }
   }
 
-  trackById(_: number, message: Message): number {
-    return message.id;
+  // MessageHost: what the messages ask for
+
+  readonly userName = 'user';
+  readonly aiName = 'Assistant';
+  readonly canEdit = false;
+  readonly canForkSideChats = false;
+
+  get agentName(): string {
+    return this.persona?.name?.trim() || this.translate.instant('story.builder.title');
+  }
+
+  get agentAvatar(): string | null {
+    return this.persona?.avatar ?? null;
+  }
+
+  /** An answer is being written. */
+  get isStreaming(): boolean {
+    return this.chat?.answers.isStreaming$.value ?? false;
+  }
+
+  sideChatCount(): number {
+    return 0;
+  }
+
+  openSideChat(): void {}
+
+  openSideChatsOf(): void {}
+
+  deleteMessage(id: number): void {
+    this.chat?.delete(id).catch(error => this.failed(error));
+  }
+
+  switchAlternative(message: Message, position: number): Promise<void> {
+    return this.chat!.switchAlternative(message.id, position);
+  }
+
+  deleteAlternative(message: Message): Promise<void> {
+    return this.chat!.deleteAlternative(message.id);
+  }
+
+  regenerateMessage(message: Message, modelId?: number): void {
+    this.atEnd = true;
+    this.chat?.regenerate(message, modelId);
+  }
+
+  rateMessage(message: Message, rating: number | null): void {
+    this.chat?.rate(message, rating).catch(error => this.failed(error));
+  }
+
+  countMessagesAfter(message: Message): number {
+    return this.messages.filter(other => Message.compare(other, message) > 0).length;
+  }
+
+  patchMessage(): Promise<void> {
+    return this.notEdited();
+  }
+
+  resendEditedMessage(): Promise<void> {
+    return this.notEdited();
+  }
+
+  insertMessage(): Promise<void> {
+    return this.notEdited();
+  }
+
+  resendMessage(): Promise<void> {
+    return this.notEdited();
+  }
+
+  private notEdited(): Promise<void> {
+    return Promise.reject(new Error('The chat with the builder is not edited'));
+  }
+
+  private failed(error: unknown): void {
+    console.error('The chat with the builder:', error);
+    this.snackBar.open(this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
   }
 
   /** The builder's chat, opened once. */
@@ -184,13 +277,17 @@ export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestro
   }
 
   private async open(): Promise<BuilderChat> {
-    const chat = new BuilderChat(await this.api.getStoryBuilder(this.story.conversationId), {
+    const builder = await this.api.getStoryBuilder(this.story.conversationId);
+    const chat = new BuilderChat(builder.conversationId, {
       streamingService: this.streaming, apiService: this.api, notificationService: this.notifications, translate: this.translate
     });
     if (this.destroyed) {
       chat.close();
       return chat;
     }
+    const { modelId = null, personaId = null, personaValues = null } = builder;
+    this.selection$.next({ modelId, personaId, personaValues });
+    this.builder = builder;
     this.chat = chat;
     this.subscriptions.add(chat.answers.streamingMessage$.subscribe(message => {
       const results = message?.content.steps.filter(step => step.type === 'tool_call' || step.type === 'tool_result').length ?? 0;
@@ -199,16 +296,5 @@ export class StoryBuilderComponent implements OnInit, AfterViewChecked, OnDestro
     }));
     await chat.load();
     return chat;
-  }
-}
-
-/** The scenes a tool was called with: "2" or "2, 3". */
-function numbersOf(content: string): string {
-  try {
-    const { scene, scenes } = JSON.parse(content);
-    if (typeof scene === 'number') return String(scene);
-    return Array.isArray(scenes) && scenes.every(n => typeof n === 'number') ? scenes.join(', ') : '';
-  } catch {
-    return '';
   }
 }
