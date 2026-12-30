@@ -1122,12 +1122,15 @@
     "making": "Ton wird erstellt…",
     "progress": "{{ready}} von {{count}} fertig",
     "scene": "Szene {{number}} von {{count}}",
-    "toStory": "Zur Geschichte",
     "previous": "Vorherige Szene",
     "next": "Nächste Szene",
-    "more": "Player zeigen",
-    "less": "Player ausblenden",
-    "close": "Anhören beenden"
+    "close": "Anhören beenden",
+    "open": "Zeigen, was gelesen wird",
+    "fromHere": "Ab hier anhören",
+    "silent": "Noch keine Stimme",
+    "download": "Ganze Geschichte herunterladen (MP3)",
+    "downloadReady": "Herunterladen, was fertig ist: {{ready}} von {{count}} Szenen (MP3)",
+    "downloadFailed": "Die Geschichte konnte nicht heruntergeladen werden."
   },
   "story": {
     "title": "Geschichte",
@@ -1137,6 +1140,7 @@
     "chatModel": "Das Modell des Chats",
     "failed": "Das hat nicht geklappt: {{error}}",
     "back": "Zurück zum Chat",
+    "backToScenes": "Zurück zu den Szenen",
     "options": "Optionen der Geschichte",
     "rename": "Umbenennen",
     "writtenBy": "Geschrieben von: {{model}}",
@@ -1170,7 +1174,8 @@
       "notes": "Notizen",
       "text": "Text",
       "join": "Übergänge",
-      "voices": "Stimmen"
+      "voices": "Stimmen",
+      "listen": "Anhören"
     },
     "main": {
       "stop": "Stopp",

@@ -1122,12 +1122,15 @@
     "making": "Making the audio…",
     "progress": "{{ready}} of {{count}} ready",
     "scene": "Scene {{number}} of {{count}}",
-    "toStory": "To the story",
     "previous": "Previous scene",
     "next": "Next scene",
-    "more": "Show the player",
-    "less": "Hide the player",
-    "close": "Stop listening"
+    "close": "Stop listening",
+    "open": "Show what is read",
+    "fromHere": "Listen from here",
+    "silent": "No voice yet",
+    "download": "Download the whole story (MP3)",
+    "downloadReady": "Download what is ready: {{ready}} of {{count}} scenes (MP3)",
+    "downloadFailed": "The story could not be downloaded."
   },
   "story": {
     "title": "Story",
@@ -1137,6 +1140,7 @@
     "chatModel": "The chat's model",
     "failed": "That didn't work: {{error}}",
     "back": "Back to the chat",
+    "backToScenes": "Back to the scenes",
     "options": "Options of the story",
     "rename": "Rename",
     "writtenBy": "Written by: {{model}}",
@@ -1170,7 +1174,8 @@
       "notes": "Notes",
       "text": "Text",
       "join": "Transitions",
-      "voices": "Voices"
+      "voices": "Voices",
+      "listen": "Listen"
     },
     "main": {
       "stop": "Stop",
