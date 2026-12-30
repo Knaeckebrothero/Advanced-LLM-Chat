@@ -15,11 +15,11 @@ describe('StoryComponent', () => {
 
   const scene = (id: number, status: IStoryScene['status'], more: Partial<IStoryScene> = {}): IStoryScene => ({
     id, number: id, title: `Scene ${id}`, place: '', happens: '', goesOn: false, status, script: status === 'waiting' ? null : 'Ann: Hi.',
-    lines: [], parts: [], duration: status === 'voiced' ? 10 : null, characters: 7, audio: '', canUndo: false,
+    scriptVersion: '', lines: [], parts: [], duration: status === 'voiced' ? 10 : null, characters: 7, audio: '', canUndo: false,
     chatChanged: false, gone: false, ...more
   });
   const story = (scenes: IStoryScene[], more: Partial<IStory> = {}): IStory => ({
-    conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', running: false, scenes, leftOut: '', newMessages: 0,
+    conversationId: 'c1', title: 'Play', style: 'free', notes: 'Notes', notesVersion: '', changes: [], running: false, scenes, leftOut: '', newMessages: 0,
     messages: 9, unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: 'v', ...more
   });
   const refused = { key: 'k', first: 0, last: 0, status: 'refused' as const };

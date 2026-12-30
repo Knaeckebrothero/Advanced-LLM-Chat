@@ -8,7 +8,9 @@ run_agent() streams one answer as events for the SSE endpoint:
 - ("tool_record", list[dict]): once, before the usage: the answer's tool calls and their results
   as the model got them (tool_record.py), to store with the answer; [] when it called no tool,
   unless the model gets its reasoning passed back (then the record keeps the answer's reasoning:
-  reasoning_content, Claude's thinking blocks or the Responses API's encrypted reasoning items)
+  reasoning_content, Claude's thinking blocks or the Responses API's encrypted reasoning items).
+  An answer that is stopped (its task is cancelled) can't yield any more: its record is put into
+  the list given as stopped_record
 - ("usage", Usage): exactly once, last, summed over all model calls
 
 Reasoning becomes a "Thinking" step: sent once empty when it starts, grown
@@ -75,6 +77,10 @@ MAX_RESULT_STEP_LENGTH = 1000
 STEP_LIMIT_NOTE = (
     "[The limit of tool calls for this answer has been reached. Answer now with the information "
     "you have, without calling any more tools.]"
+)
+# The result of a tool that was still running when the answer was stopped
+STOPPED_NOTE = (
+    "[The answer was stopped before this tool was done. What it had begun may be done in part.]"
 )
 TRUNCATED_NOTE = "\n\n[The answer was cut off at the output token limit.]"
 REFUSAL_NOTE = "[The model declined to answer this request.]"
@@ -178,7 +184,8 @@ async def _run_tools(
 ) -> AsyncIterator[tuple[str, Any]]:
     """
     Announce the tool calls, run them concurrently, and append their results to
-    the history in the order the model requested them.
+    the history in the order the model requested them. If the answer is stopped meanwhile, the
+    tools that were not done get STOPPED_NOTE as their result.
     """
     parsed = [_parse_arguments(call) for call in calls]
     for call, (arguments, error) in zip(calls, parsed):
@@ -255,17 +262,18 @@ async def _run_tools(
         for task in [*tasks, next_step]:
             if task is not None and not task.done():
                 task.cancel()
-
-    for call, (output, is_error) in zip(calls, results):
-        # Text, or text and image parts for a result with images (the adapters place them)
-        message = {
-            "role": "tool",
-            "tool_call_id": call.id,
-            "content": tool_message_content(output),
-        }
-        if is_error:
-            message[TOOL_ERROR_KEY] = True
-        history.append(message)
+        # Also when the answer was stopped: the next one has to know what was done
+        for call, result in zip(calls, results):
+            output, is_error = result or (STOPPED_NOTE, False)
+            # Text, or text and image parts for a result with images (the adapters place them)
+            message = {
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": tool_message_content(output),
+            }
+            if is_error:
+                message[TOOL_ERROR_KEY] = True
+            history.append(message)
 
 
 async def run_agent(
@@ -276,6 +284,7 @@ async def run_agent(
     tools: Optional[ToolRegistry] = None,
     max_steps: int = AGENT_MAX_STEPS,
     client: Any = None,
+    stopped_record: Optional[list[dict]] = None,
 ) -> AsyncIterator[tuple[str, Any]]:
     """
     Stream an answer with tool use.
@@ -288,6 +297,7 @@ async def run_agent(
         max_steps: Maximum number of model calls. The last one is made without
             tools, so the model answers with what it has.
         client: An SDK client to use instead of the shared one (tests, smoke test).
+        stopped_record: Gets the tool record if the answer is stopped before its end.
 
     Yields:
         ("step", AgentStep), ("step_delta", dict), ("token", str), then ("tool_record", list)
@@ -415,9 +425,16 @@ async def run_agent(
             history.append(turn.assistant_message)
             call_reasoning = ""  # It went into the history with the tool calls
             call_message = None
+            call_text = []
             async for event in _run_tools(registry, turn.tool_calls, history):
                 yield event
             separate_next_text = answered
+    except (asyncio.CancelledError, GeneratorExit):
+        if stopped_record is not None:
+            stopped_record[:] = tool_record(
+                history[len(messages) :], "".join(call_text)
+            )
+        raise
     except Exception:
         yield ("tool_record", tool_record(history[len(messages) :], "".join(call_text)))
         yield ("usage", total)

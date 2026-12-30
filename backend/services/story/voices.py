@@ -4,6 +4,8 @@ A story's script in parts for the voice service (docs/stories.md, "Voices").
 A service takes only so much text at once, so a scene is spoken in parts, each an MP3 of its own
 in FILES_DIR, named by what is said and by whom. So a changed line only needs its own part again,
 and a part the service refused is known and never sent a second time: the text would have to change.
+What was refused is known for the whole story and for good (table story_takes), also when it was
+changed or deleted and comes back.
 
 A part as stored (story_scenes.parts):
     key: the hash its file is named by
@@ -20,9 +22,10 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from backend import config
+from backend.database import db
 from backend.services.speech import audio, providers, runs
 from backend.services.speech.providers import Provider, SpeechError, VoiceLine
 from backend.services.speech.script import parse_script
@@ -126,25 +129,42 @@ def plan(voiced: list[VoiceLine], old: Optional[list[dict]], provider: Provider)
             continue
         close_gap()
         lines = units[position : position + len(part["lines"])]
-        # Lines before it may have come or gone: its numbers move with them
-        by = lines[0].number - part["first"]
-        result.append(
-            (
-                {
-                    **part,
-                    "first": lines[0].number,
-                    "last": lines[-1].number,
-                    "starts": {
-                        str(int(number) + by): start
-                        for number, start in (part.get("starts") or {}).items()
-                    },
-                },
-                lines,
-            )
-        )
+        result.append((moved(part, lines[0].number, lines[-1].number), lines))
         position += len(lines)
     close_gap()
     return result
+
+
+def moved(part: dict, first: int, last: int) -> dict:
+    """A part at these lines: some before it may have come or gone, and its numbers move with them."""
+    by = first - part["first"]
+    return {
+        **part,
+        "first": first,
+        "last": last,
+        "starts": {
+            str(int(number) + by): start
+            for number, start in (part.get("starts") or {}).items()
+        },
+    }
+
+
+def found_again(
+    parts: Optional[list[dict]], scenes: Iterable[dict]
+) -> Optional[list[dict]]:
+    """The parts of an earlier script, with the audio that was made of them in these scenes since."""
+    made = {
+        part["key"]: part
+        for scene in scenes
+        for part in scene["parts"] or []
+        if part["status"] in KEPT
+    }
+    return parts and [
+        moved(made[part["key"]], part["first"], part["last"])
+        if part["status"] not in KEPT and part["key"] in made
+        else part
+        for part in parts
+    ]
 
 
 def _even_parts(lines: list[VoiceLine], provider: Provider) -> list[list[VoiceLine]]:
@@ -176,6 +196,29 @@ def _new_part(lines: list[VoiceLine]) -> dict:
     }
 
 
+def remember_refused(conversation_id: str, part: dict) -> None:
+    """This text isn't sent again in this story, wherever it stands."""
+    db.add_refused_take(conversation_id, part["key"], part["lines"], part["characters"])
+
+
+def _refused(conversation_id: str) -> list[dict]:
+    """What the service refused in this story, as parts."""
+    return [
+        {
+            "key": take["text_key"],
+            "lines": take["lines"],
+            "first": 0,
+            "last": 0,
+            "characters": take["characters"],
+            "status": "refused",
+            "error": "refused",
+            "duration": None,
+            "starts": {},
+        }
+        for take in db.get_refused_takes(conversation_id)
+    ]
+
+
 async def plan_scene(conversation_id: str, scene: dict, player: Optional[str]):
     """
     The parts of a scene as its script and the agent's voices are now, see plan().
@@ -186,7 +229,12 @@ async def plan_scene(conversation_id: str, scene: dict, player: Optional[str]):
     provider, narrator = provider_of(own)
     lines = parse_script(scene["script"] or "", cast(own))
     voiced = await runs.give_voices(lines, own, provider, narrator)
-    planned = plan(voiced, scene.get("parts"), provider)
+    parts = scene.get("parts") or []
+    for part in parts:
+        # Also from before they were kept in a table of their own
+        if part["status"] in ("refused", "left_out"):
+            remember_refused(conversation_id, part)
+    planned = plan(voiced, [*parts, *_refused(conversation_id)], provider)
     for part, _ in planned:
         if part["status"] == "ready" and not (
             audio_path(conversation_id, part["key"]).is_file()

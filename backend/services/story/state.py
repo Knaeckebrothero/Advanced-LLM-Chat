@@ -7,7 +7,7 @@ from typing import Optional
 from backend.database import db
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import parse_script
-from backend.services.story import runs, voices
+from backend.services.story import runs, versions, voices
 from backend.services.story.transcript import Transcript, bounds
 
 WAITING, WRITING, WRITTEN = "waiting", "writing", "written"
@@ -25,11 +25,16 @@ def _numbers(numbers: list[int]) -> str:
     return ", ".join(f"{g[0]}–{g[-1]}" if len(g) > 1 else str(g[0]) for g in groups)
 
 
+def text_version(text: Optional[str]) -> str:
+    """Changes with a text: who changes it says which one was changed."""
+    return hashlib.sha256((text or "").encode()).hexdigest()[:12]
+
+
 def _status(scene: dict, run: Optional[runs.StoryRun]) -> str:
     busy = run is not None and scene["id"] in run.busy
     if scene["todo"]:
         return WRITING if busy else WAITING
-    if busy:
+    if busy and run.step == "voices":  # Else it was changed while a model writes it
         return VOICING
     parts = scene["parts"]
     if parts and all(part["status"] in ("ready", "left_out") for part in parts):
@@ -76,6 +81,7 @@ def _scene(
         "errorDetail": scene["error_detail"],
         "instruction": scene["instruction"],
         "script": scene["script"],
+        "scriptVersion": text_version(scene["script"]),
         "lines": [
             {
                 "speaker": line.speaker,
@@ -147,6 +153,7 @@ def state(conversation_id: str) -> Optional[dict]:
         "modelId": story["model_id"],
         "player": own["user"]["name"] or None,
         "notes": story["notes"],
+        "notesVersion": text_version(story["notes"]),
         "running": run is not None,
         "step": run.step if run else None,
         "error": "interrupted" if interrupted else story["error"],
@@ -172,6 +179,7 @@ def state(conversation_id: str) -> Optional[dict]:
             ),
         },
         "seconds": round(sum(scene["duration"] or 0 for scene in scenes)),
+        "changes": versions.changes(conversation_id),
     }
     result["version"] = hashlib.sha256(json.dumps(result).encode()).hexdigest()[:16]
     return result

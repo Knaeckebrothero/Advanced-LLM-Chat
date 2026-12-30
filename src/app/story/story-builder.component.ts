@@ -2,7 +2,9 @@ import {
   AfterViewChecked, Component, ElementRef, EventEmitter, Input, OnDestroy, OnInit, Output, ViewChild
 } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -16,7 +18,7 @@ import { MessageHost } from '../chat-ui/message-host';
 import { ModelPickerComponent, SelectionSource } from '../chat-ui/model-picker/model-picker.component';
 import { PanelEdgeComponent } from '../components/panel-edge/panel-edge.component';
 import { IConversationSelection, IPublicModel, IPublicPersona, PersonaValues } from '../data/models/catalog.model';
-import { IStory, IStoryBuilder } from '../data/models/story.model';
+import { IStory, IStoryBuilder, IStoryChange } from '../data/models/story.model';
 import { FilePreview } from '../data/objects/file-preview';
 import { Message } from '../data/objects/message';
 import { ApiService } from '../services/api.service';
@@ -26,6 +28,8 @@ import { SettingsStateService } from '../services/settings-state.service';
 import { StreamingService } from '../services/streaming.service';
 import { UIStateService } from '../services/ui-state.service';
 import { BuilderChat } from './builder-chat';
+import { StoryChangeComponent } from './story-change.component';
+import { askSince } from './story-since-dialog.component';
 
 /**
  * The chat with the story's builder, beside the story: it changes it with its tools as the user
@@ -37,7 +41,7 @@ import { BuilderChat } from './builder-chat';
   standalone: true,
   imports: [
     AsyncPipe, ChatUiInputfieldComponent, ChatUiMessageComponent, MatButtonModule, MatIconModule, ModelPickerComponent,
-    PanelEdgeComponent, TranslateModule
+    PanelEdgeComponent, StoryChangeComponent, TranslateModule
   ],
   templateUrl: './story-builder.component.html',
   styleUrls: ['../chat-ui/side-chat-panel/side-chat-panel.component.scss', './story-builder.component.scss'],
@@ -51,6 +55,10 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   @Output() closed = new EventEmitter<void>();
   /** The builder did something: the story may be another one. */
   @Output() acted = new EventEmitter<void>();
+  /** Something was taken back: the story as it is now. */
+  @Output() turned = new EventEmitter<IStory>();
+  /** A scene (its id) or the notes are to be shown on the page. */
+  @Output() shown = new EventEmitter<number | 'notes'>();
   @ViewChild('talk') private talk?: ElementRef<HTMLElement>;
   @ViewChild(ChatUiInputfieldComponent) private composer?: ChatUiInputfieldComponent;
 
@@ -68,6 +76,7 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   private builder: IStoryBuilder | null = null;
   private persona: IPublicPersona | null = null;
   private sending = false;
+  turning = false;  // A change is being taken back
   private subscriptions = new Subscription();
   private opening: Promise<BuilderChat> | null = null;
   private atEnd = true;  // The view follows the newest message until the user scrolls up
@@ -85,6 +94,7 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
     private notifications: NotificationService,
     private snackBar: MatSnackBar,
     private translate: TranslateService,
+    private dialog: MatDialog,
     catalog: CatalogService,
     settings: SettingsStateService
   ) {
@@ -241,9 +251,50 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
     return this.chat!.deleteAlternative(message.id);
   }
 
-  regenerateMessage(message: Message, modelId?: number): void {
+  /** A new version of an answer, which begins with the story as it was before the old one. */
+  async regenerateMessage(message: Message, modelId?: number): Promise<void> {
+    if (this.busy || this.turning) return;
+    const change = this.changeOf(message);
+    if (change && !change.takenBack && !await this.turnBack(change, true)) return;
     this.atEnd = true;
     this.chat?.regenerate(message, modelId);
+  }
+
+  // What the answers changed in the story
+
+  /** What this answer changed, if it still can be taken back. */
+  changeOf(message: Message): IStoryChange | undefined {
+    const versions = message.alternatives;
+    // The changes are the newest version's
+    if (versions && versions.position < versions.count) return undefined;
+    return this.story.changes.find(change => change.messageId === message.id);
+  }
+
+  /**
+   * Take a change back, or bring it back; asks first if something of it was changed since.
+   * @param anew The answer is written anew after it.
+   */
+  async turnBack(change: IStoryChange, anew = false): Promise<boolean> {
+    if (this.turning) return false;
+    this.turning = true;
+    try {
+      const { scenes, texts, whole, all } = change.since;
+      const choice = scenes.length || texts.length || whole ? await askSince(this.dialog, change.since, anew) : 'ask';
+      if (!choice) return false;
+      if (choice === 'keep' && all) return true;  // Nothing goes back
+      this.turned.emit(await this.api.turnStoryBack(this.story.conversationId, change.id, choice));
+      return true;
+    } catch (error) {
+      this.acted.emit();  // It may have been changed just now: the next try asks
+      if (error instanceof HttpErrorResponse && error.status === 409) {
+        this.snackBar.open(this.translate.instant('story.changedMeanwhile'), undefined, { duration: 6000 });
+      } else {
+        this.failed(error);
+      }
+      return false;
+    } finally {
+      this.turning = false;
+    }
   }
 
   rateMessage(message: Message, rating: number | null): void {

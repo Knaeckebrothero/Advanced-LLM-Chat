@@ -19,7 +19,7 @@ It replaced a first version that read a chat message by message. That sounded li
 
 ## How it is made
 
-One story per conversation (tables `stories` and `story_scenes`). One task per story (`backend/services/story/runs.py`) does whatever is still to do, step by step, and reads the story anew before each:
+One story per conversation (tables `stories` and `story_scenes`, and for the way back `story_versions`, `story_takes` and `message_story_notes`). One task per story (`backend/services/story/runs.py`) does whatever is still to do, step by step, and reads the story anew before each:
 
 1. **Cut:** title, name of the user's character, and the scenes with their first and last paragraph, and whether each goes straight on from the one before (`story_scenes.goes_on`, below).
 2. **Notes:** what every scene's writer has to know, since each scene is written on its own: people, what happened before, threads, arc, tone.
@@ -44,7 +44,7 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 `voices.py` cuts a scene's script into parts, as much as the service takes at once (ElevenLabs: 1,900 characters and 10 voices). Every part is an MP3 of its own, `FILES_DIR/story_<conversation>_<key>.mp3`, named by what is said and by whom.
 
 - **A changed line only makes its own part again.** The others keep their audio.
-- **A refused part is never sent a second time,** since a service can count refusals against the account. The text has to change first, or the part is left out (**Leave them out**). The scene plays without it meanwhile.
+- **A refused part is never sent a second time,** in no scene of the story, since a service can count refusals against the account. The text has to change first, or the part is left out (**Leave them out**). The scene plays without it meanwhile.
 - **After three refused parts in one run it stops** (`refused_often`). **Make the voices** goes on with the others. It stops at once for what would fail everywhere: `key`, `quota`, `voice`, `unavailable`.
 - **What it takes** is shown before: minutes, credits (0.40 per character of the script with its tags, the list price of `eleven_v4`, measured again on 2026-12-30; it said 0.22 before), and for admins how many are left.
 
@@ -57,7 +57,7 @@ An agent in a chat beside the story. The chat is a conversation of its own (`con
 | `story_read` | The scenes with their state and problems, or scripts line by line with the refused lines marked |
 | `story_write` | Have scenes written anew by another model call, with an instruction |
 | `story_edit` | Change single lines by replacing text |
-| `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete. Every scene that loses its text that way has to be named in `remove`, or nothing is changed: there is no way back, and a scene that was forgotten in the list was lost with its voices |
+| `story_change` | Title, notes, and the list of scenes: merge, split, move their bounds, delete. Every scene that loses its text that way has to be named in `remove`, or nothing is changed: a scene that was forgotten in the list was lost with its voices. With `back` it takes an earlier change back (below) |
 | `story_voice` | Make the voices, only when the user asks for it |
 
 They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
@@ -67,6 +67,27 @@ They change the same story as the page's buttons, and wait for the task, so the 
 **A message sent while it answers** waits in the field and goes out when the answer is done, or right after Stop ([background_answers.md](background_answers.md)). So does "ask the builder" on a scene. Closed, the builder stays on the page unseen, so a message goes out from there too.
 
 Its composer has the side chats' picker. The model is the story's at first, and changing it doesn't change the one that writes the scenes (the page's menu does). Without an agent it is only the builder. An agent the user picks keeps its prompt, tools, skills and memory, as in any chat, and gets the builder's tools and, as the last section of its prompt, what a builder does (`_answer_parts()`): it knows the people and places, but is told not to play the story and to save nothing of it unless asked.
+
+## Taking something back
+
+Under an answer that changed the story stands a line that says what it changed: the scenes, the notes, the title. A tap on one shows it on the page. **Undo** takes all of it back at once, **Bring back** undoes that. The builder can do the same (`story_change` with `back`; `story_read` lists the last changes with their numbers). New messages of the chat that were added are such a change too, for the builder: no answer stands above them, so the page has no line for them.
+
+It lives in `backend/services/story/versions.py`, table `story_versions`, one row per answer that changed something:
+
+- **A row is a switch.** Before the first change of an answer the whole story is kept (`other`), and when the answer is stored, how it left the story (`left_as`). Taking it back puts what it changed back and keeps what was there in `other`, so the same step brings it back. A story keeps the newest 20.
+- **Nothing is asked of a model or the voice service.** The scenes come with the voices they had, since `_tidy_files()` keeps the audio of the versions. What was spoken meanwhile is found again by its words (`voices.found_again()`). A scene that goes back never wants voices by itself.
+- **Every scene has the number of the change that made it as it is** (`story_scenes.change`): the version's id, or for a change by hand another number of the same sequence. A scene that goes back gets the number it had. So a scene is still as the answer left it if the number is the same, whatever the writers and the voices did to it since. That also makes answers that changed the same scene go back one after the other without a question. Title and notes are compared by what they say.
+- **What was changed since is never taken back unasked.** The page asks first: keep it, or take it back too. If scenes came or went both with the change and since, only the whole story can go back. If all of the change was changed since, there is nothing to go back without it. The builder's tool gets the same as an error that says to ask the user.
+- **Regenerate takes back first** what the answer changed, with the same question. The new version of the answer begins with the story as it was. The line stands only under the newest version of an answer, since the earlier one's change is taken back or was kept on purpose.
+- **The builder learns of it** with the user's next message: a `<story-update>` note, kept with that message (`message_story_notes`), so the history stays as the model saw it, as with the memory notes.
+- **A stopped answer** has its line as well, and what a writer finishes after the Stop still belongs to it. Its tool calls are in the history now ([answer_versions.md](answer_versions.md), "Stopped answers"). A change that was open when the server went away is closed at the next look at the story.
+- **While the builder answers** or the chat is being cut nothing goes back (409).
+
+**Undo** on a scene is another thing: the text before its last change, whoever made it.
+
+**Two at the same moment.** An edit says which text it was made of (`base`, `notesBase`; the story's `scriptVersion` and `notesVersion`), and is refused with a 409 if there is another one by now. The page keeps the draft, shows what the scene says now, and offers **Save mine instead**. It does so while the user is still typing, too.
+
+**A refused text is known for good,** for the whole story and by its words and voice (`story_takes`). Before, it could be sent again by changing it and typing it back, or in another scene.
 
 ## Listening
 
@@ -88,11 +109,12 @@ Only for the conversation's owner, 403 for guests. All under `/api/story/{conver
 |---|---|
 | `GET` | The story with its scenes, `null` without one. `?version=` of the last answer: 204 if nothing changed (the page asks every 2 seconds while something is made) |
 | `POST` | Make it: `{style, modelId, voices}`. 409 if there is one |
-| `PATCH` | `{title, notes, modelId}` |
+| `PATCH` | `{title, notes, notesBase, modelId}` |
 | `DELETE` | The story, its audio and the builder's chat |
 | `POST /run` | `{what: "go_on" \| "voices" \| "new_messages", scenes}` |
 | `POST /stop` | Stop; what is there stays |
-| `PATCH /scene/{id}` | One of `script`, `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key) |
+| `POST /back` | `{change, since: "ask" \| "keep" \| "take"}`: take back what an answer changed, or bring it back (the story's `changes`). 409 while the builder answers, and for `ask` if something was changed since |
+| `PATCH /scene/{id}` | One of `script` (with `base`), `rewrite` (what should change), `undo`, `leaveOut` and `takeBack` (a part's key) |
 | `GET /scene/{id}/source` | The messages it is from |
 | `GET /scene/{id}/audio` | The MP3 |
 | `GET /credits` | What is left at the voice service (admins) |
@@ -104,7 +126,7 @@ Deleting a conversation deletes its story, the audio and the builder's chat (`ru
 
 ## Browser
 
-`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
+`src/app/story/`, loaded on demand: the page (`StoryComponent`), a scene (`StorySceneComponent`), the last step with the player (`StoryListenComponent`), the builder (`StoryBuilderComponent`, with its messages only in memory, `BuilderChat`, and `StoryChangeComponent` for what an answer changed), and the start dialog. `StoryOpenerService` is what the conversation's menu calls.
 
 The scenes stand where a chat has its messages, in the same column and on the same frosted cards when there is a background image (`--story-card`), under a head bar with the title and the steps. The builder is a side chat like the main chat's ([side_chats.md](side_chats.md)): the same stylesheet, messages (`ChatUiMessageComponent`, with `StoryBuilderComponent` as their `MessageHost`), composer and picker, and the same edge to change its width (`PanelEdgeComponent`, one width for all panels of a device). It is beside the story from 769 pixels on, where it can be closed (kept on the device), else a sheet with a button.
 
@@ -118,11 +140,11 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 
 ## Tests
 
-`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. The browser's side: `story.component.spec.ts`, `story-listen.component.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
+`python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. With names behind it only those tests run, so two halves can run at the same time (`--database` for the second). The browser's side: `story.component.spec.ts`, `story-scene.component.spec.ts`, `story-builder.component.spec.ts`, `story-listen.component.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
 
 ## Not built
 
-- What the agent beside the story should be able to do next (hear the audio, have a line spoken again, change voices, go back safely): designed and decided in [story_agent.md](story_agent.md).
+- What the agent beside the story should be able to do next (have a line spoken again, hear the audio, change voices): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

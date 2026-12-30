@@ -34,6 +34,7 @@ export interface IStoryScene {
   errorDetail?: string | null;  // E.g. what the model said instead
   instruction?: string | null;
   script?: string | null;
+  scriptVersion: string;  // Changes with it (IStorySceneChange.base)
   lines: IStoryLine[];
   parts: IStoryPart[];
   duration?: number | null;  // Seconds of what is ready
@@ -44,6 +45,33 @@ export interface IStoryScene {
   gone: boolean;  // Its messages were deleted
 }
 
+/** A scene an answer of the builder changed; its number and title are from then. */
+export interface IChangedScene {
+  id: number;
+  number: number;
+  title: string;
+  how: 'changed' | 'new' | 'gone';
+}
+
+/** What was changed since a change, and has to be asked about before that is taken back. */
+export interface IStorySince {
+  scenes: string[];  // Their titles
+  texts: ('title' | 'notes')[];
+  all: boolean;  // It is everything the change made: keeping it leaves nothing to go back
+  whole: boolean;  // Scenes came or went since as well: all of the story goes back, or nothing
+}
+
+/** What an answer of the builder changed, to take it back or bring it back. */
+export interface IStoryChange {
+  id: number;
+  messageId?: number | null;  // The answer; null: new messages of the chat, or the answer was replaced
+  takenBack: boolean;
+  title: boolean;
+  notes: boolean;
+  scenes: IChangedScene[];
+  since: IStorySince;
+}
+
 export interface IStory {
   conversationId: string;
   title: string;
@@ -51,6 +79,7 @@ export interface IStory {
   modelId?: number | null;  // null: the conversation's model
   player?: string | null;
   notes?: string | null;
+  notesVersion: string;
   running: boolean;
   step?: 'cut' | 'notes' | 'write' | 'join' | 'voices' | null;
   error?: string | null;
@@ -63,6 +92,7 @@ export interface IStory {
   hasVoices: boolean;  // The server has a voice service
   missing: { characters: number; seconds: number; credits?: number | null };  // The voices that aren't there yet
   seconds: number;  // Of what is ready
+  changes: IStoryChange[];  // Oldest first
   version: string;
 }
 
@@ -78,6 +108,7 @@ export interface IStoryStart {
 /** One of these. */
 export interface IStorySceneChange {
   script?: string;
+  base?: string;  // With script: the scriptVersion that was changed, refused (409) if it is another one by now
   rewrite?: string;  // What should be different
   undo?: boolean;
   leaveOut?: string;  // The key of a refused part

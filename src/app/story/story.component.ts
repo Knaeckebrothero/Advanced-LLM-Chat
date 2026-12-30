@@ -1,4 +1,5 @@
 import { AsyncPipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -70,6 +71,7 @@ export class StoryComponent implements OnInit, OnDestroy {
   wide = false;
   notesOpen = false;
   notesDraft: string | null = null;
+  private notesBase = '';  // The version of the notes the draft was made of
   titleDraft: string | null = null;
   private atLastStep = false;
   creditsLeft: number | null = null;
@@ -210,7 +212,10 @@ export class StoryComponent implements OnInit, OnDestroy {
       return true;
     } catch (error) {
       console.error('Could not change the story:', error);
-      this.snackBar.open(this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
+      const meanwhile = error instanceof HttpErrorResponse && error.status === 409;
+      this.snackBar.open(meanwhile ? this.translate.instant('story.changedMeanwhile')
+        : this.translate.instant('story.failed', { error: describeHttpError(error, this.translate) }), undefined, { duration: 6000 });
+      if (meanwhile) setTimeout(() => void this.refresh());  // To show what it is now
       return false;
     } finally {
       this.busy = false;
@@ -403,11 +408,17 @@ export class StoryComponent implements OnInit, OnDestroy {
   editNotes(): void {
     this.notesOpen = true;
     this.notesDraft = this.story!.notes ?? '';
+    this.notesBase = this.story!.notesVersion;
+  }
+
+  /** The notes became others while they are edited here. */
+  get notesOutdated(): boolean {
+    return this.notesDraft !== null && this.notesBase !== this.story!.notesVersion;
   }
 
   async saveNotes(): Promise<void> {
-    const notes = this.notesDraft?.trim();
-    if (notes && await this.run(() => this.api.changeStory(this.conversationId, { notes }))) this.notesDraft = null;
+    const notes = this.notesDraft?.trim(), notesBase = this.story!.notesVersion;  // The one that is shown
+    if (notes && await this.run(() => this.api.changeStory(this.conversationId, { notes, notesBase }))) this.notesDraft = null;
   }
 
   async saveTitle(): Promise<void> {
@@ -431,6 +442,23 @@ export class StoryComponent implements OnInit, OnDestroy {
   private openBuilder(open: boolean): void {
     this.builderOpen = open;
     this.builderUsed ||= open;
+  }
+
+  /** The builder took something back. */
+  turned(story: IStory): void {
+    this.changes++;
+    this.take(story);
+    this.schedule();
+  }
+
+  /** Show what the builder changed: a scene, or the notes. */
+  showChanged(what: number | 'notes'): void {
+    if (!this.wide) this.showBuilder(false);
+    this.showScenes(what === 'notes');
+    setTimeout(() => {
+      if (what === 'notes') document.querySelector('.story-notes')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      else this.sceneCards.find(card => card.scene.id === what)?.show();
+    });
   }
 
   /** Ask the builder about a scene: a key under story.builder. */

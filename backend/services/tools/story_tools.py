@@ -14,7 +14,7 @@ from backend.database import db
 from backend.llm.tools import Tool, ToolError, ToolInputError
 from backend.services import answer_runs
 from backend.services.speech.script import parse_script
-from backend.services.story import prompts, runs, voices
+from backend.services.story import prompts, runs, versions, voices
 from backend.services.story import state as states
 from backend.services.story.transcript import Transcript
 from backend.services.story.transcript import bounds as places
@@ -22,6 +22,8 @@ from backend.services.story.transcript import bounds as places
 # How long a tool waits for the story's task; it goes on after that
 WAIT_SECONDS = 900
 POLL_SECONDS = 1
+# How many of the last changes story_read shows, of those that can be taken back
+CHANGES_SHOWN = 8
 
 STATUS = {
     states.WAITING: "not written yet",
@@ -49,8 +51,22 @@ def _problem(code: str, detail: Optional[str] = None) -> str:
     return f'{text}: "{detail}"' if detail else text
 
 
-def story_tools(conversation_id: str, user: dict) -> list[Tool]:
-    """The builder's tools, bound to the story of a conversation and to its user."""
+def story_tools(
+    conversation_id: str, user: dict, answer_id: Optional[int] = None
+) -> list[Tool]:
+    """
+    The builder's tools, bound to the story of a conversation and to its user, for one answer.
+
+    :param answer_id: The id of the answer that is written, under which its changes can be taken back.
+    """
+    version: Optional[int] = None
+
+    def begin() -> int:
+        """Before anything is changed: the story is kept as it was before this answer."""
+        nonlocal version
+        if version is None:
+            version = versions.begin(conversation_id, answer_id)
+        return version
 
     def load() -> dict:
         story = states.state(conversation_id)
@@ -127,6 +143,16 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                 said.append(
                     f"The missing voices take about {story['missing']['credits']} credits."
                 )
+            if story["changes"]:
+                said += [
+                    "",
+                    "The last changes, which can be taken back or brought back:",
+                ]
+                said += [
+                    f"{c['id']}. {versions.named(c)}"
+                    + (" (taken back)" if c["takenBack"] else "")
+                    for c in story["changes"][-CHANGES_SHOWN:]
+                ]
             return "\n".join(
                 [*said, "", "Notes for all scenes:", story["notes"] or "-"]
             )
@@ -179,9 +205,8 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
         story: dict, cuts: list[prompts.SceneCut], remove: list[int]
     ) -> list[dict]:
         """
-        The scenes whose text and voices go with the new list. There is no way back from that, so
-        each has to be named in remove: a scene that was only forgotten, or whose bounds were
-        copied wrongly, would be lost without a word.
+        The scenes whose text and voices go with the new list. Each has to be named in remove: a
+        scene that was only forgotten, or whose bounds were copied wrongly, would go without a word.
         """
         named_ones = {scene_of(story, number)["number"] for number in remove}
         bounds = {(cut.first, cut.last) for cut in cuts}
@@ -198,7 +223,7 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
         missing = [scene for scene in gone if scene["number"] not in named_ones]
         if missing:
             raise ToolInputError(
-                f"These scenes would lose their text and voices for good: {named(missing)}. The list has no scene "
+                f"These scenes would lose their text and voices: {named(missing)}. The list has no scene "
                 "with the same first and last paragraph. If one should stay, put it in the list with its bounds as "
                 "they are. If it should go, or be merged, split or cut elsewhere, name its number in remove. "
                 "Nothing was changed."
@@ -210,11 +235,19 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
         notes: Optional[str] = None,
         scenes: Optional[list[dict]] = None,
         remove: Optional[list[int]] = None,
+        back: Optional[int] = None,
+        since: str = "ask",
     ) -> str:
         story, said = load(), []
+        if back is not None:
+            if title or notes or scenes:
+                raise ToolInputError("Give back on its own. Nothing was changed.")
+            return turn_back(story, back, since)
         # Checked before anything is changed
         cuts = cuts_of(story, scenes) if scenes else []
         gone = going(story, cuts, remove or []) if scenes else []
+        if (title and title.strip()) or (notes and notes.strip()) or scenes:
+            begin()
         if title and title.strip():
             db.update_story(conversation_id, title=title.strip()[:120])
             said.append("The title is changed.")
@@ -225,7 +258,7 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                 "written stay as they are until story_write."
             )
         if scenes:
-            new = runs.set_cut(conversation_id, cuts)
+            new = runs.set_cut(conversation_id, cuts, begin())
             said.append(f"The story has {len(cuts)} scenes now.")
             if gone:
                 said.append(f"Gone, with their text and voices: {named(gone)}.")
@@ -238,8 +271,51 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
             if new:
                 said.append(outcome(story, new))
         if not said:
-            raise ToolInputError("Give a title, notes or scenes.")
+            raise ToolInputError("Give a title, notes, scenes or back.")
         return "\n".join(said)
+
+    def turn_back(story: dict, number: int, since: str) -> str:
+        known = next((c for c in story["changes"] if c["id"] == number), None)
+        if known is None:
+            raise ToolInputError(
+                f"There is no change {number}. story_read shows those that can be taken back."
+            )
+        if since not in ("ask", "keep", "take"):
+            raise ToolInputError("since is keep or take.")
+        try:
+            taken_back = runs.turn_back(conversation_id, number, since)
+        except versions.ChangedSince:
+            others = known["since"]
+            what = [f'"{title}"' for title in others["scenes"]]
+            what += [f"the {name}" for name in others["texts"]]
+            if others["whole"]:
+                raise ToolInputError(
+                    "Scenes were added, removed or changed since"
+                    + (f" ({', '.join(what)})" if what else "")
+                    + ", so only the whole story can go back to what it was then, with everything that was "
+                    "changed since. Nothing was changed. Ask the user, and only if they want that call this "
+                    "again with since: take."
+                )
+            if others["all"]:
+                raise ToolInputError(
+                    f"All of it was changed since then: {', '.join(what)}. Nothing was changed. Ask the user, and "
+                    "only if they want to lose that call this again with since: take."
+                )
+            raise ToolInputError(
+                f"Changed since then: {', '.join(what)}. Nothing was changed. Ask the user, then call this again "
+                "with since: keep, which leaves those as they are, or since: take, which takes them back too."
+            )
+        except versions.NoVersion:
+            raise ToolError("This change can't be taken back any more.")
+        except runs.Stopped:
+            raise ToolError("The chat is just being cut into scenes. Try again soon.")
+        after = load()
+        known = next(c for c in after["changes"] if c["id"] == number)
+        missing = after["missing"]["characters"] and after["hasVoices"]
+        return (
+            f"{'Taken back' if taken_back else 'Brought back'}: {versions.named(known)}. The scenes have the voices "
+            f"they had with that text{', some of which are missing' if missing else ''}."
+        )
 
     def _written(story: dict, numbers: list[int]) -> bool:
         waiting = (states.WAITING, states.WRITING)
@@ -256,7 +332,7 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
     async def write(scenes: list[int], instruction: str) -> str:
         story = load()
         ids = [scene_of(story, n)["id"] for n in scenes]
-        runs.write_again(conversation_id, ids, instruction)
+        runs.write_again(conversation_id, ids, instruction, begin())
         runs.start(conversation_id, user)
         return outcome(await wait_until(lambda s: _written(s, scenes)), scenes)
 
@@ -276,7 +352,10 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
             script = script.replace(old, new)
         if not parse_script(script):
             raise ToolInputError("Nothing would be left of the scene.")
-        await runs.edit_script(conversation_id, target["id"], script)
+        if not await runs.edit_script(conversation_id, target["id"], script, begin()):
+            raise ToolError(
+                f"Scene {scene} was changed at the same moment, so this was not. Read it again."
+            )
         after = scene_of(load(), scene)
         missing = [p for p in after["parts"] if p["status"] in ("none", "failed")]
         return f"Changed. {line_about(after)}" + (
@@ -392,9 +471,11 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                 "Change the title, the notes for all scenes, or the list of scenes. scenes is the whole new list in "
                 "order, also with those that stay: this is how you merge, split, move the bounds of, rename or delete "
                 "scenes. A scene whose first and last paragraph stay the same keeps its script and voices, the others "
-                "are written, and you get how that went. Every scene that doesn't stay loses its script and voices for "
-                "good, so its number has to be in remove. If goesOn changes, only the end of the scene before and the "
-                "start of the scene are written anew: use it when a scene should or shouldn't have an introduction."
+                "are written, and you get how that went. Every scene that doesn't stay loses its script and voices, "
+                "so its number has to be in remove. If goesOn changes, only the end of the scene before and the "
+                "start of the scene are written anew: use it when a scene should or shouldn't have an introduction. "
+                "back, on its own, takes back all that one of your answers changed, with the voices the scenes had, or "
+                "brings it back again. It costs nothing."
             ),
             parameters={
                 "type": "object",
@@ -440,6 +521,15 @@ def story_tools(conversation_id: str, user: dict) -> list[Tool]:
                     "remove": {
                         **numbers,
                         "description": "With scenes: the numbers, as they are now, of the scenes that don't stay, because they are deleted, merged, split or get other bounds",
+                    },
+                    "back": {
+                        "type": "integer",
+                        "description": "The number of a change, from the list in story_read",
+                    },
+                    "since": {
+                        "type": "string",
+                        "enum": ["keep", "take"],
+                        "description": "With back, once the user has said it: what becomes of what was changed since then",
                     },
                 },
                 "required": [],
@@ -487,7 +577,8 @@ BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is reto
 - The story may leave out, merge, reorder and reword what the chat says, dialogue too. It should sound like a story, not like a chat.
 - Voices cost money. Make them only when the user asks. One exception: after you reworded lines the voice service refused, have that scene spoken again, since that is what it was for.
 - When the service refused lines, it doesn't say why. Offer to reword them so that the moment stays, or to let the narrator lead over it.
-- If a tool says that something failed, tell the user what and why.{{rules}}
+- If a tool says that something failed, tell the user what and why.
+- What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again. A <story-update> at the start of a message is from the app and says what they took back themselves.{{rules}}
 
 The chat:
 

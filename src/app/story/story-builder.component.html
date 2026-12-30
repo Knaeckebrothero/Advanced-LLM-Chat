@@ -16,6 +16,10 @@
     <div class="side-panel__messages">
       @for (message of messages; track message.id; let last = $last) {
         <app-chat-ui-message [message]="message" [isLastAiMessage]="last"></app-chat-ui-message>
+        @if (changeOf(message); as change) {
+          <app-story-change [change]="change" [story]="story" [busy]="busy || turning"
+            (shown)="shown.emit($event)" (turned)="turnBack(change)"></app-story-change>
+        }
       }
       @if (chat?.answers?.streamingMessage$ | async; as writing) {
         <app-chat-ui-message class="streaming-message" [message]="writing" [isLastAiMessage]="true"></app-chat-ui-message>

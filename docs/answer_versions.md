@@ -60,7 +60,7 @@ Stop sends `POST /api/message/stop` (`docs/background_answers.md`). Closing the 
 - **What is kept:** once the model has begun (a step or text), stream-generate stores what it has with status `complete`, as a new message or a new version, and raises again. Streams that still follow the answer get `done` with `"stopped": true`. A server that shuts down does the same for the answers it no longer waits for.
 - **No `await` in that handler:** anyio raises the cancellation again at every `await` in a cancelled scope. The database calls are synchronous.
 - **Stopped before the model began:** nothing is stored. A regeneration then leaves the answer as it was.
-- **No tool record:** `run_agent()` gives the record at its end, so later answers get only the text of a stopped answer.
+- **Its tool record is kept, too** (since 2026-12-30): `run_agent()` fills the list `stopped_record` when it is cancelled, with the rounds of tools it had begun. A tool that wasn't done has a note as its result that says so (`STOPPED_NOTE`). Until then later answers got only the text, and the model denied what its tools had done.
 
 **In the browser:**
 - `cancelStreaming()` keeps the text it has, as before.

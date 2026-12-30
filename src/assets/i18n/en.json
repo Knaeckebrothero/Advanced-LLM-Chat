@@ -1284,6 +1284,22 @@
     "rewrite": "Rewrite",
     "wish": "What should change?",
     "wishExample": "e.g. more of his nerves, less small talk",
+    "changedMeanwhile": "It was changed at the same moment, so nothing happened. Have a look and try again.",
+    "since": {
+      "title": "Changed since",
+      "what": "These were changed again after that: {{names}}.",
+      "ask": "Should they stay as they are now, or go back as well? You can undo this again.",
+      "all": "Nothing else of it is left, so going back takes this with it. You can undo this again.",
+      "whole": "Scenes were added, removed or changed since, so only the whole story can go back to what it was then. You can undo this again.",
+      "keep": "Keep them",
+      "take": "Go back too",
+      "takeAll": "Whole story back"
+    },
+    "newer": {
+      "scene": "This scene was changed while you edited it. It says this now:",
+      "notes": "The notes were changed while you edited them. They say this now:",
+      "saveMine": "Save mine instead"
+    },
     "builder": {
       "title": "Builder",
       "subtitle": "Knows the chat and the story. Tell it what to change.",
@@ -1291,6 +1307,13 @@
       "placeholder": "What should change?",
       "askRefused": "What did the voice service refuse in scene {{number}}, “{{title}}”?",
       "askNotWritten": "Scene {{number}}, “{{title}}”, wasn't written. What can we do?",
+      "changed": "Changed:",
+      "takenBack": "Taken back:",
+      "bringBack": "Bring back",
+      "new": "new",
+      "gone": "removed",
+      "more": "{{count}} more",
+      "titleOf": "the title",
       "steps": {
         "read": "Read the story",
         "write": "Write scenes",
