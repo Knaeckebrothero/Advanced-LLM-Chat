@@ -1,22 +1,37 @@
 <div class="speech">
   @if (running) {
-    <div class="speech-row" role="status">
-      <mat-spinner diameter="20"></mat-spinner>
-      <div class="speech-text">
+    <div class="speech-row">
+      <mat-spinner diameter="24" strokeWidth="3" aria-hidden="true"></mat-spinner>
+      <div class="speech-text" role="status">
         @if (speech!.status === 'rewriting') {
-          <span>{{ 'speech.rewriting' | translate }}</span>
+          <span class="speech-title">{{ 'speech.rewriting' | translate }}</span>
         } @else if (speech!.parts > 1) {
-          <span>{{ 'speech.speakingPart' | translate: { part: part, parts: speech!.parts } }}</span>
+          <span class="speech-title">{{ 'speech.speakingPart' | translate: { part: part, parts: speech!.parts } }}</span>
         } @else {
-          <span>{{ 'speech.speaking' | translate }}</span>
+          <span class="speech-title">{{ 'speech.speaking' | translate }}</span>
         }
         <span class="speech-hint">{{ 'speech.canClose' | translate }}</span>
       </div>
+      <span class="speech-time">{{ time(elapsed) }}</span>
       <button mat-icon-button type="button" class="speech-button" (click)="stop()"
         [title]="'speech.stop' | translate" [attr.aria-label]="'speech.stop' | translate">
         <mat-icon>stop</mat-icon>
       </button>
     </div>
+    <!-- The two steps: the text, then the audio -->
+    <ol class="speech-steps">
+      <li class="speech-step" [class.speech-step--now]="speech!.status === 'rewriting'"
+        [class.speech-step--done]="speech!.status === 'speaking'"
+        [attr.aria-current]="speech!.status === 'rewriting' ? 'step' : null">
+        <span class="speech-bar"><span class="speech-bar-fill"></span></span>
+        <span>{{ 'speech.stepText' | translate }}</span>
+      </li>
+      <li class="speech-step" [class.speech-step--now]="speech!.status === 'speaking'"
+        [class.speech-step--known]="made !== null" [attr.aria-current]="speech!.status === 'speaking' ? 'step' : null">
+        <span class="speech-bar"><span class="speech-bar-fill" [style.width.%]="made"></span></span>
+        <span>{{ 'speech.stepAudio' | translate }}</span>
+      </li>
+    </ol>
   } @else if (failure || loadError) {
     <div class="speech-row speech-row--error" role="alert">
       <mat-icon aria-hidden="true">error_outline</mat-icon>
@@ -34,25 +49,94 @@
     <div class="speech-row">
       <button mat-icon-button type="button" class="speech-play" (click)="togglePlayback()" [disabled]="!audioUrl"
         [attr.aria-label]="(playing ? 'speech.pause' : 'speech.play') | translate">
-        <mat-icon>{{ playing ? 'pause' : 'play_arrow' }}</mat-icon>
+        @if (audioUrl) {
+          <mat-icon>{{ playing ? 'pause' : 'play_arrow' }}</mat-icon>
+        } @else {
+          <mat-spinner diameter="24" strokeWidth="3"></mat-spinner>
+        }
       </button>
-      <input type="range" class="speech-seek" min="0" [max]="duration || 1" step="0.1" [value]="currentTime"
-        [disabled]="!audioUrl" (input)="seek($event)" [attr.aria-label]="'speech.position' | translate"
-        [attr.aria-valuetext]="time(currentTime)">
-      <span class="speech-time">{{ time(currentTime) }} / {{ time(duration) }}</span>
-      <button mat-icon-button type="button" class="speech-button" (click)="again()"
-        [title]="'speech.again' | translate" [attr.aria-label]="'speech.again' | translate">
-        <mat-icon>refresh</mat-icon>
-      </button>
+      <div class="speech-track">
+        <input type="range" class="speech-seek" min="0" [max]="duration || 1" step="0.1" [value]="currentTime"
+          [style.--played.%]="played" [disabled]="!audioUrl" (input)="seek($event)"
+          [attr.aria-label]="'speech.position' | translate" [attr.aria-valuetext]="time(currentTime)">
+        <div class="speech-times">
+          <span>{{ time(currentTime) }}</span>
+          <span>{{ time(duration) }}</span>
+        </div>
+      </div>
       <button mat-icon-button type="button" class="speech-button" (click)="close()"
         [title]="'speech.close' | translate" [attr.aria-label]="'speech.close' | translate">
         <mat-icon>close</mat-icon>
       </button>
-      @if (audioUrl) {
-        <audio #audio [src]="audioUrl" (play)="onPlay($event)" (pause)="playing = false"
-          (ended)="playing = false; currentTime = 0" (timeupdate)="onTimeUpdate($event)"
-          (loadedmetadata)="onMetadata($event)" (error)="loadError = true"></audio>
-      }
     </div>
+    <div class="speech-controls">
+      <button mat-icon-button type="button" class="speech-button" (click)="skip(-10)" [disabled]="!audioUrl"
+        [title]="'speech.back' | translate" [attr.aria-label]="'speech.back' | translate">
+        <mat-icon>replay_10</mat-icon>
+      </button>
+      <button mat-icon-button type="button" class="speech-button" (click)="skip(10)" [disabled]="!audioUrl"
+        [title]="'speech.forward' | translate" [attr.aria-label]="'speech.forward' | translate">
+        <mat-icon>forward_10</mat-icon>
+      </button>
+      <button type="button" class="speech-chip" (click)="nextRate()" [title]="'speech.rate' | translate"
+        [attr.aria-label]="('speech.rate' | translate) + ': ' + rate + '×'">{{ rate }}×</button>
+      <span class="speech-space"></span>
+      <button mat-icon-button type="button" class="speech-button" (click)="again()"
+        [title]="'speech.again' | translate" [attr.aria-label]="'speech.again' | translate">
+        <mat-icon>refresh</mat-icon>
+      </button>
+    </div>
+    @if (audioUrl) {
+      <audio #audio [src]="audioUrl" (play)="onPlay($event)" (pause)="playing = false" (ended)="onEnded()"
+        (timeupdate)="onTimeUpdate($event)" (loadedmetadata)="onMetadata($event)" (error)="loadError = true"></audio>
+    }
+  }
+
+  @if (hasScript && !failure) {
+    <button type="button" class="speech-toggle" (click)="toggleScript()" [attr.aria-expanded]="scriptOpen">
+      <mat-icon aria-hidden="true">{{ scriptOpen ? 'expand_less' : 'expand_more' }}</mat-icon>
+      {{ 'speech.script' | translate }}
+    </button>
+    @if (scriptOpen) {
+      @if (scriptError) {
+        <p class="speech-hint" role="alert">
+          {{ 'speech.scriptFailed' | translate }}
+          <button type="button" class="speech-chip" (click)="retryScript()">{{ 'speech.retry' | translate }}</button>
+        </p>
+      } @else if (!script) {
+        <p class="speech-hint">{{ 'speech.scriptLoading' | translate }}</p>
+      } @else {
+        @if (script.mode === 'roleplay' && voices.length) {
+          <ul class="speech-voices" [attr.aria-label]="'speech.voices' | translate">
+            @for (entry of voices; track entry.speaker) {
+              <li [class]="'speaker-' + entry.color">
+                <strong>{{ isNarrator(entry.speaker) ? ('speech.narrator' | translate) : entry.speaker }}</strong>
+                {{ entry.voice }}
+              </li>
+            }
+          </ul>
+        }
+        <div class="speech-lines" #linesBox tabindex="0" role="group" [attr.aria-label]="'speech.script' | translate">
+          @for (line of lines; track $index) {
+            <div class="speech-line" [class]="'speech-line speaker-' + line.color"
+              [class.speech-line--narrator]="script.mode === 'roleplay' && !line.color"
+              [class.speech-line--now]="$index === current"
+              [class.speech-line--jumps]="audioUrl && lines.length > 1 && line.start !== null"
+              (click)="playLine(line)">
+              @if (line.named) {
+                <strong class="speech-speaker">{{ line.speaker }}</strong>
+              }
+              @for (part of line.parts; track $index) {
+                @if (part.tag) {
+                  <em class="speech-tag">{{ part.text }}</em>
+                } @else {
+                  <span>{{ part.text }}</span>
+                }
+              }
+            </div>
+          }
+        </div>
+      }
+    }
   }
 </div>

@@ -11,7 +11,7 @@ describe('SpeechService', () => {
   let onServer: ISpeech[];
 
   const speech = (status: ISpeech['status'], more: Partial<ISpeech> = {}): ISpeech =>
-    ({ messageId: 7, status, part: 0, parts: 0, madeAt: 1, ...more });
+    ({ messageId: 7, status, part: 0, parts: 0, elapsed: 0, madeAt: 1, ...more });
   const create = () => new SpeechService(api);
 
   beforeEach(() => {

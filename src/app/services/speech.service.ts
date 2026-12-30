@@ -11,6 +11,8 @@ const FRESH_MS = 60000;
 // The messages whose player is shown, kept in this browser: a closed app comes back to them
 const OPEN_KEY = 'speech-open';
 const MAX_OPEN = 50;
+const RATE_KEY = 'speech-rate';
+const SCRIPT_KEY = 'speech-script';
 
 /**
  * Reading messages aloud (docs/read_aloud.md). The server makes the speech on its own, so the app
@@ -23,6 +25,9 @@ const MAX_OPEN = 50;
 export class SpeechService {
   /** The server can read aloud (false: no provider is set up). */
   available = true;
+  /** How fast speech plays, and whether the script is shown below the players: kept in this browser. */
+  rate = Number(this.stored(RATE_KEY)) || 1;
+  scriptOpen = this.stored(SCRIPT_KEY) === 'true';
 
   private lists = new Map<string, Map<number, ISpeech>>();
   private loadedAt = new Map<string, number>();
@@ -130,6 +135,16 @@ export class SpeechService {
     this.playing = audio;
   }
 
+  setRate(rate: number): void {
+    this.rate = rate;
+    this.store(RATE_KEY, String(rate));
+  }
+
+  setScriptOpen(open: boolean): void {
+    this.scriptOpen = open;
+    this.store(SCRIPT_KEY, String(open));
+  }
+
   private put(conversationId: string, speech: ISpeech): void {
     let list = this.lists.get(conversationId);
     if (!list) this.lists.set(conversationId, list = new Map());
@@ -182,16 +197,28 @@ export class SpeechService {
   private setOpen(messageId: number, open: boolean): void {
     this.open.delete(messageId);
     if (open) this.open.add(messageId);
+    this.store(OPEN_KEY, JSON.stringify([...this.open].slice(-MAX_OPEN)));
+  }
+
+  private store(key: string, value: string): void {
     try {
-      localStorage.setItem(OPEN_KEY, JSON.stringify([...this.open].slice(-MAX_OPEN)));
+      localStorage.setItem(key, value);
     } catch {
-      // Without storage the players are only known until the app is closed
+      // Without storage it is only known until the app is closed
+    }
+  }
+
+  private stored(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
     }
   }
 
   private storedOpen(): number[] {
     try {
-      const stored = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
+      const stored = JSON.parse(this.stored(OPEN_KEY) ?? '[]');
       return Array.isArray(stored) ? stored.filter(id => typeof id === 'number') : [];
     } catch {
       return [];

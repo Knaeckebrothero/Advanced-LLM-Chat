@@ -1,31 +1,31 @@
-// A message read aloud: progress, an error, or the player
+// A message read aloud: progress, an error, or the player, and the script below
 .speech {
   margin-top: 12px;
-  padding: 8px 12px;
+  padding: 10px 12px;
   border: 1px solid var(--theme-border);
   border-radius: 12px;
   background: var(--theme-hover);
   color: var(--theme-text-secondary);
   font-size: 14px;
+
+  mat-spinner ::ng-deep circle {
+    stroke: var(--theme-primary);
+  }
+
+  audio {
+    display: none;
+  }
 }
 
 .speech-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 40px;
+  gap: 10px;
+  min-height: 44px;
 
-  mat-spinner {
+  > mat-spinner {
     flex-shrink: 0;
     margin: 0 4px;
-
-    ::ng-deep circle {
-      stroke: var(--theme-primary);
-    }
-  }
-
-  audio {
-    display: none;
   }
 
   &--error {
@@ -48,53 +48,310 @@
   line-height: 1.35;
 }
 
-.speech-hint {
-  font-size: 12px;
-  opacity: 0.8;
+.speech-title {
+  color: var(--theme-text);
 }
 
-.speech-play.mat-mdc-icon-button {
+.speech-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.speech-time {
   flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  padding: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+// The steps
+
+.speech-steps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0 2px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.speech-step {
+  opacity: 0.6;
+
+  &--now,
+  &--done {
+    opacity: 1;
+  }
+
+  &--now {
+    color: var(--theme-text);
+  }
+}
+
+.speech-bar {
+  display: block;
+  position: relative;
+  height: 4px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--theme-border);
+}
+
+.speech-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 2px;
+  background: var(--theme-primary);
+  transition: width 0.6s ease;
+
+  .speech-step--done & {
+    width: 100%;
+  }
+
+  // How long it takes isn't known: a light that runs along
+  .speech-step--now:not(.speech-step--known) & {
+    width: 40%;
+    animation: speech-run 1.6s ease-in-out infinite;
+  }
+
+  // Something to see before the first part is made
+  .speech-step--known & {
+    min-width: 6%;
+  }
+}
+
+@keyframes speech-run {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speech-step--now:not(.speech-step--known) .speech-bar-fill {
+    animation: none;
+  }
+}
+
+// The player
+
+.speech-play.mat-mdc-icon-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border-radius: 50%;
   background: var(--theme-primary);
 
   mat-icon {
+    width: 28px;
+    height: 28px;
+    font-size: 28px;
     color: var(--theme-primary-contrast);
   }
 
   &:disabled {
-    opacity: 0.5;
+    background: transparent;
   }
 }
 
 .speech-button.mat-mdc-icon-button {
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  padding: 8px;
+  width: 40px;
+  height: 40px;
+  padding: 9px;
   color: var(--theme-text-secondary);
 
   mat-icon {
-    width: 20px;
-    height: 20px;
-    font-size: 20px;
+    width: 22px;
+    height: 22px;
+    font-size: 22px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
   }
 }
 
-.speech-seek {
+.speech-track {
   flex: 1;
-  min-width: 40px;
-  height: 24px;
+  min-width: 0;
+}
+
+.speech-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@mixin seek-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--theme-primary) var(--played, 0%), var(--theme-border) var(--played, 0%));
+}
+
+@mixin seek-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--theme-primary);
+}
+
+// Taller than it looks, for a finger
+.speech-seek {
+  display: block;
+  width: 100%;
+  height: 28px;
   margin: 0;
-  accent-color: var(--theme-primary);
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+
+  &::-webkit-slider-runnable-track {
+    @include seek-track;
+  }
+
+  &::-moz-range-track {
+    @include seek-track;
+  }
+
+  &::-webkit-slider-thumb {
+    @include seek-thumb;
+    margin-top: -5px;
+    appearance: none;
+  }
+
+  &::-moz-range-thumb {
+    @include seek-thumb;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    border-radius: 6px;
+  }
+}
+
+.speech-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.speech-space {
+  flex: 1;
+}
+
+.speech-chip {
+  min-width: 52px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--theme-text);
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
-.speech-time {
-  flex-shrink: 0;
+// The script
+
+.speech-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 4px 0 0;
+  border: 0;
+  border-top: 1px solid var(--theme-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.speech-voices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
+
+  strong {
+    color: var(--speaker);
+  }
+}
+
+.speech-lines {
+  position: relative;
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.speech-line {
+  padding: 5px 8px;
+  border-inline-start: 3px solid transparent;
+  border-radius: 4px;
+  color: var(--theme-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+
+  > * + * {
+    margin-inline-start: 0.35em;
+  }
+
+  &--narrator {
+    color: var(--theme-text-secondary);
+  }
+
+  &--jumps {
+    cursor: pointer;
+
+    @media (hover: hover) {
+      &:hover {
+        background: var(--theme-row-hover);
+      }
+    }
+  }
+
+  &--now {
+    border-inline-start-color: var(--speaker, var(--theme-primary));
+    background: var(--theme-row-selected);
+    color: var(--theme-text);
+  }
+}
+
+.speech-speaker {
+  color: var(--speaker);
+}
+
+.speech-tag {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--theme-border);
+  color: var(--theme-text-secondary);
+  font-size: 12px;
+}
+
+// A color per speaker, mixed with the text's so it can be read on light and dark
+@each $number, $color in (1: #0d9488, 2: #d97706, 3: #7c3aed, 4: #db2777, 5: #2563eb, 6: #65a30d) {
+  .speaker-#{$number} {
+    --speaker: color-mix(in srgb, #{$color} 72%, var(--theme-text));
+  }
 }

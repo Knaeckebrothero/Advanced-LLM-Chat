@@ -16,7 +16,8 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -42,6 +43,7 @@ class SpeechRun:
     task: Optional[asyncio.Task] = None
     part: int = 0  # Parts that are spoken
     parts: int = 0
+    begun: float = field(default_factory=time.monotonic)
 
 
 # The speech being made, by message
@@ -86,6 +88,7 @@ def _state(row: dict) -> Optional[dict]:
         "status": status,
         "part": run.part if run else 0,
         "parts": run.parts if run else 0,
+        "elapsed": int(time.monotonic() - run.begun) if run else 0,
         "provider": row["provider"],
         "duration": row["duration"],
         "error": error if status == "failed" else None,
@@ -102,6 +105,21 @@ def conversation_states(conversation_id: str) -> list[dict]:
     """The speech of all messages of a conversation that have one."""
     states = [_state(row) for row in db.get_conversation_speech(conversation_id)]
     return [entry for entry in states if entry]
+
+
+def script(conversation_id: str, message_id: int) -> Optional[dict]:
+    """What is read, once the message is rewritten: the lines, their starts and the voices' names."""
+    row = db.get_message_speech(message_id)
+    if not row or row["conversation_id"] != conversation_id or not row["script"]:
+        return None
+    if row["status"] == "rewriting":  # The script is an earlier one
+        return None
+    kept = row["script"]
+    return {
+        "mode": kept.get("mode") or "single",
+        "lines": kept["lines"],
+        "voices": kept.get("voices") or {},
+    }
 
 
 # =========================================================================
@@ -134,7 +152,7 @@ async def give_voices(
     a character outside the cast gets a voice picked from its name, so it keeps it in every message.
     """
     if settings.get("mode") != "roleplay":
-        return [VoiceLine(voice, line.text) for line in lines]
+        return [VoiceLine(voice, line.text, n) for n, line in enumerate(lines)]
     # Voices belong to a provider: if the agent's isn't set up any more, its voices don't count
     own = provider.id == settings.get("provider")
     cast = {
@@ -162,7 +180,24 @@ async def give_voices(
                 line.speaker, pool or [], taken
             ) or await provider.voice_for_stranger(line.speaker, kind, taken)
         chosen[name] = found
-    return [VoiceLine(chosen[line.speaker.casefold()], line.text) for line in lines]
+    return [
+        VoiceLine(chosen[line.speaker.casefold()], line.text, n)
+        for n, line in enumerate(lines)
+    ]
+
+
+async def _voice_names(
+    lines: list[Line], spoken: list[VoiceLine], provider: Provider
+) -> dict[str, str]:
+    """The name of each speaker's voice, for the script the app shows."""
+    try:
+        names = {voice.id: voice.name for voice in await provider.voices()}
+    except SpeechError:
+        names = {}
+    return {
+        line.speaker: names.get(said.voice, said.voice)
+        for line, said in zip(lines, spoken)
+    }
 
 
 # =========================================================================
@@ -256,23 +291,28 @@ async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
 
     provider = planned.provider
     try:
-        lines = await _script(planned, store)
+        script = await _script(planned)
+        lines = [_line(line) for line in script["lines"]]
         if not lines:
             raise SpeechError("empty")
-        spoken = await give_voices(lines, planned.settings, provider, planned.voice)
+        voiced = await give_voices(lines, planned.settings, provider, planned.voice)
+        script["voices"] = await _voice_names(lines, voiced, provider)
+        store("speaking", script=script)
 
         def progress(done: int, parts: int) -> None:
             run.part, run.parts = done, parts
 
-        made = await provider.speak(spoken, progress)
+        made = await provider.speak(voiced, progress)
+        for number, line in enumerate(script["lines"]):
+            line["start"] = made.starts.get(number)
         path = audio_path(run.conversation_id, run.message_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         new = path.with_suffix(".new")
-        new.write_bytes(made)
+        new.write_bytes(made.audio)
         try:
             seconds = await audio.duration(new)
             # No await from here on: a message that is changed or deleted now is seen by forget()
-            if store("ready", duration=seconds, error=None):
+            if store("ready", duration=seconds, error=None, script=script):
                 os.replace(new, path)
                 log.info(
                     f"Speech of message {run.message_id}: {len(planned.text)} characters, "
@@ -294,8 +334,12 @@ async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
             del _runs[run.message_id]
 
 
-async def _script(planned: SpeechPlan, store: Callable[..., bool]) -> list[Line]:
-    """The lines to read: the ones of an earlier try, if nothing they came from has changed."""
+def _line(kept: dict) -> Line:
+    return Line(kept["speaker"], kept["text"], kept.get("kind"))
+
+
+async def _script(planned: SpeechPlan) -> dict:
+    """The script to read: the one of an earlier try, if nothing it came from has changed."""
     text, settings, user = planned.text, planned.settings, planned.user
     earlier = planned.script
     mode = "roleplay" if settings.get("mode") == "roleplay" else "single"
@@ -307,14 +351,14 @@ async def _script(planned: SpeechPlan, store: Callable[..., bool]) -> list[Line]
         json.dumps([text, mode, cast, rules, model.id if model else None]).encode()
     ).hexdigest()
     if earlier and earlier.get("basis") == basis:
-        lines = [Line(**line) for line in earlier["lines"]]
+        lines = [_line(line) for line in earlier["lines"]]
     else:
         lines = await write_script(text, mode, model, rules, cast)
-    store(
-        "speaking",
-        script={"basis": basis, "lines": [line.to_json() for line in lines]},
-    )
-    return lines
+    return {
+        "basis": basis,
+        "mode": mode,
+        "lines": [line.to_json() for line in lines],
+    }
 
 
 # =========================================================================
