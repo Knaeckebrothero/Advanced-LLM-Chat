@@ -118,6 +118,7 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 
 ## Not built
 
+- What the agent beside the story should be able to do next (hear the audio, have a line spoken again, change voices, go back safely): designed in [story_agent.md](story_agent.md), with the decisions that are open.
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.
