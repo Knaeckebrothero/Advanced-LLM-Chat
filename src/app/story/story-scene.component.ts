@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, ElementRef, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -19,7 +20,7 @@ interface ILineGroup {
 @Component({
   selector: 'app-story-scene',
   standalone: true,
-  imports: [FormsModule, MatButtonModule, MatIconModule, TranslateModule],
+  imports: [FormsModule, MatButtonModule, MatIconModule, NgTemplateOutlet, TranslateModule],
   templateUrl: './story-scene.component.html',
   styleUrls: ['./story-scene.component.scss']
 })
@@ -42,6 +43,8 @@ export class StorySceneComponent implements OnChanges {
   view: 'text' | 'source' = 'text';
   editing = false;
   draft = '';
+  private base = '';  // The version of the script the draft was made of
+  private saving: string | null = null;  // The script that was sent, until the scene has it
   asking = false;
   wish = '';
   groups: ILineGroup[] = [];
@@ -55,6 +58,7 @@ export class StorySceneComponent implements OnChanges {
     if (!change) return;
     const before = change.previousValue as IStoryScene | undefined;
     this.groups = this.grouped();
+    if (this.saving !== null && this.scene.script === this.saving) this.editing = false;
     if (before?.firstMessage !== this.scene.firstMessage || before?.lastMessage !== this.scene.lastMessage
       || before?.chatChanged !== this.scene.chatChanged) {
       this.source = null;
@@ -101,9 +105,16 @@ export class StorySceneComponent implements OnChanges {
     if (view === 'source') void this.loadSource();
   }
 
+  /** The script became another one while it is edited here. */
+  get outdated(): boolean {
+    return this.editing && this.base !== this.scene.scriptVersion;
+  }
+
   edit(): void {
     this.view = 'text';
     this.editing = true;
+    this.base = this.scene.scriptVersion;
+    this.saving = null;
     this.asking = false;
     this.draft = this.scene.script ?? '';
     // At the lines that need it
@@ -118,10 +129,12 @@ export class StorySceneComponent implements OnChanges {
     });
   }
 
+  /** The draft stays until the scene has it: it may be refused. */
   save(): void {
     if (!this.draft.trim()) return;
-    this.changed.emit({ script: this.draft });
-    this.editing = false;
+    this.base = this.scene.scriptVersion;  // The one that is shown
+    this.saving = this.draft.trim();
+    this.changed.emit({ script: this.draft, base: this.base });
   }
 
   toggleWish(): void {

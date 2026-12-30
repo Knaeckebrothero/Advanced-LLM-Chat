@@ -47,12 +47,12 @@ describe('ListenService', () => {
 
   /** A scene with this many seconds to hear, none without. */
   const scene = (id: number, status: IStoryScene['status'], duration: number | null = null, more: Partial<IStoryScene> = {}): IStoryScene => ({
-    id, number: id, title: `Scene ${id}`, place: 'The stage', happens: '', goesOn: false, status, script: 'Narrator: Lights.',
+    id, number: id, title: `Scene ${id}`, place: 'The stage', happens: '', goesOn: false, status, script: 'Narrator: Lights.', scriptVersion: '',
     lines: [{ speaker: 'Narrator', text: 'Lights.', start: 0 }], parts: [], duration, characters: 7, audio: 'a1',
     canUndo: false, chatChanged: false, gone: false, ...more
   });
   const story = (running: boolean, ...scenes: IStoryScene[]): IStory => ({
-    conversationId: 'c1', title: 'Theatre', style: 'free', running, scenes, leftOut: '', newMessages: 0, messages: 9,
+    conversationId: 'c1', title: 'Theatre', style: 'free', notesVersion: '', changes: [], running, scenes, leftOut: '', newMessages: 0, messages: 9,
     unjoined: 0, hasVoices: true, missing: { characters: 0, seconds: 0 }, seconds: 0, version: `v${++version}`
   });
   const create = () => new ListenService(api, { rate: 1, startsPlaying: () => undefined } as any);

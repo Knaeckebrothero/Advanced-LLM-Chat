@@ -795,7 +795,7 @@ export class ApiService {
     return lastValueFrom(this.http.post<IStory>(this.storyUrl(conversationId), start, this.getHttpOptions()));
   }
 
-  async changeStory(conversationId: string, change: { title?: string; notes?: string; modelId?: number | null }): Promise<IStory> {
+  async changeStory(conversationId: string, change: { title?: string; notes?: string; notesBase?: string; modelId?: number | null }): Promise<IStory> {
     return lastValueFrom(this.http.patch<IStory>(this.storyUrl(conversationId), change, this.getHttpOptions()));
   }
 
@@ -817,6 +817,16 @@ export class ApiService {
   async changeStoryScene(conversationId: string, sceneId: number, change: IStorySceneChange): Promise<IStory> {
     return lastValueFrom(
       this.http.patch<IStory>(this.storyUrl(conversationId, `/scene/${sceneId}`), change, this.getHttpOptions())
+    );
+  }
+
+  /**
+   * Take back what an answer of the builder changed (IStoryChange.id), or bring it back.
+   * @param since What becomes of what was changed since: 'ask' is refused (409) if there is anything.
+   */
+  async turnStoryBack(conversationId: string, change: number, since: 'ask' | 'keep' | 'take' = 'ask'): Promise<IStory> {
+    return lastValueFrom(
+      this.http.post<IStory>(this.storyUrl(conversationId, '/back'), { change, since }, this.getHttpOptions())
     );
   }
 

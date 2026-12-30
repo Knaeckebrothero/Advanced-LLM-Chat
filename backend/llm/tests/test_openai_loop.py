@@ -12,7 +12,8 @@ a price for cache reads, complete(), the images of
 a tool result, which follow the tool messages in a user message, and the tool
 record of an answer (tool_record.py): what it holds (with the reasoning of models
 that get it passed back, also of answers without tool calls), and that the next
-turn's request starts with the last one word for word when the record goes back.
+turn's request starts with the last one word for word when the record goes back,
+and what the record of a stopped answer has.
 """
 
 import asyncio
@@ -21,7 +22,12 @@ import sys
 import traceback
 from dataclasses import replace
 
-from backend.llm.agent_loop import STEP_LIMIT_NOTE, complete, run_agent
+from backend.llm.agent_loop import (
+    STEP_LIMIT_NOTE,
+    STOPPED_NOTE,
+    complete,
+    run_agent,
+)
 from backend.llm.client import create_openai_client
 from backend.llm.tests.fake_openai_server import (
     FakeOpenAIServer,
@@ -798,6 +804,77 @@ async def test_record_holds_complete_rounds_only(server):
     }
 
 
+async def test_stopped_answer_keeps_its_record(server):
+    """Stopped while a tool runs, the answer's record has the calls and what was done of them."""
+    begun = asyncio.Event()
+
+    async def forever() -> str:
+        begun.set()
+        await asyncio.Event().wait()
+
+    slow = Tool(
+        name="forever",
+        description="Never ends",
+        title="Waiting",
+        parameters={"type": "object", "properties": {}},
+        func=forever,
+    )
+
+    def turn1(body):
+        return [
+            chunk(content="Two things."),
+            chunk(
+                tool_calls=[
+                    tool_call_delta(
+                        0, id="call_a", name="lookup", arguments='{"key": "a"}'
+                    )
+                ]
+            ),
+            chunk(
+                tool_calls=[
+                    tool_call_delta(1, id="call_b", name="forever", arguments="{}")
+                ]
+            ),
+            chunk(finish_reason="tool_calls"),
+            usage_chunk(10, 5),
+        ]
+
+    server.script(turn1)
+    stopped: list[dict] = []
+    events = []
+
+    async def answer():
+        async for event in run_agent(
+            make_config(server.base_url),
+            [{"role": "user", "content": "Do both"}],
+            system_prompt="Test",
+            tools=ToolRegistry([TOOLS.get("lookup"), slow]),
+            stopped_record=stopped,
+        ):
+            events.append(event)
+
+    task = asyncio.create_task(answer())
+    await asyncio.wait_for(begun.wait(), 10)
+    while not any(
+        kind == "step" and step.type == "tool_result" for kind, step in events
+    ):
+        await asyncio.sleep(0.01)
+    task.cancel()
+    try:
+        await task
+        raise AssertionError("not stopped")
+    except asyncio.CancelledError:
+        pass
+    assert [m["role"] for m in stopped] == ["assistant", "tool", "tool"], stopped
+    assert stopped[0]["content"] == "Two things.", stopped
+    assert "value-of-a" in stopped[1]["content"], stopped
+    assert stopped[2] == {
+        "role": "tool",
+        "tool_call_id": "call_b",
+        "content": STOPPED_NOTE,
+    }, stopped
+
+
 async def test_cost_reported_by_the_provider(server):
     """A provider that reports what each call cost it (Cortecs: usage.cost, in millionths of a euro)."""
 
@@ -918,6 +995,7 @@ TESTS = [
     test_complete,
     test_api_error_yields_usage_then_raises,
     test_record_holds_complete_rounds_only,
+    test_stopped_answer_keeps_its_record,
     test_cost_counts_cache_reads,
     test_cost_reported_by_the_provider,
 ]

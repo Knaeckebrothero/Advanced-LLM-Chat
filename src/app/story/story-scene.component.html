@@ -75,32 +75,19 @@
           <textarea rows="14" [(ngModel)]="draft" spellcheck="true"></textarea>
           <small>{{ 'story.scriptHint' | translate }}</small>
         </label>
+        @if (outdated) {
+          <div class="scene-newer">
+            <strong role="status">{{ 'story.newer.scene' | translate }}</strong>
+            <ng-container [ngTemplateOutlet]="script"></ng-container>
+          </div>
+        }
         <div class="scene-actions">
-          <button mat-flat-button color="primary" type="button" [disabled]="busy || !draft.trim()" (click)="save()">{{ 'story.save' | translate }}</button>
+          <button mat-flat-button color="primary" type="button" [disabled]="busy || !draft.trim()" (click)="save()">{{ (outdated ? 'story.newer.saveMine' : 'story.save') | translate }}</button>
           <button mat-stroked-button type="button" (click)="editing = false">{{ 'catalog.common.cancel' | translate }}</button>
         </div>
       } @else {
         @if (groups.length) {
-          <div class="scene-lines">
-            @for (group of groups; track $index) {
-              <div [class.scene-refused]="group.part?.status === 'refused'" [class.scene-left-out]="group.part?.status === 'left_out'">
-                @for (entry of group.lines; track entry.index) {
-                  <p [class]="'speaker-' + entry.line.color" [class.is-narrator]="!entry.line.color"
-                    [class.is-now]="entry.index === line" [class.jumps]="entry.line.start !== null" (click)="play(entry.line)">
-                    @if (entry.line.named) {
-                      <strong>{{ entry.line.speaker }}</strong>
-                    }
-                    @for (part of entry.line.parts; track $index) {
-                      @if (part.tag) { <em>{{ part.text }}</em> } @else { <span>{{ part.text }}</span> }
-                    }
-                  </p>
-                }
-                @if (group.part?.status === 'left_out') {
-                  <button type="button" class="scene-link" [disabled]="busy" (click)="changed.emit({ takeBack: group.part!.key })">{{ 'story.takeBack' | translate }}</button>
-                }
-              </div>
-            }
-          </div>
+          <ng-container [ngTemplateOutlet]="script"></ng-container>
         } @else if (!scene.error) {
           <p class="scene-note" role="status">{{ 'story.status.writing' | translate }}</p>
         }
@@ -139,3 +126,27 @@
     </div>
   }
 </article>
+
+<!-- Its script, line by line -->
+<ng-template #script>
+  <div class="scene-lines">
+    @for (group of groups; track $index) {
+      <div [class.scene-refused]="group.part?.status === 'refused'" [class.scene-left-out]="group.part?.status === 'left_out'">
+        @for (entry of group.lines; track entry.index) {
+          <p [class]="'speaker-' + entry.line.color" [class.is-narrator]="!entry.line.color"
+            [class.is-now]="entry.index === line" [class.jumps]="entry.line.start !== null" (click)="play(entry.line)">
+            @if (entry.line.named) {
+              <strong>{{ entry.line.speaker }}</strong>
+            }
+            @for (part of entry.line.parts; track $index) {
+              @if (part.tag) { <em>{{ part.text }}</em> } @else { <span>{{ part.text }}</span> }
+            }
+          </p>
+        }
+        @if (group.part?.status === 'left_out') {
+          <button type="button" class="scene-link" [disabled]="busy" (click)="changed.emit({ takeBack: group.part!.key })">{{ 'story.takeBack' | translate }}</button>
+        }
+      </div>
+    }
+  </div>
+</ng-template>

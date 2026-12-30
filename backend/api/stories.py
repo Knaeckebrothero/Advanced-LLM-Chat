@@ -21,7 +21,8 @@ from backend.security.auth import (
 from backend.security.logging import crud_logger
 from backend.services.speech.providers import SpeechError
 from backend.services.speech.script import parse_script
-from backend.services.story import runs, voices
+from backend.services import answer_runs
+from backend.services.story import runs, versions, voices
 from backend.services.story import state as states
 from backend.services.llm import generate_conversation_id
 
@@ -63,6 +64,7 @@ class StoryScene(BaseModel):
     errorDetail: Optional[str] = None
     instruction: Optional[str] = None
     script: Optional[str] = None
+    scriptVersion: str  # Changes with the script, see SceneChange.base
     lines: list[StoryLine]
     parts: list[StoryPart]
     duration: Optional[float] = None  # Seconds of what is ready
@@ -81,6 +83,36 @@ class StoryMissing(BaseModel):
     credits: Optional[int] = None
 
 
+class ChangedScene(BaseModel):
+    id: int
+    number: int  # When it was changed; of one that is gone, before
+    title: str
+    how: str  # changed, new, gone
+
+
+class ChangedSince(BaseModel):
+    """What stands in the way of taking a change back."""
+
+    scenes: list[str]  # Their titles
+    texts: list[str]  # title, notes
+    whole: bool  # Scenes came or went with it and since: all of the story goes back, or nothing
+    all: bool  # Everything it changed was changed since: keeping that leaves nothing to go back
+
+
+class StoryChanged(BaseModel):
+    """What an answer of the builder changed, and what can be taken back (services/story/versions.py)."""
+
+    id: int
+    messageId: Optional[int] = (
+        None  # The answer; None: new messages, or it was replaced
+    )
+    takenBack: bool
+    title: bool
+    notes: bool
+    scenes: list[ChangedScene]
+    since: ChangedSince
+
+
 class Story(BaseModel):
     conversationId: str
     title: str
@@ -88,6 +120,7 @@ class Story(BaseModel):
     modelId: Optional[int] = None
     player: Optional[str] = None
     notes: Optional[str] = None
+    notesVersion: str
     running: bool
     step: Optional[str] = None  # cut, notes, write, voices
     error: Optional[str] = None
@@ -100,6 +133,7 @@ class Story(BaseModel):
     hasVoices: bool  # There is a voice service
     missing: StoryMissing
     seconds: int  # Of what is ready
+    changes: list[StoryChanged]  # Oldest first
     version: str  # Changes with everything above
 
 
@@ -112,6 +146,9 @@ class StoryStart(BaseModel):
 class StoryChange(BaseModel):
     title: Optional[str] = Field(default=None, max_length=120)
     notes: Optional[str] = Field(default=None, max_length=20000)
+    notesBase: Optional[str] = (
+        None  # The notesVersion that was changed, as SceneChange.base
+    )
     modelId: Optional[int] = None
 
 
@@ -124,10 +161,18 @@ class SceneChange(BaseModel):
     """One of these."""
 
     script: Optional[str] = Field(default=None, max_length=MAX_SCRIPT)
+    # With script: the scriptVersion that was changed. 409 if it is another one by now
+    base: Optional[str] = None
     rewrite: Optional[str] = Field(default=None, max_length=4000)  # What should change
     undo: bool = False
     leaveOut: Optional[str] = None  # The key of a refused part
     takeBack: Optional[str] = None  # The key of a part that was left out
+
+
+class TurnBack(BaseModel):
+    change: int  # StoryChanged.id
+    # What becomes of what was changed since: 'ask' is a 409 if there is anything
+    since: Literal["ask", "keep", "take"] = "ask"
 
 
 class SourceMessage(BaseModel):
@@ -173,6 +218,12 @@ def _story(conversation_id: str) -> dict:
             detail="This conversation has no story",
         )
     return story
+
+
+def _changed_meanwhile(what: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT, detail=f"{what} changed meanwhile"
+    )
 
 
 def _check_model(user: dict, model_id: Optional[int]) -> None:
@@ -223,7 +274,9 @@ async def change_story(
     conversation_id: str, body: StoryChange, user: dict = Depends(_owned)
 ):
     """Its title, its notes, or the model that writes from now on."""
-    _story(conversation_id)
+    story = _story(conversation_id)
+    if body.notesBase and body.notes and body.notesBase != story["notesVersion"]:
+        raise _changed_meanwhile("The notes were")
     values = {}
     if body.title is not None and body.title.strip():
         values["title"] = body.title.strip()
@@ -281,7 +334,8 @@ async def change_scene(
 ):
     """Edit a scene's script, have it written anew, undo that, or go on without a refused part."""
     story = _story(conversation_id)
-    if all(scene["id"] != scene_id for scene in story["scenes"]):
+    scene = next((s for s in story["scenes"] if s["id"] == scene_id), None)
+    if scene is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Scene not found"
         )
@@ -289,6 +343,8 @@ async def change_scene(
     if body.script is not None:
         if not parse_script(body.script):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="empty")
+        if body.base and body.base != scene["scriptVersion"]:
+            raise _changed_meanwhile("The scene was")
         done = await runs.edit_script(conversation_id, scene_id, body.script)
     elif body.rewrite is not None:
         runs.write_again(conversation_id, [scene_id], body.rewrite)
@@ -303,9 +359,34 @@ async def change_scene(
             bool(body.leaveOut),
         )
     if not done:
+        raise _changed_meanwhile("The scene was")
+    return _story(conversation_id)
+
+
+@router.post("/back", response_model=Story)
+async def turn_back(conversation_id: str, body: TurnBack, user: dict = Depends(_owned)):
+    """
+    Take back what an answer of the builder changed, or bring it back again. 409 while the builder
+    answers or the chat is cut, and if something of it was changed since and `since` doesn't say
+    what becomes of that.
+    """
+    _story(conversation_id)
+    builder = db.get_story_builder(conversation_id)
+    if builder and answer_runs.running(builder["id"]):
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="The scene was changed meanwhile",
+            status_code=status.HTTP_409_CONFLICT, detail="The builder is answering"
+        )
+    try:
+        runs.turn_back(conversation_id, body.change, body.since, by_user=True)
+    except versions.NoVersion:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="This can't be taken back"
+        )
+    except versions.ChangedSince:
+        raise _changed_meanwhile("Something of it was")
+    except runs.Stopped:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="The chat is being cut"
         )
     return _story(conversation_id)
 

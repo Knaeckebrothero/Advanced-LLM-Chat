@@ -466,11 +466,46 @@ CREATE TABLE IF NOT EXISTS story_scenes (
     voice BOOLEAN NOT NULL DEFAULT FALSE,-- its voices are to be made
     parts JSONB,                         -- what is sent to the voice service at once, each with its state
     goes_on BOOLEAN,                     -- straight on from the scene before: no introduction, no pause (NULL = not known)
+    change INTEGER,                      -- which change made it as it is: a story_versions.id, or another number of its sequence for one by hand, NULL = none
     seam TEXT                            -- to be fitted to the scene before: 'both', only its 'end', only this 'start', NULL = nothing
 );
 ALTER TABLE story_scenes ADD COLUMN IF NOT EXISTS seam TEXT;
 ALTER TABLE story_scenes ADD COLUMN IF NOT EXISTS goes_on BOOLEAN;
+ALTER TABLE story_scenes ADD COLUMN IF NOT EXISTS change INTEGER;
 CREATE INDEX IF NOT EXISTS idx_story_scenes_conversation ON story_scenes(conversation_id, position);
+-- What an answer of the builder changed, to take it back (backend/services/story/versions.py)
+CREATE TABLE IF NOT EXISTS story_versions (
+    id SERIAL PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,
+    message_id BIGINT,                   -- the answer that shows it (no FK: it is stored after its changes), NULL = none
+    made_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    other JSONB NOT NULL,                -- the story without the change, or with it once it is taken back
+    was JSONB NOT NULL,                  -- the marks of that story: its scenes, each with its change
+    left_as JSONB,                       -- the marks of the story as this left it, NULL = the answer is still written
+    what JSONB,                          -- what changed, for the user and the builder
+    files JSONB NOT NULL,                -- the audio (part keys) the other story needs
+    taken_back BOOLEAN NOT NULL DEFAULT FALSE,
+    untold BOOLEAN NOT NULL DEFAULT FALSE -- the user took it back or brought it back, which the builder doesn't know yet
+);
+CREATE INDEX IF NOT EXISTS idx_story_versions_conversation ON story_versions(conversation_id, id);
+CREATE INDEX IF NOT EXISTS idx_story_versions_message ON story_versions(message_id) WHERE message_id IS NOT NULL;
+-- What the voice service made of a text, or that it refused it (backend/services/story/voices.py)
+CREATE TABLE IF NOT EXISTS story_takes (
+    id SERIAL PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES stories(conversation_id) ON DELETE CASCADE,
+    text_key TEXT NOT NULL,              -- the hash of its words and voices
+    lines JSONB NOT NULL,                -- the hashes of its lines, to find it in a script
+    characters INTEGER NOT NULL,
+    status TEXT NOT NULL,                -- 'refused'
+    made_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_story_takes_refused ON story_takes(conversation_id, text_key) WHERE status = 'refused';
+-- What the builder is told with a message of the user, kept with it as message_memory_notes are
+CREATE TABLE IF NOT EXISTS message_story_notes (
+    message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    note TEXT NOT NULL                   -- as the model got it, at the start of the message
+);
 
 -- name: add_model_price_columns
 -- Databases from before the price of cache reads and the providers' own costs (the CREATE TABLEs above have them)

@@ -8,7 +8,9 @@ voices, that goes on without the browser and stops before the voices; edits, rew
 where only what changed is spoken again; what the user changes while a model writes; refusals of
 the model and of the voice service, trying again, leaving out; scenes that are written at the same
 time and joined, also with what the user edits meanwhile, and without a model that does it; the messages since then; the
-builder's chat and its tools; stop, a restart, deleting; only the owner, no guests.
+builder's chat and its tools; taking back what it changed, also with what was changed since;
+changes at the same moment; texts that were refused; stop, a restart, deleting; only the owner,
+no guests.
 
 It creates the database <POSTGRES_DB>_story_test if needed (or --database, whose name must
 contain "test") and deletes its own test users and models, so it never touches the real database:
@@ -680,9 +682,9 @@ async def test_goes_on():
             return next(r for r in found if r.startswith(start))
 
         one, two, three = (request(f"Write scene {n}") for n in (1, 2, 3))
-        assert (
-            "the first scene of the story" in one and "don't round it off" in one
-        ), one
+        assert "the first scene of the story" in one and "don't round it off" in one, (
+            one
+        )
         assert "so it has no introduction" in two and "last strong moment" in two, two
         assert "Something was skipped since" in three, three
         assert "without a pause" in request("Join scene 1"), request("Join scene 1")
@@ -932,6 +934,44 @@ def calls(name: str, arguments: dict):
     )
 
 
+def asker(browser: Browser, builder: str):
+    """How the builder is asked: ask(text, *the model's turns)."""
+
+    async def ask(text: str, *script, **request) -> tuple[list[str], str]:
+        """The tools' results and the answer."""
+        base.model.requests.clear()
+        base.speech.requests.clear()
+        rewrites(*script, "Done.")
+        if text:
+            await said(browser, builder, text)
+        response = await browser.call(
+            "POST",
+            "/api/message/stream-generate",
+            json={"conversationId": builder, "modelId": writer(), **request},
+        )
+        assert response.status_code == 200 and "event: done" in response.text, (
+            response.text
+        )
+        last = base.model.requests[-1]["messages"]
+        return [m["content"] for m in last if m["role"] == "tool"], response.text
+
+    return ask
+
+
+async def said(browser: Browser, builder: str, text: str) -> None:
+    response = await browser.call(
+        "POST",
+        "/api/message/send",
+        json={
+            "conversationId": builder,
+            "roleName": "user",
+            "type": "text",
+            "content": text,
+        },
+    )
+    assert response.status_code in (200, 201), response.text
+
+
 async def test_builder():
     """The chat with the builder: its own prompt and tools, which change the same story."""
     async with Browser(ADMIN) as browser:
@@ -944,32 +984,7 @@ async def test_builder():
         listed = (await browser.call("GET", "/api/conversations")).text
         assert conversation in listed and builder not in listed, listed
 
-        async def ask(text: str, *script) -> tuple[list[str], str]:
-            """The tools' results and the answer."""
-            base.model.requests.clear()
-            base.speech.requests.clear()
-            rewrites(*script, "Done.")
-            response = await browser.call(
-                "POST",
-                "/api/message/send",
-                json={
-                    "conversationId": builder,
-                    "roleName": "user",
-                    "type": "text",
-                    "content": text,
-                },
-            )
-            assert response.status_code in (200, 201), response.text
-            response = await browser.call(
-                "POST",
-                "/api/message/stream-generate",
-                json={"conversationId": builder, "modelId": writer()},
-            )
-            assert (
-                response.status_code == 200 and "event: done" in response.text
-            ), response.text
-            last = base.model.requests[-1]["messages"]
-            return [m["content"] for m in last if m["role"] == "tool"], response.text
+        ask = asker(browser, builder)
 
         results, _ = await ask("What is there?", calls("story_read", {}))
         assert "Title: The Lamp" in results[-1] and NOTES in results[-1], results
@@ -1043,9 +1058,9 @@ async def test_builder():
             for last in ("2.1", "4.1")
         ]
         for wrong, named in (
-            ({"scenes": scenes[:1]}, "for good: 2. The Lamp."),
-            ({"scenes": scenes[1:]}, "for good: 1. On the Stairs, 2. The Lamp."),
-            ({"scenes": scenes[1:], "remove": [1]}, "for good: 2. The Lamp."),
+            ({"scenes": scenes[:1]}, "voices: 2. The Lamp."),
+            ({"scenes": scenes[1:]}, "voices: 1. On the Stairs, 2. The Lamp."),
+            ({"scenes": scenes[1:], "remove": [1]}, "voices: 2. The Lamp."),
             ({"scenes": scenes[:1], "remove": [1, 2]}, "bounds: 1. On the Stairs."),
             ({"scenes": scenes[1:], "remove": [3]}, "There is no scene 3"),
         ):
@@ -1067,7 +1082,7 @@ async def test_builder():
         story = await browser.story(conversation)
         assert story["title"] == "Night" and len(story["scenes"]) == 1, story
         assert story["scenes"][0]["script"] == ONE + "\n" + TWO, story
-        assert files(conversation) == [], files(conversation)
+        assert files(conversation) == had, files(conversation)  # To go back to
         # The same bounds again keep the text
         scenes[0]["title"] = "A Night"
         results, _ = await ask("Rename it", calls("story_change", {"scenes": scenes}))
@@ -1144,16 +1159,7 @@ async def test_stop_in_the_chat():
         async def stopped_while(sent: int, scenes: list[int]) -> dict:
             """Has the builder make voices and stops it while the service speaks."""
             rewrites(calls("story_voice", {"scenes": scenes}))
-            await browser.call(
-                "POST",
-                "/api/message/send",
-                json={
-                    "conversationId": builder,
-                    "roleName": "user",
-                    "type": "text",
-                    "content": "Speak it",
-                },
-            )
+            await said(browser, builder, "Speak it")
             answer = asyncio.create_task(
                 browser.call(
                     "POST",
@@ -1195,6 +1201,472 @@ async def test_stop_in_the_chat():
         story = await stopped_while(1, [1, 2])
         assert parts(story["scenes"][0]) == ["ready"] * 3, story
         assert parts(story["scenes"][1]) == ["ready", "none", "none"], story
+
+        # The next answer knows what the stopped ones did
+        await asker(browser, builder)("Go on")
+        told = base.model.requests[0]["messages"]
+        results = [m["content"] for m in told if m["role"] == "tool"]
+        assert len(results) == 2 and "stopped before this tool was done" in results[0]
+        named = [
+            m["tool_calls"][0]["function"]["name"] for m in told if "tool_calls" in m
+        ]
+        assert named == ["story_voice"] * 2, told
+
+
+def same(story: dict, other: dict) -> bool:
+    """Two states of a story are the same one for the user."""
+    left_out = ("version", "changes")
+    return all(story[key] == other[key] for key in story if key not in left_out)
+
+
+async def test_versions():
+    """What an answer changed goes back at once, with its voices, and comes back again."""
+    async with Browser(ADMIN) as browser:
+        conversation, ids, _ = await browser.written()
+        before = await browser.voiced(conversation)
+        assert statuses(before) == ["voiced"] * 2 and before["changes"] == [], before
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        ask = asker(browser, builder)
+
+        async def back(change: dict, code=200, **body) -> dict:
+            """Takes it back on the page, for which nothing is asked of a model or the service."""
+            base.model.requests.clear()
+            base.speech.requests.clear()
+            response = await browser.call(
+                "POST",
+                f"/api/story/{conversation}/back",
+                json={"change": change["id"], **body},
+            )
+            assert response.status_code == code, response.text
+            assert not base.model.requests and not base.speech.requests
+            story = await browser.story(conversation)
+            assert not story["running"], story
+            return story
+
+        async def heard(story: dict) -> None:
+            for scene in story["scenes"]:
+                response = await browser.call(
+                    "GET", f"/api/story/{conversation}/scene/{scene['id']}/audio"
+                )
+                assert response.status_code == 200 and response.content, response.text
+
+        def edit(scene: int, old: str, new: str):
+            return calls(
+                "story_edit", {"scene": scene, "edits": [{"old": old, "new": new}]}
+            )
+
+        # An answer without a change has nothing to take back, also one that only reads or fails
+        await ask("What is there?", calls("story_read", {}), edit(1, "Nowhere", "x"))
+        assert (await browser.story(conversation))["changes"] == []
+
+        # Both scenes as one, with other notes and new voices
+        merge = {
+            "scenes": [
+                {
+                    "first": "1.1",
+                    "last": "4.1",
+                    "title": "One Night",
+                    "place": "Lighthouse",
+                    "happens": "All",
+                }
+            ],
+            "remove": [1, 2],
+            "notes": "Tone: brisk",
+        }
+        _, sent = await ask(
+            "Merge them",
+            calls("story_change", merge),
+            ONE + "\n" + TWO,
+            calls("story_voice", {}),
+        )
+        merged = await browser.story(conversation)
+        assert statuses(merged) == ["voiced"] and merged["notes"] == "Tone: brisk"
+        [change] = merged["changes"]
+        assert f'"messageId": {change["messageId"]}' in sent, (change, sent)
+        assert change["notes"] and not change["title"] and not change["takenBack"]
+        assert [(s["number"], s["title"], s["how"]) for s in change["scenes"]] == [
+            (1, "One Night", "new"),
+            (1, "On the Stairs", "gone"),
+            (2, "The Lamp", "gone"),
+        ], change
+        nothing = {"scenes": [], "texts": [], "whole": False, "all": False}
+        assert change["since"] == nothing, change
+
+        story = await back(change)
+        assert same(story, before), (story, before)
+        assert story["changes"][0]["takenBack"], story["changes"]
+        await heard(story)
+        story = await back(change)
+        assert same(story, merged) and not story["changes"][0]["takenBack"], story
+        await heard(story)
+        story = await back(change)
+        assert same(story, before), story
+
+        # The builder is told with the next message, and the message stays as it was sent
+        await ask("And now?")
+        told = content_of(base.model.requests[0])
+        assert told.startswith("<story-update>") and told.endswith("And now?"), told
+        assert "- Took back: scene 1 (One Night), new; scene 1 (On the Stairs)" in told
+        await ask("Fine")
+        asked_now = [
+            m["content"]
+            for m in base.model.requests[0]["messages"]
+            if m["role"] == "user"
+        ]
+        assert asked_now[-2:] == [told, "Fine"], asked_now
+
+        # Two answers that change the same scene go back one after the other, without a question
+        await ask("Amused", edit(1, "[dry]", "[amused]"))
+        await ask("Now loud", edit(1, "[amused]", "[loud]"), edit(2, "[calm]", "[low]"))
+        story = await browser.story(conversation)
+        first, second = story["changes"][-2:]
+        assert first["since"]["scenes"] == ["On the Stairs"], first
+        assert first["since"]["all"] and not second["since"]["all"], (first, second)
+        await back(first, code=409, since="keep")
+        story = await back(first, code=409)
+        assert "[loud]" in story["scenes"][0]["script"], story
+        story = await back(second)
+        assert "[amused]" in story["scenes"][0]["script"], story
+        story = await back(first)
+        assert same(story, before), story
+        # And come again, in their order
+        await back(first)
+        story = await back(second)
+        assert "[loud]" in story["scenes"][0]["script"], story
+        assert "[low]" in story["scenes"][1]["script"], story
+
+        # What the user wrote since stays, if they want that
+        mine = "Mara: This is mine."
+        await browser.change(conversation, story["scenes"][1], script=mine)
+        story = await browser.story(conversation)
+        assert story["changes"][-1]["since"]["scenes"] == ["The Lamp"], story["changes"]
+        story = await back(second, code=409)
+        assert "[loud]" in story["scenes"][0]["script"], story
+        story = await back(second, since="keep")
+        assert "[amused]" in story["scenes"][0]["script"], story
+        assert story["scenes"][1]["script"] == mine, story
+        # What stayed isn't named as taken back
+        named = [s["title"] for s in story["changes"][-1]["scenes"]]
+        assert named == ["On the Stairs"], story["changes"][-1]
+        story = await back(second)
+        assert "[loud]" in story["scenes"][0]["script"], story
+        assert story["scenes"][1]["script"] == mine, story
+        story = await back(second)
+        story = await back(first)
+        assert story["scenes"][0]["script"] == ONE, story
+        assert story["scenes"][1]["script"] == mine, story
+        await browser.change(conversation, story["scenes"][1], script=TWO)
+        spoken_again = await browser.voiced(conversation)
+        assert statuses(spoken_again) == ["voiced"] * 2, spoken_again
+
+        # The list of scenes: what the user changed of a new scene goes only with all of it
+        await ask("Merge", calls("story_change", merge), ONE + "\n" + TWO)
+        story = await browser.story(conversation)
+        change = story["changes"][-1]
+        await browser.change(conversation, story["scenes"][0], script=mine)
+        story = await browser.story(conversation)
+        assert story["changes"][-1]["since"]["whole"], story["changes"][-1]
+        story = await back(change, code=409, since="keep")
+        assert story["scenes"][0]["script"] == mine, story
+        story = await back(change, since="take")
+        assert [s["script"] for s in story["scenes"]] == [ONE, TWO], story
+        story = await back(change)
+        assert [s["script"] for s in story["scenes"]] == [mine], story
+        assert same(await back(change), spoken_again)
+
+        # The builder itself: the list, a question, and back
+        await ask("Amused", edit(1, "[dry]", "[amused]"))
+        await browser.change(
+            conversation,
+            (await browser.story(conversation))["scenes"][0],
+            script=mine,
+        )
+        number = (await browser.story(conversation))["changes"][-1]["id"]
+        results, _ = await ask("Which?", calls("story_read", {}))
+        assert f"\n{number}. scene 1 (On the Stairs)\n" in results[-1], results[-1]
+        results, _ = await ask("Back", calls("story_change", {"back": number}))
+        assert 'All of it was changed since then: "On the Stairs"' in results[-1], (
+            results[-1]
+        )
+        results, _ = await ask(
+            "Mine too", calls("story_change", {"back": number, "since": "take"})
+        )
+        assert "Taken back: scene 1 (On the Stairs)." in results[-1], results[-1]
+        story = await browser.story(conversation)
+        assert [s["script"] for s in story["scenes"]] == [ONE, TWO], story
+        assert story["changes"][-1]["takenBack"], story["changes"][-1]
+        results, _ = await ask("No", calls("story_change", {"back": 987654}))
+        assert "There is no change 987654" in results[-1], results[-1]
+        assert "<story-update>" not in content_of(base.model.requests[0])
+
+        # Answered anew: the changes of the answer before belong to no answer any more
+        _, sent = await ask("Once more", edit(1, "[dry]", "[amused]"))
+        answered = int(re.search(r'"messageId": (\d+)', sent)[1])
+        story = await browser.story(conversation)
+        assert story["changes"][-1]["messageId"] == answered, story["changes"][-1]
+        await back(story["changes"][-1])
+        await ask("", edit(2, "[calm]", "[low]"), regenerateId=answered)
+        assert "<story-update>" not in str(base.model.requests[0]["messages"][-1])
+        story = await browser.story(conversation)
+        old, new = story["changes"][-2:]
+        assert (old["messageId"], new["messageId"]) == (None, answered), story[
+            "changes"
+        ]
+        assert new["scenes"][0]["title"] == "The Lamp", new
+        await ask("Fine")
+        assert "<story-update>" not in content_of(base.model.requests[0])
+
+        # Only the newest are kept, with their audio
+        from backend.services.story import versions
+
+        kept, versions.KEPT = versions.KEPT, 2
+        try:
+            for word in ("[a]", "[b]", "[c]"):
+                script = (await browser.story(conversation))["scenes"][0]["script"]
+                tag = re.search(r"\[\w+\]", script)[0]
+                await ask("Again", edit(1, tag, word))
+        finally:
+            versions.KEPT = kept
+        story = await browser.story(conversation)
+        assert len(story["changes"]) == 2, story["changes"]
+        await back(old, code=404)
+        assert (await browser.call("DELETE", f"/api/story/{conversation}")).is_success
+        assert files(conversation) == []
+
+
+async def test_versions_and_the_task():
+    """Going back while models write or new messages are added, and after a restart."""
+    async with Browser(ADMIN) as browser:
+        conversation, ids, before = await browser.written()
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        begun, go = asyncio.Event(), __import__("threading").Event()
+        loop = asyncio.get_running_loop()
+
+        def slow(body):
+            from backend.llm.tests.fake_openai_server import completion
+
+            loop.call_soon_threadsafe(begun.set)
+            go.wait(10)
+            return completion(TWO.replace("matches", "a torch"))
+
+        async def stopped_while_written() -> dict:
+            begun.clear()
+            go.clear()
+            rewrites(
+                calls("story_write", {"scenes": [2], "instruction": "A torch"}), slow
+            )
+            await said(browser, builder, "A torch")
+            answer = asyncio.create_task(
+                browser.call(
+                    "POST",
+                    "/api/message/stream-generate",
+                    json={"conversationId": builder, "modelId": writer()},
+                )
+            )
+            await asyncio.wait_for(begun.wait(), 10)
+            story = await browser.story(conversation)
+            assert story["changes"] == [], story["changes"]  # Not while it answers
+            response = await browser.call(
+                "POST",
+                f"/api/story/{conversation}/back",
+                json={"change": 1},
+            )
+            assert response.status_code == 409, response.text
+            await browser.call(
+                "POST", "/api/message/stop", json={"conversationId": builder}
+            )
+            await answer
+            [change] = (await browser.story(conversation))["changes"]
+            assert change["scenes"][0]["title"] == "The Lamp", change
+            return change
+
+        async def back(change: dict) -> dict:
+            return await browser.story(
+                conversation, "POST", "/back", json={"change": change["id"]}
+            )
+
+        # The writer is done after the answer: that is still the answer's change
+        change = await stopped_while_written()
+        go.set()
+        story = await browser.settled(conversation)
+        assert "torch" in story["scenes"][1]["script"], story
+        assert not story["changes"][0]["since"]["scenes"], story["changes"]
+        story = await back(change)
+        assert same(story, before), story
+        base.db.delete_story_version(change["id"])
+
+        # Back before the writer is done: what it writes isn't taken
+        change = await stopped_while_written()
+        story = await back(change)
+        assert statuses(story) == ["written"] * 2, story
+        go.set()
+        story = await browser.settled(conversation)
+        assert same(story, before), story
+
+        # The server went away in the middle of an answer: its change ends with the next look
+        from backend.services.story import runs, versions
+
+        number = versions.begin(conversation, 4711)
+        scene = story["scenes"][0]
+        await runs.edit_script(conversation, scene["id"], TWO, number)
+        story = await browser.story(conversation)
+        assert story["changes"][-1]["messageId"] == 4711, story["changes"]
+        story = await back(story["changes"][-1])
+        assert same(story, before), story
+
+        # New messages: the scenes, the notes and what is new go back, and can be added again
+        question(conversation, "*I light it.*")
+        answer(conversation, "**Mara:** Better.\n\n*The next morning they sail.*")
+        waiting = await browser.story(conversation)
+        assert waiting["newMessages"] == 2, waiting
+        two, three = TWO + "\nMara: Better.", "Narrator: The next morning, at sea."
+        rewrites(
+            "2.2 | 6.1 | The Lamp | The top room | The lamp burns again.\n"
+            "6.2 | 6.2 | At Sea | A boat, morning | They leave.",
+            NOTES + "\nArc: they leave.",
+            *told(two, three, first=2),
+        )
+        await browser.story(conversation, "POST", "/run", json={"what": "new_messages"})
+        added = await browser.settled(conversation)
+        change = added["changes"][-1]
+        assert change["messageId"] is None and change["notes"], change
+        assert [(s["title"], s["how"]) for s in change["scenes"]] == [
+            ("The Lamp", "changed"),
+            ("At Sea", "new"),
+        ], change
+        assert same(await back(change), waiting)
+        story = await back(change)
+        assert same(story, added) and len(story["scenes"]) == 3, story
+
+
+async def test_conflicts():
+    """Who changes a text says which one: nobody replaces what they haven't seen."""
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        first = story["scenes"][0]
+        path = f"/api/story/{conversation}/scene/{first['id']}"
+        mine = {"script": "Mara: Mine.", "base": first["scriptVersion"]}
+        response = await browser.call("PATCH", path, json=mine)
+        assert response.status_code == 200, response.text
+        late = {"script": "Mara: Too late.", "base": first["scriptVersion"]}
+        response = await browser.call("PATCH", path, json=late)
+        assert response.status_code == 409, response.text
+        story = await browser.story(conversation)
+        assert story["scenes"][0]["script"] == "Mara: Mine.", story
+        late["base"] = story["scenes"][0]["scriptVersion"]
+        response = await browser.call("PATCH", path, json=late)
+        assert response.status_code == 200, response.text
+
+        for notes, base_of, code in (
+            ("Tone: dry", story["notesVersion"], 200),
+            ("Tone: late", story["notesVersion"], 409),
+        ):
+            response = await browser.call(
+                "PATCH",
+                f"/api/story/{conversation}",
+                json={"notes": notes, "notesBase": base_of},
+            )
+            assert response.status_code == code, response.text
+        assert (await browser.story(conversation))["notes"] == "Tone: dry"
+
+        # While the voices are looked up, a part gets ready and another text is written
+        from backend.services.story import runs, voices
+
+        planned = voices.plan_scene
+        scene = base.db.get_story_scenes(conversation)[1]
+
+        async def meanwhile(change):
+            async def plan(*args):
+                result = await planned(*args)
+                if voices.plan_scene is plan:
+                    voices.plan_scene = planned
+                    change()
+                return result
+
+            voices.plan_scene = plan
+            try:
+                return await runs.edit_script(
+                    conversation, scene["id"], scene["script"] + "\nMara: Yes."
+                )
+            finally:
+                voices.plan_scene = planned
+
+        def other_text():
+            base.db.update_story_scene(conversation, scene["id"], script="Mara: No.")
+
+        def ready():
+            made = [{**scene["parts"][0], "status": "ready", "duration": 1.0}]
+            base.db.update_story_scene(conversation, scene["id"], parts=made)
+            voices.audio_path(conversation, made[0]["key"]).write_bytes(b"x")
+
+        assert not await meanwhile(other_text)
+        assert (await browser.story(conversation))["scenes"][1]["script"] == "Mara: No."
+        base.db.update_story_scene(conversation, scene["id"], script=scene["script"])
+        assert await meanwhile(ready)
+        story = await browser.story(conversation)
+        assert parts(story["scenes"][1]) == ["ready", "none"], story["scenes"][1]
+
+
+async def test_refused_for_good():
+    """A text the service refused isn't sent again, also when it was changed and comes back."""
+    async with Browser(ADMIN) as browser:
+        conversation, _, story = await browser.written()
+        first, second = story["scenes"]
+        base.speech.failures.append(REFUSED)
+        story = await browser.voiced(conversation, scenes=[first["id"]])
+        assert parts(story["scenes"][0]) == ["refused"], story
+        await browser.change(conversation, first, script="Mara: Something else.")
+        await browser.change(conversation, first, script="Mara: And another.")
+        base.speech.requests.clear()
+        # In its scene again, with another line, and in another scene
+        story = await browser.change(
+            conversation, first, script=ONE + "\nMara: And one more."
+        )
+        assert parts(story["scenes"][0]) == ["refused", "none"], story["scenes"][0]
+        story = await browser.change(
+            conversation, second, script="Mara: Before.\n" + ONE
+        )
+        assert parts(story["scenes"][1]) == ["none", "refused"], story["scenes"][1]
+        story = await browser.voiced(conversation)
+        assert [parts(s) for s in story["scenes"]] == [
+            ["refused", "ready"],
+            ["ready", "refused"],
+        ], story
+        assert "Only ninety?" not in str(base.speech.requests), base.speech.requests
+
+        # A line that comes before a part while it is spoken: the text follows the audio
+        script = lines(8)
+        await browser.change(
+            conversation, first, script="\n".join(script.split("\n")[:4])
+        )
+        await browser.voiced(conversation, scenes=[first["id"]])
+        story = await browser.change(conversation, first, script=script)
+        assert parts(story["scenes"][0]) == ["ready", "none"], story["scenes"][0]
+        base.speech.requests.clear()
+        base.speech.hold.clear()
+        await browser.story(
+            conversation,
+            "POST",
+            "/run",
+            json={"what": "voices", "scenes": [first["id"]]},
+        )
+        for _ in range(200):
+            if base.speech.requests:
+                break
+            await asyncio.sleep(0.02)
+        await browser.change(conversation, first, script="Narrator: New.\n" + script)
+        base.speech.hold.set()
+        story = await browser.settled(conversation)
+        scene = story["scenes"][0]
+        assert parts(scene) == ["none", "ready", "ready"], scene["parts"]
+        starts = [line["start"] is not None for line in scene["lines"]]
+        assert starts == [False] + [True] * 8, starts
+        starts = [line["start"] for line in scene["lines"][1:]]
+        assert starts == sorted(starts) and len(set(starts)) == 8, starts
 
 
 async def test_stop_restart_delete():
@@ -1269,6 +1741,7 @@ async def test_who():
             ("POST", "/run", {}),
             ("POST", "/stop", None),
             ("POST", "/builder", None),
+            ("POST", "/back", {"change": 1}),
             ("GET", "/credits", None),
             ("GET", f"/scene/{scene}/source", None),
             ("GET", f"/scene/{scene}/audio", None),
@@ -1313,6 +1786,10 @@ TESTS = [
     test_new_messages,
     test_builder,
     test_stop_in_the_chat,
+    test_versions,
+    test_versions_and_the_task,
+    test_conflicts,
+    test_refused_for_good,
     test_stop_restart_delete,
     test_who,
 ]
@@ -1327,6 +1804,7 @@ def main() -> int:
         default=f"{name}_story_test",
         help="Test database, created if needed (default: <POSTGRES_DB>_story_test)",
     )
+    parser.add_argument("only", nargs="*", help="Only the tests with these names")
     args = parser.parse_args()
     if "test" not in args.database:
         print(
@@ -1372,9 +1850,10 @@ def main() -> int:
     story_tools.POLL_SECONDS = 0.02
 
     failures = 0
+    tests = [t for t in TESTS if not args.only or t.__name__ in args.only]
     with FakeOpenAIServer() as fake:
         base.model = fake
-        for test in TESTS:
+        for test in tests:
             base.clean()
             service.upsert_provider(
                 ProviderBase(
@@ -1415,7 +1894,7 @@ def main() -> int:
                 base.speech.hold.set()
     base.clean()
     db.close_all()
-    print(f"\n{len(TESTS) - failures}/{len(TESTS)} passed")
+    print(f"\n{len(tests) - failures}/{len(tests)} passed")
     return 1 if failures else 0
 
 

@@ -1284,6 +1284,22 @@
     "rewrite": "Neu schreiben",
     "wish": "Was soll sich ändern?",
     "wishExample": "z. B. mehr Nervosität, weniger Smalltalk",
+    "changedMeanwhile": "Das wurde im selben Moment geändert, darum ist nichts passiert. Schau es dir an und versuch es noch einmal.",
+    "since": {
+      "title": "Seitdem geändert",
+      "what": "Das wurde danach noch einmal geändert: {{names}}.",
+      "ask": "Soll das bleiben, wie es jetzt ist, oder auch zurückgehen? Du kannst es wieder rückgängig machen.",
+      "all": "Mehr ist davon nicht übrig, also geht das mit zurück. Du kannst es danach wiederherstellen.",
+      "whole": "Seitdem kamen Szenen dazu, fielen weg oder wurden geändert. Darum kann nur die ganze Geschichte auf den Stand von damals zurück. Du kannst es wieder rückgängig machen.",
+      "keep": "So lassen",
+      "take": "Auch zurück",
+      "takeAll": "Ganze Geschichte zurück"
+    },
+    "newer": {
+      "scene": "Diese Szene wurde geändert, während du sie bearbeitet hast. Jetzt steht hier:",
+      "notes": "Die Notizen wurden geändert, während du sie bearbeitet hast. Jetzt steht hier:",
+      "saveMine": "Stattdessen meinen Text speichern"
+    },
     "builder": {
       "title": "Regie",
       "subtitle": "Kennt den Chat und die Geschichte. Sag, was sich ändern soll.",
@@ -1291,6 +1307,13 @@
       "placeholder": "Was soll sich ändern?",
       "askRefused": "Was hat der Sprachdienst in Szene {{number}}, „{{title}}“, abgelehnt?",
       "askNotWritten": "Szene {{number}}, „{{title}}“, wurde nicht geschrieben. Was können wir tun?",
+      "changed": "Geändert:",
+      "takenBack": "Zurückgenommen:",
+      "bringBack": "Wiederherstellen",
+      "new": "neu",
+      "gone": "entfernt",
+      "more": "{{count}} weitere",
+      "titleOf": "der Titel",
       "steps": {
         "read": "Geschichte lesen",
         "write": "Szenen schreiben",

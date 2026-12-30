@@ -440,7 +440,17 @@
 
   > div {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
+  }
+
+  // What they say now, below a draft that was made of older ones
+  > .story-newer {
+    max-height: 320px;
+    padding: 12px;
+    border: 1px solid var(--theme-border);
+    border-radius: 12px;
+    overflow-y: auto;
   }
 
   small {

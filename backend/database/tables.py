@@ -552,6 +552,68 @@ story_scenes = Table(
     # Its start and the end of the scene before were written without each other: which of them are
     # still to be fitted ("both", "end" of the one before, "start" of this one), NULL = they fit
     Column("seam", Text),
+    # Which change made it as it is: a story_versions.id, or another number of its sequence for a
+    # change by hand
+    Column("change", Integer),
+)
+
+# What an answer of the builder changed, to take it back (backend/services/story/versions.py)
+story_versions = Table(
+    "story_versions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("stories.conversation_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("message_id", BigInteger),  # The answer that shows it
+    Column("made_at", DateTime, server_default=func.now()),
+    Column("other", JSONB, nullable=False),  # The story to go to
+    Column("was", JSONB, nullable=False),  # Its marks
+    Column("left_as", JSONB),  # The marks of the story as this left it
+    Column("what", JSONB),
+    Column("files", JSONB, nullable=False),  # The parts whose audio `other` needs
+    Column("taken_back", Boolean, nullable=False, server_default="false"),
+    Column("untold", Boolean, nullable=False, server_default="false"),
+)
+
+# What the voice service made of a text (backend/services/story/voices.py)
+story_takes = Table(
+    "story_takes",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("stories.conversation_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("text_key", Text, nullable=False),
+    Column("lines", JSONB, nullable=False),
+    Column("characters", Integer, nullable=False),
+    Column("status", Text, nullable=False),  # refused
+    Column("made_at", DateTime, server_default=func.now()),
+)
+
+# What the builder is told with a message of the user (backend/services/story/versions.py)
+message_story_notes = Table(
+    "message_story_notes",
+    metadata,
+    Column(
+        "message_id",
+        BigInteger,
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "conversation_id",
+        Text,
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("note", Text, nullable=False),
 )
 
 # Skills (docs/skills.md): texts that tell an agent how to do one kind of work, written by admins,
