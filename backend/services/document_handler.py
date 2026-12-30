@@ -52,11 +52,13 @@ MAX_PDF_TEXT_CHARS = 500_000
 MAX_PDF_PAGES_BYTES = 32 * 1024 * 1024
 
 # The limits of the process a PDF is read in (process_pdf_safely())
-PDF_TIMEOUT_SECONDS = 60                # By the clock; then it is killed with all it started
-PDF_RENDER_SECONDS = 45                 # pdftoppm alone: the worker stops it itself and still has time for the text
-PDF_MEMORY_LIMIT = 512 * 1024 * 1024    # What it may allocate, and the pdftoppm it starts
-MAX_PDF_WORKERS = 2                     # Running at once; further PDFs wait their turn
-MAX_PDF_WAITING = 4                     # Waiting at most; a PDF beyond that is not processed
+PDF_TIMEOUT_SECONDS = 60  # By the clock; then it is killed with all it started
+PDF_RENDER_SECONDS = (
+    45  # pdftoppm alone: the worker stops it itself and still has time for the text
+)
+PDF_MEMORY_LIMIT = 512 * 1024 * 1024  # What it may allocate, and the pdftoppm it starts
+MAX_PDF_WORKERS = 2  # Running at once; further PDFs wait their turn
+MAX_PDF_WAITING = 4  # Waiting at most; a PDF beyond that is not processed
 
 # The directory the backend package is in: the worker is started as a module of it
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -67,9 +69,9 @@ _pdf_line = threading.BoundedSemaphore(MAX_PDF_WORKERS + MAX_PDF_WAITING)
 
 # Supported document MIME types
 SUPPORTED_DOCUMENT_TYPES = {
-    'application/pdf': 'pdf',
-    'text/plain': 'txt',
-    'text/markdown': 'md',
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    "text/markdown": "md",
 }
 
 
@@ -95,7 +97,9 @@ def _is_out_of_memory(error: Optional[BaseException]) -> bool:
     for _ in range(10):
         if error is None:
             break
-        if isinstance(error, MemoryError) or (isinstance(error, OSError) and error.errno == errno.ENOMEM):
+        if isinstance(error, MemoryError) or (
+            isinstance(error, OSError) and error.errno == errno.ENOMEM
+        ):
             return True
         error = error.__cause__ or error.__context__
     if resource is None:
@@ -133,9 +137,11 @@ def _extract_text(file_path: Path) -> Optional[str]:
                 continue
             part = f"--- Page {i + 1} ---\n{page_text}"
             if length + len(part) > MAX_PDF_TEXT_CHARS:
-                text_parts.append(part[:MAX_PDF_TEXT_CHARS - length])
-                note = (f"\n[Note: Document truncated. Showing the first {MAX_PDF_TEXT_CHARS} characters "
-                        f"of its text, up to page {i + 1} of {total}]")
+                text_parts.append(part[: MAX_PDF_TEXT_CHARS - length])
+                note = (
+                    f"\n[Note: Document truncated. Showing the first {MAX_PDF_TEXT_CHARS} characters "
+                    f"of its text, up to page {i + 1} of {total}]"
+                )
                 break
             text_parts.append(part)
             length += len(part)
@@ -195,22 +201,42 @@ def _render_pages(file_path: Path, output_dir: Path, file_id: str) -> list[Path]
     # pdftoppm names its files <root>-<page number>.png
     root = output_dir / f"{file_id}_render"
     rendered = f"{glob.escape(root.name)}-*.png"
-    command = ["pdftoppm", "-q", "-png", "-f", "1", "-l", str(MAX_PDF_PAGES),
-               "-scale-to", str(PDF_PAGE_EDGE), str(file_path), str(root)]
+    command = [
+        "pdftoppm",
+        "-q",
+        "-png",
+        "-f",
+        "1",
+        "-l",
+        str(MAX_PDF_PAGES),
+        "-scale-to",
+        str(PDF_PAGE_EDGE),
+        str(file_path),
+        str(root),
+    ]
     pages: list[Path] = []
     try:
         try:
             # No output is read: a PDF can make pdftoppm report errors without end
-            done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, timeout=PDF_RENDER_SECONDS)
+            done = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=PDF_RENDER_SECONDS,
+            )
         except FileNotFoundError:
             raise RuntimeError("pdftoppm is not installed (poppler-utils)")
         except subprocess.TimeoutExpired:
-            raise RuntimeError(f"pdftoppm took longer than {PDF_RENDER_SECONDS} seconds")
+            raise RuntimeError(
+                f"pdftoppm took longer than {PDF_RENDER_SECONDS} seconds"
+            )
         if done.returncode != 0:
             raise RuntimeError(f"pdftoppm failed ({_exit_reason(done.returncode)})")
         # Numbered from 1 without gaps, whatever pdftoppm wrote: get_pdf_page_paths() stops at a gap
-        by_page = sorted(output_dir.glob(rendered), key=lambda path: int(path.stem.rsplit("-", 1)[1]))
+        by_page = sorted(
+            output_dir.glob(rendered), key=lambda path: int(path.stem.rsplit("-", 1)[1])
+        )
         for number, path in enumerate(by_page, start=1):
             page = output_dir / f"{file_id}_page_{number}.png"
             path.replace(page)
@@ -245,7 +271,9 @@ def render_pdf_pages(file_path: Path, output_dir: Path, file_id: str) -> list[Pa
         return []
 
 
-def process_pdf(file_path: Path, file_id: str, output_dir: Optional[Path] = None) -> dict:
+def process_pdf(
+    file_path: Path, file_id: str, output_dir: Optional[Path] = None
+) -> dict:
     """
     Process a PDF file in this process: render pages as images and extract text.
 
@@ -267,12 +295,7 @@ def process_pdf(file_path: Path, file_id: str, output_dir: Optional[Path] = None
     output_dir = Path(output_dir) if output_dir else file_path.parent
     text_path = output_dir / f"{file_id}_text.txt"
     partial = text_path.with_name(f"{text_path.name}.part")
-    result = {
-        'text_path': None,
-        'page_paths': [],
-        'page_count': 0,
-        'error': None
-    }
+    result = {"text_path": None, "page_paths": [], "page_count": 0, "error": None}
     errors = []
 
     def failed(what: str, error: Exception) -> bool:
@@ -288,8 +311,8 @@ def process_pdf(file_path: Path, file_id: str, output_dir: Optional[Path] = None
         # pdftoppm and pdfminer never hold their memory at the same time
         out_of_memory = False
         try:
-            result['page_paths'] = _render_pages(file_path, output_dir, file_id)
-            result['page_count'] = len(result['page_paths'])
+            result["page_paths"] = _render_pages(file_path, output_dir, file_id)
+            result["page_count"] = len(result["page_paths"])
         except Exception as e:
             out_of_memory = failed("pages not rendered", e)
 
@@ -298,9 +321,9 @@ def process_pdf(file_path: Path, file_id: str, output_dir: Optional[Path] = None
                 text_content = _extract_text(file_path)
                 if text_content:
                     # Written under another name first: a reader never gets half a file
-                    partial.write_text(text_content, encoding='utf-8')
+                    partial.write_text(text_content, encoding="utf-8")
                     partial.replace(text_path)
-                    result['text_path'] = text_path
+                    result["text_path"] = text_path
                     logger.info(f"Saved extracted text to {text_path}")
             except Exception as e:
                 out_of_memory = failed("text not extracted", e)
@@ -312,19 +335,19 @@ def process_pdf(file_path: Path, file_id: str, output_dir: Optional[Path] = None
             gc.collect()
             raise MemoryError(f"out of memory in {file_path.name}")
     except BaseException:
-        for path in [*result['page_paths'], text_path]:
+        for path in [*result["page_paths"], text_path]:
             path.unlink(missing_ok=True)
         raise
     finally:
         partial.unlink(missing_ok=True)
 
-    result['error'] = "; ".join(errors) or None
+    result["error"] = "; ".join(errors) or None
     return result
 
 
 def _failed(error: str) -> dict:
     """The result of a PDF that was not processed."""
-    return {'text_path': None, 'page_paths': [], 'page_count': 0, 'error': error}
+    return {"text_path": None, "page_paths": [], "page_count": 0, "error": error}
 
 
 def _kill(process: subprocess.Popen) -> None:
@@ -338,19 +361,32 @@ def _kill(process: subprocess.Popen) -> None:
 
 # What the worker gets of the server's environment: where programs and libraries are, the
 # language of texts, the time zone. Everything else stays with the server
-_WORKER_ENVIRONMENT = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "PYTHONPATH",
-                       "LD_LIBRARY_PATH")
+_WORKER_ENVIRONMENT = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "PYTHONPATH",
+    "LD_LIBRARY_PATH",
+)
 
 
 def _worker_environment() -> dict:
     """The environment a PDF worker runs in: _WORKER_ENVIRONMENT, and no .env file is read."""
-    environment = {name: os.environ[name] for name in _WORKER_ENVIRONMENT if name in os.environ}
+    environment = {
+        name: os.environ[name] for name in _WORKER_ENVIRONMENT if name in os.environ
+    }
     # backend.config loads the project's .env (development); the worker is not to have it either
     environment["PYTHON_DOTENV_DISABLED"] = "1"
     return environment
 
 
-def _run_worker(file_path: Path, file_id: str, work_dir: Path, timeout: float, memory_limit: int) -> Optional[str]:
+def _run_worker(
+    file_path: Path, file_id: str, work_dir: Path, timeout: float, memory_limit: int
+) -> Optional[str]:
     """
     Run pdf_worker.py on a PDF and wait for it, at most `timeout` seconds.
 
@@ -359,13 +395,28 @@ def _run_worker(file_path: Path, file_id: str, work_dir: Path, timeout: float, m
     """
     # The CPU time is the worker's own limit for when nobody is left to stop it. Twice the
     # timeout: it never comes before the clock here
-    command = [sys.executable, "-m", "backend.services.pdf_worker", str(file_path), file_id, str(work_dir),
-               str(memory_limit), str(2 * math.ceil(timeout))]
+    command = [
+        sys.executable,
+        "-m",
+        "backend.services.pdf_worker",
+        str(file_path),
+        file_id,
+        str(work_dir),
+        str(memory_limit),
+        str(2 * math.ceil(timeout)),
+    ]
     # A session of its own makes the worker and the pdftoppm it starts one process group. Its
     # output goes nowhere: what it has to say is in its result file. It gets none of the server's
     # settings: the process that opens anybody's PDFs has no use for keys and passwords
-    process = subprocess.Popen(command, cwd=_PROJECT_ROOT, env=_worker_environment(), stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    process = subprocess.Popen(
+        command,
+        cwd=_PROJECT_ROOT,
+        env=_worker_environment(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
     try:
         code = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -395,7 +446,9 @@ def _take_outputs(work_dir: Path, output_dir: Path, file_id: str) -> dict:
         OSError, ValueError: The outputs can't be read or moved; none is left in output_dir.
     """
     with open(work_dir / RESULT_FILE, encoding="utf-8") as file:
-        error = json.loads(file.read(10_000))["error"]  # A few words; never read without an end
+        error = json.loads(file.read(10_000))[
+            "error"
+        ]  # A few words; never read without an end
     pages = []
     pages_bytes = 0
     for number in range(1, MAX_PDF_PAGES + 1):
@@ -405,8 +458,10 @@ def _take_outputs(work_dir: Path, output_dir: Path, file_id: str) -> dict:
         pages_bytes += (work_dir / name).stat().st_size
         if pages_bytes > MAX_PDF_PAGES_BYTES:
             # The rest goes with the work directory
-            logger.info(f"PDF {file_id}: its pages take more than {MAX_PDF_PAGES_BYTES} bytes, "
-                        f"keeping the first {len(pages)}")
+            logger.info(
+                f"PDF {file_id}: its pages take more than {MAX_PDF_PAGES_BYTES} bytes, "
+                f"keeping the first {len(pages)}"
+            )
             break
         pages.append(name)
     text = f"{file_id}_text.txt"
@@ -422,10 +477,10 @@ def _take_outputs(work_dir: Path, output_dir: Path, file_id: str) -> dict:
             path.unlink(missing_ok=True)
         raise
     return {
-        'text_path': output_dir / text if has_text else None,
-        'page_paths': [output_dir / name for name in pages],
-        'page_count': len(pages),
-        'error': None if error is None else str(error),
+        "text_path": output_dir / text if has_text else None,
+        "page_paths": [output_dir / name for name in pages],
+        "page_count": len(pages),
+        "error": None if error is None else str(error),
     }
 
 
@@ -434,8 +489,13 @@ def _is_output(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
-def process_pdf_safely(file_path: Path, file_id: str, *, timeout: Optional[float] = None,
-                       memory_limit: Optional[int] = None) -> dict:
+def process_pdf_safely(
+    file_path: Path,
+    file_id: str,
+    *,
+    timeout: Optional[float] = None,
+    memory_limit: Optional[int] = None,
+) -> dict:
     """
     Process a PDF from a user or a tool: like process_pdf(), but in a process of its own
     (pdf_worker.py), so a PDF that is made to take minutes or gigabytes can't take the server
@@ -460,7 +520,9 @@ def process_pdf_safely(file_path: Path, file_id: str, *, timeout: Optional[float
     timeout = PDF_TIMEOUT_SECONDS if timeout is None else timeout
     memory_limit = PDF_MEMORY_LIMIT if memory_limit is None else memory_limit
     if not _pdf_line.acquire(blocking=False):
-        logger.warning(f"PDF {file_id} not processed: {MAX_PDF_WAITING} PDFs are waiting already")
+        logger.warning(
+            f"PDF {file_id} not processed: {MAX_PDF_WAITING} PDFs are waiting already"
+        )
         return _failed("too many PDFs are being processed")
     work_dir = None
     try:
@@ -471,7 +533,13 @@ def process_pdf_safely(file_path: Path, file_id: str, *, timeout: Optional[float
             work_dir = output_dir / f"{file_id}_pdf_{secrets.token_hex(4)}"
             work_dir.mkdir()
             # The worker starts in another directory: it gets the paths in full
-            failure = _run_worker(Path(file_path).resolve(), file_id, work_dir.resolve(), timeout, memory_limit)
+            failure = _run_worker(
+                Path(file_path).resolve(),
+                file_id,
+                work_dir.resolve(),
+                timeout,
+                memory_limit,
+            )
             if failure:
                 logger.warning(f"PDF {file_id} not processed: {failure}")
                 return _failed(failure)
@@ -496,7 +564,7 @@ def read_text_file(file_path: Path) -> Optional[str]:
         File content or None if reading fails.
     """
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, "r", encoding="utf-8") as f:
             return f.read()
     except Exception as e:
         logger.error(f"Error reading text file {file_path}: {e}")
@@ -524,7 +592,7 @@ def get_extracted_text(file_id: str) -> Optional[str]:
 
     # Otherwise, look for the original file (TXT/MD)
     original_path = get_file_path(file_id)
-    if original_path and original_path.suffix.lower() in ['.txt', '.md']:
+    if original_path and original_path.suffix.lower() in [".txt", ".md"]:
         return read_text_file(original_path)
 
     return None
@@ -556,9 +624,7 @@ def get_pdf_page_paths(file_id: str) -> list[Path]:
 
 
 def prepare_document_for_llm(
-    file_id: str,
-    mime_type: str,
-    include_page_images: bool = True
+    file_id: str, mime_type: str, include_page_images: bool = True
 ) -> Optional[dict]:
     """
     Prepare document content for inclusion in LLM context.
@@ -575,23 +641,17 @@ def prepare_document_for_llm(
     if not doc_type:
         return None
 
-    result = {
-        'text': None,
-        'images': []
-    }
+    result = {"text": None, "images": []}
 
     # Get text content
     text_content = get_extracted_text(file_id)
     if text_content:
-        result['text'] = text_content
+        result["text"] = text_content
 
     # For PDFs, optionally include page images
-    if doc_type == 'pdf' and include_page_images:
+    if doc_type == "pdf" and include_page_images:
         page_paths = get_pdf_page_paths(file_id)
         for page_path in page_paths:
-            result['images'].append({
-                'path': str(page_path),
-                'mime_type': 'image/png'
-            })
+            result["images"].append({"path": str(page_path), "mime_type": "image/png"})
 
-    return result if result['text'] or result['images'] else None
+    return result if result["text"] or result["images"] else None

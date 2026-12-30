@@ -12,6 +12,7 @@ ANTHROPIC_BASE_URL, which could send one provider's key to another provider.
 get_client() reuses clients (and their connection pools) per provider account
 and event loop; create_client() always builds a new one.
 """
+
 import asyncio
 import logging
 from collections import OrderedDict
@@ -66,9 +67,13 @@ def create_anthropic_client(config: ModelConfig) -> AsyncAnthropic:
     credential profiles. Without a key (a proxy that needs none) a placeholder is sent.
     """
     if not config.api_key:
-        log.warning(f"No API key configured for {config.provider_name}; sending a placeholder")
+        log.warning(
+            f"No API key configured for {config.provider_name}; sending a placeholder"
+        )
     base_url = config.base_url or ANTHROPIC_DEFAULT_BASE_URL
-    log.debug(f"Creating Anthropic client for {config.provider_name}: base_url={base_url}")
+    log.debug(
+        f"Creating Anthropic client for {config.provider_name}: base_url={base_url}"
+    )
     return AsyncAnthropic(
         api_key=config.api_key or PLACEHOLDER_API_KEY,
         base_url=base_url,

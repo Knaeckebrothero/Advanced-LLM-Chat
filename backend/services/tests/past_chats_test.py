@@ -29,6 +29,7 @@ It creates the database <POSTGRES_DB>_chats_test if needed (or --database, whose
 
 Exit code 0 if every check passed.
 """
+
 import argparse
 import asyncio
 import logging
@@ -47,14 +48,24 @@ from sqlalchemy.exc import DBAPIError  # noqa: E402
 
 from backend import config  # noqa: E402
 from backend.database.db import Database, backfill_message_memory  # noqa: E402
-from backend.database.tables import conversation_summaries, conversations, messages, personas, users  # noqa: E402
+from backend.database.tables import (
+    conversation_summaries,
+    conversations,
+    messages,
+    personas,
+    users,
+)  # noqa: E402
 from backend.llm.prompts import memory_time_zone  # noqa: E402
 from backend.llm.tools import ToolInputError, ToolText, tools_for_groups  # noqa: E402
 from backend.services import knowledge_base, past_chats  # noqa: E402
 from backend.services.knowledge_base import Writer  # noqa: E402
 from backend.services.past_chats import ChatSearchError, Scope  # noqa: E402
 
-TEST_EMAILS = ("chats-test-1@example.com", "chats-test-2@example.com", "chats-test-guest@example.com")
+TEST_EMAILS = (
+    "chats-test-1@example.com",
+    "chats-test-2@example.com",
+    "chats-test-guest@example.com",
+)
 TEST_PERSONA_PREFIX = "Chat test agent"
 GUEST = 2  # Index of the guest in user_ids
 
@@ -69,37 +80,66 @@ def at(day: int, minute: int = 0, second: int = 0) -> int:
     return int(moment.timestamp() * 1000)
 
 
-def add_persona(name: str, tools, own_memory: bool = False, enabled: bool = True) -> int:
+def add_persona(
+    name: str, tools, own_memory: bool = False, enabled: bool = True
+) -> int:
     with db.connection() as conn:
-        return conn.execute(insert(personas).values(
-            name=f"{TEST_PERSONA_PREFIX} {name}", system_prompt="You help.", tools=tools, own_memory=own_memory,
-            enabled=enabled).returning(personas.c.id)).scalar_one()
+        return conn.execute(
+            insert(personas)
+            .values(
+                name=f"{TEST_PERSONA_PREFIX} {name}",
+                system_prompt="You help.",
+                tools=tools,
+                own_memory=own_memory,
+                enabled=enabled,
+            )
+            .returning(personas.c.id)
+        ).scalar_one()
 
 
 def add_conversation(user_index: int, persona_id, name: str = "Chat") -> str:
     _conversation_count[0] += 1
     conversation_id = f"chats-test-{_conversation_count[0]}"
     with db.connection() as conn:
-        conn.execute(insert(conversations).values(id=conversation_id, userId=user_ids[user_index], name=name,
-                                                  persona_id=persona_id))
+        conn.execute(
+            insert(conversations).values(
+                id=conversation_id,
+                userId=user_ids[user_index],
+                name=name,
+                persona_id=persona_id,
+            )
+        )
     return conversation_id
 
 
 def add_message(conversation_id: str, role: str, content: str, message_id: int) -> int:
     with db.connection() as conn:
-        conn.execute(insert(messages).values(id=message_id, conversationId=conversation_id, roleName=role,
-                                             content=content, time=message_id // 1000))
+        conn.execute(
+            insert(messages).values(
+                id=message_id,
+                conversationId=conversation_id,
+                roleName=role,
+                content=content,
+                time=message_id // 1000,
+            )
+        )
     return message_id
 
 
 def set_persona(conversation_id: str, persona_id) -> None:
     with db.connection() as conn:
-        conn.execute(update(conversations).where(conversations.c.id == conversation_id).values(persona_id=persona_id))
+        conn.execute(
+            update(conversations)
+            .where(conversations.c.id == conversation_id)
+            .values(persona_id=persona_id)
+        )
 
 
 def vault_of(message_id: int):
     with db.connection() as conn:
-        return conn.execute(select(messages.c.memory_vault).where(messages.c.id == message_id)).scalar_one()
+        return conn.execute(
+            select(messages.c.memory_vault).where(messages.c.id == message_id)
+        ).scalar_one()
 
 
 def scope(user_index: int = 0, vault: int = 0) -> Scope:
@@ -115,30 +155,46 @@ def refused(call, *args, **kwargs) -> str:
 
 
 def hit_lines(result: dict) -> list[str]:
-    return [hit["line"] for conversation in result["conversations"] for hit in conversation["hits"]]
+    return [
+        hit["line"]
+        for conversation in result["conversations"]
+        for hit in conversation["hits"]
+    ]
 
 
 def cleanup(conn) -> None:
     """Delete the test users with their conversations (and so their notes) and the test agents."""
     test_users = select(users.c.id).where(users.c.email.in_(TEST_EMAILS))
-    test_conversations = select(conversations.c.id).where(conversations.c.userId.in_(test_users))
-    conn.execute(delete(messages).where(messages.c.conversationId.in_(test_conversations)))
+    test_conversations = select(conversations.c.id).where(
+        conversations.c.userId.in_(test_users)
+    )
+    conn.execute(
+        delete(messages).where(messages.c.conversationId.in_(test_conversations))
+    )
     conn.execute(delete(conversations).where(conversations.c.userId.in_(test_users)))
     conn.execute(delete(users).where(users.c.email.in_(TEST_EMAILS)))
-    conn.execute(delete(personas).where(personas.c.name.startswith(TEST_PERSONA_PREFIX)))
+    conn.execute(
+        delete(personas).where(personas.c.name.startswith(TEST_PERSONA_PREFIX))
+    )
 
 
 def reset() -> None:
     with db.connection() as conn:
         cleanup(conn)
-        user_ids[:] = [conn.execute(insert(users).values(email=email, name="Chats test", is_guest=index == GUEST)
-                                    .returning(users.c.id)).scalar_one()
-                       for index, email in enumerate(TEST_EMAILS)]
+        user_ids[:] = [
+            conn.execute(
+                insert(users)
+                .values(email=email, name="Chats test", is_guest=index == GUEST)
+                .returning(users.c.id)
+            ).scalar_one()
+            for index, email in enumerate(TEST_EMAILS)
+        ]
 
 
 # =========================================================================
 # Which memory a message belongs to
 # =========================================================================
+
 
 async def test_memory_on_insert():
     shared = add_persona("shared", ["knowledge_base"])
@@ -152,10 +208,15 @@ async def test_memory_on_insert():
         "no agent": (None, None),
     }
     for day, (name, (persona_id, expected)) in enumerate(cases.items(), 1):
-        message_id = add_message(add_conversation(0, persona_id, name), "user", "hello", at(day))
+        message_id = add_message(
+            add_conversation(0, persona_id, name), "user", "hello", at(day)
+        )
         assert vault_of(message_id) == expected, (name, vault_of(message_id), expected)
     # A guest has no memory, even with such an agent
-    assert vault_of(add_message(add_conversation(GUEST, shared), "user", "hi", at(7))) is None
+    assert (
+        vault_of(add_message(add_conversation(GUEST, shared), "user", "hi", at(7)))
+        is None
+    )
 
     # The agent changed in the middle: each part keeps the memory of its time
     conversation = add_conversation(0, own, "Switched")
@@ -166,25 +227,38 @@ async def test_memory_on_insert():
     # Deleting the agent keeps what its chats belong to; editing a message doesn't move it
     with db.connection() as conn:
         conn.execute(delete(personas).where(personas.c.id == own))
-        conn.execute(update(messages).where(messages.c.id == first).values(content="Edited"))
+        conn.execute(
+            update(messages).where(messages.c.id == first).values(content="Edited")
+        )
     assert vault_of(first) == own
 
     # db.py's insert paths: a message, an agent's answer, one inserted between, an import
     conversation = add_conversation(0, shared, "Paths")
     db.create_message(at(9), conversation, "user", "created", at(9) // 1000)
-    db.create_agent_message(at(9, 1), conversation, "Assistant", at(9, 1) // 1000, "answer")
+    db.create_agent_message(
+        at(9, 1), conversation, "Assistant", at(9, 1) // 1000, "answer"
+    )
     inserted = db.insert_message_next_to(conversation, at(9), False, "user", "between")
     assert vault_of(at(9)) == vault_of(at(9, 1)) == vault_of(inserted["id"]) == 0
-    imported = db.import_conversation("chats-test-import", user_ids[0], "Imported", datetime(2024, 1, 1),
-                                      datetime(2024, 1, 1), [{"id": at(10), "roleName": "user", "content": "old"}])
+    imported = db.import_conversation(
+        "chats-test-import",
+        user_ids[0],
+        "Imported",
+        datetime(2024, 1, 1),
+        datetime(2024, 1, 1),
+        [{"id": at(10), "roleName": "user", "content": "old"}],
+    )
     assert imported and vault_of(at(10)) is None, "an import has no agent, so no memory"
 
 
 async def test_message_text():
     cases = [
         ("Plain text", "Plain text", []),
-        ('{"content": "With a file", "attachments": [{"name": "vet.pdf", "fileId": "file_1"}]}',
-         "With a file", ["vet.pdf"]),
+        (
+            '{"content": "With a file", "attachments": [{"name": "vet.pdf", "fileId": "file_1"}]}',
+            "With a file",
+            ["vet.pdf"],
+        ),
         ('{"content": null, "attachments": []}', "", []),
         ('{"other": 1}', '{"other": 1}', []),
         ("{ not json at all", "{ not json at all", []),
@@ -192,9 +266,14 @@ async def test_message_text():
     ]
     with db.connection() as conn:
         for content, expected, names in cases:
-            found = conn.execute(text("SELECT message_search_text(:content)"), {"content": content}).scalar_one()
+            found = conn.execute(
+                text("SELECT message_search_text(:content)"), {"content": content}
+            ).scalar_one()
             assert found == expected, (content, found)
-            assert past_chats.message_parts(content) == (expected, names), (content, past_chats.message_parts(content))
+            assert past_chats.message_parts(content) == (expected, names), (
+                content,
+                past_chats.message_parts(content),
+            )
     # Text that starts like JSON is stored fine, although the index reads it
     conversation = add_conversation(0, add_persona("json", ["knowledge_base"]))
     add_message(conversation, "user", "{ broken: json", at(1))
@@ -216,19 +295,42 @@ async def test_backfill_of_existing_messages():
     ids = {}
     for day, (case, conversation) in enumerate(conversations_by_case.items(), 1):
         ids[case] = add_message(conversation, "user", case, at(day))
-    knowledge_base.create_note(Writer(user_ids[0], vault=own_gone), "Own note", "Kept by the own agent.")
-    knowledge_base.create_note(Writer(user_ids[0], conversation_id=conversations_by_case[
-        "deleted, wrote to the shared vault"]), "Shared note", "Written from that chat.")
+    knowledge_base.create_note(
+        Writer(user_ids[0], vault=own_gone), "Own note", "Kept by the own agent."
+    )
+    knowledge_base.create_note(
+        Writer(
+            user_ids[0],
+            conversation_id=conversations_by_case["deleted, wrote to the shared vault"],
+        ),
+        "Shared note",
+        "Written from that chat.",
+    )
     kept = add_message(add_conversation(0, None), "user", "has one already", at(9))
     with db.connection() as conn:
-        conn.execute(delete(personas).where(personas.c.id.in_([own_gone, shared_gone, silent_gone])))
+        conn.execute(
+            delete(personas).where(
+                personas.c.id.in_([own_gone, shared_gone, silent_gone])
+            )
+        )
         # As before the column existed
-        conn.execute(update(messages).where(messages.c.id.in_(list(ids.values()))).values(memory_vault=None))
-        conn.execute(update(messages).where(messages.c.id == kept).values(memory_vault=77))
+        conn.execute(
+            update(messages)
+            .where(messages.c.id.in_(list(ids.values())))
+            .values(memory_vault=None)
+        )
+        conn.execute(
+            update(messages).where(messages.c.id == kept).values(memory_vault=77)
+        )
         filled = backfill_message_memory(conn)
     assert filled == 3, filled
-    expected = {"existing agent": 0, "deleted, with notes in its own vault": own_gone,
-                "deleted, wrote to the shared vault": 0, "deleted, no notes": None, "no agent": None}
+    expected = {
+        "existing agent": 0,
+        "deleted, with notes in its own vault": own_gone,
+        "deleted, wrote to the shared vault": 0,
+        "deleted, no notes": None,
+        "no agent": None,
+    }
     assert {case: vault_of(message_id) for case, message_id in ids.items()} == expected
     assert vault_of(kept) == 77, "a message with a memory keeps it"
 
@@ -241,28 +343,46 @@ async def test_review_claims_messages_without_memory():
     second = add_message(conversation, "Assistant", "Old answer", at(1, 1))
     third = add_message(conversation, "user", "Later", at(1, 2))
     with db.connection() as conn:
-        conn.execute(update(messages).where(messages.c.id == first).values(memory_vault=own))  # Already in a memory
-        before = conn.execute(select(messages.c.updated_at).where(messages.c.id == second)).scalar_one()
+        conn.execute(
+            update(messages).where(messages.c.id == first).values(memory_vault=own)
+        )  # Already in a memory
+        before = conn.execute(
+            select(messages.c.updated_at).where(messages.c.id == second)
+        ).scalar_one()
     set_persona(conversation, shared)
     # A failed review claims nothing
     db.set_memory_review(conversation, reviewed_until=second, failed=True, vault=0)
     assert vault_of(second) is None
     db.set_memory_review(conversation, reviewed_until=second, vault=0)
-    assert (vault_of(first), vault_of(second), vault_of(third)) == (own, 0, None), "only up to the mark, only without one"
+    assert (vault_of(first), vault_of(second), vault_of(third)) == (own, 0, None), (
+        "only up to the mark, only without one"
+    )
     with db.connection() as conn:
-        after = conn.execute(select(messages.c.updated_at).where(messages.c.id == second)).scalar_one()
+        after = conn.execute(
+            select(messages.c.updated_at).where(messages.c.id == second)
+        ).scalar_one()
     assert after == before, "joining a memory is not a change of the message"
 
     # The whole way: an imported chat gets an agent with the knowledge base, then "Save to memory"
     from backend.catalog import resolver
-    from backend.llm.tests.fake_openai_server import FakeOpenAIServer, chunk, usage_chunk
+    from backend.llm.tests.fake_openai_server import (
+        FakeOpenAIServer,
+        chunk,
+        usage_chunk,
+    )
     from backend.llm.tests.test_openai_loop import make_config
     from backend.services import memory_review
 
     imported = add_conversation(0, None, "Imported 2023")
-    old = [add_message(imported, role, words, at(2, minute))
-           for minute, (role, words) in enumerate([("user", "My grandmother's recipe for Apfelstrudel"),
-                                                   ("Assistant", "Here is how she might have made it")])]
+    old = [
+        add_message(imported, role, words, at(2, minute))
+        for minute, (role, words) in enumerate(
+            [
+                ("user", "My grandmother's recipe for Apfelstrudel"),
+                ("Assistant", "Here is how she might have made it"),
+            ]
+        )
+    ]
     assert all(vault_of(message_id) is None for message_id in old)
     assert past_chats.search(scope(), "apfelstrudel")["lines"] == 0
     set_persona(imported, shared)
@@ -270,11 +390,21 @@ async def test_review_claims_messages_without_memory():
     memory_review.db = resolver.db = db
     try:
         with FakeOpenAIServer() as server:
-            memory_review.resolve_memory_model = lambda user, conv: make_config(server.base_url, reasoning="never")
-            server.script(lambda body: [chunk(content="Nothing new to save"), chunk(finish_reason="stop"),
-                                        usage_chunk(10, 3)])
+            memory_review.resolve_memory_model = lambda user, conv: make_config(
+                server.base_url, reasoning="never"
+            )
+            server.script(
+                lambda body: [
+                    chunk(content="Nothing new to save"),
+                    chunk(finish_reason="stop"),
+                    usage_chunk(10, 3),
+                ]
+            )
             result = await memory_review.review_conversation(imported)
-            assert result.status == "done" and not server.errors, (result, server.errors)
+            assert result.status == "done" and not server.errors, (
+                result,
+                server.errors,
+            )
     finally:
         memory_review.db, memory_review.resolve_memory_model, resolver.db = saved
     assert all(vault_of(message_id) == 0 for message_id in old)
@@ -285,22 +415,44 @@ async def test_review_claims_messages_without_memory():
 # Search
 # =========================================================================
 
+
 def chats_for_search() -> dict:
     """A user's chats in the shared memory, one in an agent's own, one of another user."""
     shared = add_persona("search", ["knowledge_base"])
     own = add_persona("diary", ["knowledge_base"], own_memory=True)
     trip = add_conversation(0, shared, "Lisbon trip")
-    add_message(trip, "user", "We plan a trip to Lisbon in May.\n\nMy mother wants to come along.", at(3))
-    add_message(trip, "Assistant", "Lissabon im Mai ist schön.\nThe category of hotels matters.\nA cat café too?", at(3, 1))
+    add_message(
+        trip,
+        "user",
+        "We plan a trip to Lisbon in May.\n\nMy mother wants to come along.",
+        at(3),
+    )
+    add_message(
+        trip,
+        "Assistant",
+        "Lissabon im Mai ist schön.\nThe category of hotels matters.\nA cat café too?",
+        at(3, 1),
+    )
     add_message(trip, "system", "Always mention Lisbon.", at(3, 2))
-    add_message(trip, "user", '{"content": "Here is the plan", "attachments": [{"name": "lisbon-plan.pdf"}]}',
-                at(3, 3))
+    add_message(
+        trip,
+        "user",
+        '{"content": "Here is the plan", "attachments": [{"name": "lisbon-plan.pdf"}]}',
+        at(3, 3),
+    )
     family = add_conversation(0, shared, "Family")
-    add_message(family, "user", "Meine Mutter hat Geburtstag.\nfirst line\nTODO: buy flowers", at(10))
+    add_message(
+        family,
+        "user",
+        "Meine Mutter hat Geburtstag.\nfirst line\nTODO: buy flowers",
+        at(10),
+    )
     add_message(family, "Assistant", "Wie alt wird deine MUTTER?", at(10, 1))
     diary = add_conversation(0, own, "Diary")
     add_message(diary, "user", "Private: my mother and I argued.", at(12))
-    other = add_conversation(1, add_persona("other user's", ["knowledge_base"]), "Not yours")
+    other = add_conversation(
+        1, add_persona("other user's", ["knowledge_base"]), "Not yours"
+    )
     add_message(other, "user", "Another user's mother.", at(12, 1))
     return {"trip": trip, "family": family, "diary": diary, "own": own}
 
@@ -308,34 +460,56 @@ def chats_for_search() -> dict:
 async def test_search_matches():
     chats = chats_for_search()
     found = past_chats.search(scope(), r"\bmother\b|mutter|mama")
-    assert hit_lines(found) == ["Wie alt wird deine MUTTER?", "Meine Mutter hat Geburtstag.",
-                                "My mother wants to come along."], hit_lines(found)
-    assert [c["title"] for c in found["conversations"]] == ["Family", "Lisbon trip"], "newest hit first"
+    assert hit_lines(found) == [
+        "Wie alt wird deine MUTTER?",
+        "Meine Mutter hat Geburtstag.",
+        "My mother wants to come along.",
+    ], hit_lines(found)
+    assert [c["title"] for c in found["conversations"]] == ["Family", "Lisbon trip"], (
+        "newest hit first"
+    )
     assert (found["messages"], found["matching_conversations"]) == (3, 2), found
     family = found["conversations"][0]
-    assert (family["agent"], family["message_count"], family["id"]) == (f"{TEST_PERSONA_PREFIX} search", 2,
-                                                                        chats["family"])
+    assert (family["agent"], family["message_count"], family["id"]) == (
+        f"{TEST_PERSONA_PREFIX} search",
+        2,
+        chats["family"],
+    )
     assert [hit["role"] for hit in family["hits"]] == ["assistant", "user"]
     # A part of a word, any case; \b is a word boundary (Postgres's \y)
-    assert hit_lines(past_chats.search(scope(), "lisbo")) == ["We plan a trip to Lisbon in May."]
+    assert hit_lines(past_chats.search(scope(), "lisbo")) == [
+        "We plan a trip to Lisbon in May."
+    ]
     assert hit_lines(past_chats.search(scope(), r"\bcat\b")) == ["A cat café too?"]
-    assert len(hit_lines(past_chats.search(scope(), "cat"))) == 2, "a part of a word finds category too"
-    assert hit_lines(past_chats.search(scope(), "lissabon|LISBON")) == ["Lissabon im Mai ist schön.",
-                                                                         "We plan a trip to Lisbon in May."]
-    assert hit_lines(past_chats.search(scope(), "SCHÖN")) == ["Lissabon im Mai ist schön."], "umlauts in any case"
+    assert len(hit_lines(past_chats.search(scope(), "cat"))) == 2, (
+        "a part of a word finds category too"
+    )
+    assert hit_lines(past_chats.search(scope(), "lissabon|LISBON")) == [
+        "Lissabon im Mai ist schön.",
+        "We plan a trip to Lisbon in May.",
+    ]
+    assert hit_lines(past_chats.search(scope(), "SCHÖN")) == [
+        "Lissabon im Mai ist schön."
+    ], "umlauts in any case"
     # ^ and $ per line, also on a later line of a message
     assert hit_lines(past_chats.search(scope(), "^todo")) == ["TODO: buy flowers"]
     assert hit_lines(past_chats.search(scope(), "line$")) == ["first line"]
     # Literal text: dots and pluses are themselves
     add_message(chats["family"], "user", "I code in C++ and a.b.", at(11))
     add_message(chats["family"], "user", "Not axb.", at(11, 1))
-    assert hit_lines(past_chats.search(scope(), "C++", literal=True)) == ["I code in C++ and a.b."]
+    assert hit_lines(past_chats.search(scope(), "C++", literal=True)) == [
+        "I code in C++ and a.b."
+    ]
     assert past_chats.search(scope(), "a.b", literal=True)["messages"] == 1
-    assert past_chats.search(scope(), "a.b")["messages"] == 2, "as a regular expression . is any character"
+    assert past_chats.search(scope(), "a.b")["messages"] == 2, (
+        "as a regular expression . is any character"
+    )
     # System messages and attachment names are not searched; the text of a message with attachments is
     assert past_chats.search(scope(), "always mention")["lines"] == 0
     assert past_chats.search(scope(), "lisbon-plan|fileId")["lines"] == 0
-    assert hit_lines(past_chats.search(scope(), "here is the plan")) == ["Here is the plan"]
+    assert hit_lines(past_chats.search(scope(), "here is the plan")) == [
+        "Here is the plan"
+    ]
 
 
 async def test_search_lines_and_limits():
@@ -344,24 +518,46 @@ async def test_search_lines_and_limits():
     long_line = "word " * 200 + "NEEDLE in the middle " + "word " * 200
     add_message(conversation, "Assistant", f"Intro\n\n\n{long_line}\n\nOutro", at(20))
     hit = past_chats.search(scope(), "needle")["conversations"][0]["hits"][0]
-    assert hit["before"] == "Intro" and hit["after"] == "Outro", "blank lines are skipped"
-    assert "NEEDLE" in hit["line"] and hit["line"].startswith("…") and hit["line"].endswith("…"), hit["line"]
+    assert hit["before"] == "Intro" and hit["after"] == "Outro", (
+        "blank lines are skipped"
+    )
+    assert (
+        "NEEDLE" in hit["line"]
+        and hit["line"].startswith("…")
+        and hit["line"].endswith("…")
+    ), hit["line"]
     assert len(hit["line"]) <= past_chats.LINE_CHARS + 2, len(hit["line"])
     first = past_chats.search(scope(), "we plan")["conversations"][0]["hits"][0]
-    assert first["before"] is None and first["after"] == "My mother wants to come along."
+    assert (
+        first["before"] is None and first["after"] == "My mother wants to come along."
+    )
     # More matches than lines shown: the count says how many in all
     limited = past_chats.search(scope(), "mother|mutter|lisbon|lissabon", limit=2)
-    assert limited["lines"] == 2 and limited["messages"] == 4 and limited["matching_conversations"] == 2, limited
+    assert (
+        limited["lines"] == 2
+        and limited["messages"] == 4
+        and limited["matching_conversations"] == 2
+    ), limited
     # Refused
-    assert "not a valid regular expression" in refused(past_chats.search, scope(), "(unclosed")
+    assert "not a valid regular expression" in refused(
+        past_chats.search, scope(), "(unclosed"
+    )
     assert "longer than 256" in refused(past_chats.search, scope(), "x" * 257)
     assert "Give a pattern" in refused(past_chats.search, scope(), "  ")
-    assert "must be a date" in refused(past_chats.search, scope(), "x", after="last week")
-    assert "earlier than before" in refused(past_chats.search, scope(), "x", after="2026-10-05", before="2026-10-04")
+    assert "must be a date" in refused(
+        past_chats.search, scope(), "x", after="last week"
+    )
+    assert "earlier than before" in refused(
+        past_chats.search, scope(), "x", after="2026-10-05", before="2026-10-04"
+    )
     # A search that takes too long is refused with advice (the timeout itself is Postgres's)
-    timeout = DBAPIError("SELECT", {}, type("QueryCanceled", (Exception,), {"pgcode": "57014"})())
+    timeout = DBAPIError(
+        "SELECT", {}, type("QueryCanceled", (Exception,), {"pgcode": "57014"})()
+    )
     assert "took too long" in str(past_chats._search_failed(timeout))
-    assert past_chats._search_failed(DBAPIError("SELECT", {}, Exception("other"))) is None
+    assert (
+        past_chats._search_failed(DBAPIError("SELECT", {}, Exception("other"))) is None
+    )
 
 
 async def test_search_scope_and_period():
@@ -369,31 +565,63 @@ async def test_search_scope_and_period():
     # The agent's own memory: only its own chats; the shared memory doesn't see them; another user sees nothing
     own = past_chats.search(scope(vault=chats["own"]), "mother")
     assert hit_lines(own) == ["Private: my mother and I argued."], own
-    assert "Private" not in " ".join(hit_lines(past_chats.search(scope(), "mother|private")))
-    assert hit_lines(past_chats.search(scope(1), "mother")) == ["Another user's mother."]
+    assert "Private" not in " ".join(
+        hit_lines(past_chats.search(scope(), "mother|private"))
+    )
+    assert hit_lines(past_chats.search(scope(1), "mother")) == [
+        "Another user's mother."
+    ]
     assert past_chats.search(scope(1, chats["own"]), "mother")["lines"] == 0
     # A message without memory is found by nobody
-    add_message(add_conversation(0, None, "No agent"), "user", "My mother, without memory", at(13))
-    assert "My mother, without memory" not in hit_lines(past_chats.search(scope(), "mother"))
+    add_message(
+        add_conversation(0, None, "No agent"),
+        "user",
+        "My mother, without memory",
+        at(13),
+    )
+    assert "My mother, without memory" not in hit_lines(
+        past_chats.search(scope(), "mother")
+    )
     # The period: after from a date on, before until before it
-    assert [c["title"] for c in past_chats.search(scope(), "mother|mutter", after="2026-10-04")["conversations"]] \
-        == ["Family"]
-    assert [c["title"] for c in past_chats.search(scope(), "mother|mutter", before="2026-10-10")["conversations"]] \
-        == ["Lisbon trip"]
-    assert past_chats.search(scope(), "mother|mutter", after="2026-10-10T12:00:30", before="2026-10-11")["lines"] == 1
+    assert [
+        c["title"]
+        for c in past_chats.search(scope(), "mother|mutter", after="2026-10-04")[
+            "conversations"
+        ]
+    ] == ["Family"]
+    assert [
+        c["title"]
+        for c in past_chats.search(scope(), "mother|mutter", before="2026-10-10")[
+            "conversations"
+        ]
+    ] == ["Lisbon trip"]
+    assert (
+        past_chats.search(
+            scope(), "mother|mutter", after="2026-10-10T12:00:30", before="2026-10-11"
+        )["lines"]
+        == 1
+    )
     # A deleted conversation is gone
     db.delete_conversation(chats["trip"], user_ids[0])
-    assert "Lisbon trip" not in [c["title"] for c in past_chats.search(scope(), "mother|mutter")["conversations"]]
+    assert "Lisbon trip" not in [
+        c["title"] for c in past_chats.search(scope(), "mother|mutter")["conversations"]
+    ]
 
 
 async def test_search_uses_the_trigram_index():
     with db.connection() as conn:
-        assert conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")).first(), \
-            "prepare_database() creates pg_trgm"
+        assert conn.execute(
+            text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+        ).first(), "prepare_database() creates pg_trgm"
         conn.execute(text("SET LOCAL enable_seqscan = off"))
-        plan = "\n".join(conn.execute(text(
-            "EXPLAIN SELECT m.id FROM messages m WHERE message_search_text(m.content) ~* :regex"),
-            {"regex": "(?n)" + past_chats.postgres_regex(r"\bmother\b|mutter")}).scalars())
+        plan = "\n".join(
+            conn.execute(
+                text(
+                    "EXPLAIN SELECT m.id FROM messages m WHERE message_search_text(m.content) ~* :regex"
+                ),
+                {"regex": "(?n)" + past_chats.postgres_regex(r"\bmother\b|mutter")},
+            ).scalars()
+        )
     assert "idx_messages_search_trgm" in plan, plan
 
 
@@ -401,26 +629,56 @@ async def test_search_uses_the_trigram_index():
 # List and read
 # =========================================================================
 
+
 async def test_list():
     chats = chats_for_search()
     listed = past_chats.list_chats(scope())
-    assert listed["total"] == 2 and [c["title"] for c in listed["conversations"]] == ["Family", "Lisbon trip"]
+    assert listed["total"] == 2 and [c["title"] for c in listed["conversations"]] == [
+        "Family",
+        "Lisbon trip",
+    ]
     family, trip = listed["conversations"]
-    assert family["opening"] == "Meine Mutter hat Geburtstag. first line TODO: buy flowers", family
-    assert (trip["message_count"], trip["first"], trip["last"]) == (4, at(3), at(3, 3)), trip
-    assert [c["title"] for c in past_chats.list_chats(scope(), after="2026-10-05")["conversations"]] == ["Family"]
+    assert (
+        family["opening"] == "Meine Mutter hat Geburtstag. first line TODO: buy flowers"
+    ), family
+    assert (trip["message_count"], trip["first"], trip["last"]) == (
+        4,
+        at(3),
+        at(3, 3),
+    ), trip
+    assert [
+        c["title"]
+        for c in past_chats.list_chats(scope(), after="2026-10-05")["conversations"]
+    ] == ["Family"]
     assert past_chats.list_chats(scope(), before="2026-10-01")["total"] == 0
-    assert [c["title"] for c in past_chats.list_chats(scope(), limit=1)["conversations"]] == ["Family"]
-    assert [c["title"] for c in past_chats.list_chats(scope(vault=chats["own"]))["conversations"]] == ["Diary"]
+    assert [
+        c["title"] for c in past_chats.list_chats(scope(), limit=1)["conversations"]
+    ] == ["Family"]
+    assert [
+        c["title"]
+        for c in past_chats.list_chats(scope(vault=chats["own"]))["conversations"]
+    ] == ["Diary"]
     # The summary of the earlier part instead of the opening, if the memory has every message it covers
     with db.connection() as conn:
-        conn.execute(insert(conversation_summaries).values(conversation_id=chats["trip"], covers_until=at(3, 1),
-                                                           message_count=2, content="Planning Lisbon with mother.",
-                                                           created_at=0))
+        conn.execute(
+            insert(conversation_summaries).values(
+                conversation_id=chats["trip"],
+                covers_until=at(3, 1),
+                message_count=2,
+                content="Planning Lisbon with mother.",
+                created_at=0,
+            )
+        )
     trip = past_chats.list_chats(scope())["conversations"][1]
-    assert trip.get("summary") == "Planning Lisbon with mother." and "opening" not in trip, trip
+    assert (
+        trip.get("summary") == "Planning Lisbon with mother." and "opening" not in trip
+    ), trip
     with db.connection() as conn:
-        conn.execute(update(messages).where(messages.c.id == at(3)).values(memory_vault=chats["own"]))
+        conn.execute(
+            update(messages)
+            .where(messages.c.id == at(3))
+            .values(memory_vault=chats["own"])
+        )
     trip = past_chats.list_chats(scope())["conversations"][1]
     assert "summary" not in trip and trip["opening"] == "Here is the plan", trip
 
@@ -428,59 +686,138 @@ async def test_list():
 async def test_read():
     persona_id = add_persona("reader", ["knowledge_base"])
     conversation = add_conversation(0, persona_id, "Long talk")
-    ids = [add_message(conversation, "user" if n % 2 == 0 else "Assistant", f"Message number {n}", at(5, n))
-           for n in range(40)]
+    ids = [
+        add_message(
+            conversation,
+            "user" if n % 2 == 0 else "Assistant",
+            f"Message number {n}",
+            at(5, n),
+        )
+        for n in range(40)
+    ]
     start = past_chats.read_chat(scope(), conversation)
-    assert [m["text"] for m in start["messages"]] == [f"Message number {n}" for n in range(11)]
-    assert (start["position"], start["earlier"], start["later"], start["messages"][0]["role"]) == (1, 0, 29, "user")
+    assert [m["text"] for m in start["messages"]] == [
+        f"Message number {n}" for n in range(11)
+    ]
+    assert (
+        start["position"],
+        start["earlier"],
+        start["later"],
+        start["messages"][0]["role"],
+    ) == (1, 0, 29, "user")
     around = past_chats.read_chat(scope(), conversation, message=ids[20])
-    assert [m["id"] for m in around["messages"]] == ids[17:29] and (around["earlier"], around["later"]) == (17, 11)
+    assert [m["id"] for m in around["messages"]] == ids[17:29] and (
+        around["earlier"],
+        around["later"],
+    ) == (17, 11)
     # At most 30 messages per call
-    wide = past_chats.read_chat(scope(), conversation, message=ids[20], messages_before=25, messages_after=25)
-    assert len(wide["messages"]) == 30 and wide["messages"][0]["id"] == ids[0], len(wide["messages"])
+    wide = past_chats.read_chat(
+        scope(), conversation, message=ids[20], messages_before=25, messages_after=25
+    )
+    assert len(wide["messages"]) == 30 and wide["messages"][0]["id"] == ids[0], len(
+        wide["messages"]
+    )
     # Long messages are cut, alone at more length; the budget ends a call early
     long_text = "x" * 20_000
     with db.connection() as conn:
-        conn.execute(update(messages).where(messages.c.id.in_(ids[21:26])).values(content=long_text))
-        conn.execute(update(messages).where(messages.c.id == ids[22]).values(
-            content='{"content": "' + "y" * 5000 + '", "attachments": [{"name": "photo.jpg"}]}'))
-    cut = past_chats.read_chat(scope(), conversation, message=ids[21], messages_before=0, messages_after=8)
-    assert cut["messages"][0]["cut"] and len(cut["messages"][0]["text"]) == past_chats.READ_MESSAGE_CHARS
-    assert cut["messages"][1]["attachments"] == ["photo.jpg"] and cut["messages"][1]["length"] == 5000
-    assert len(cut["messages"]) == 5 and cut["later"] == 40 - 21 - 5, "the 15,000 characters are spent"
-    alone = past_chats.read_chat(scope(), conversation, message=ids[21], messages_before=0, messages_after=0)
-    assert len(alone["messages"]) == 1 and len(alone["messages"][0]["text"]) == past_chats.READ_MAX_CHARS
+        conn.execute(
+            update(messages)
+            .where(messages.c.id.in_(ids[21:26]))
+            .values(content=long_text)
+        )
+        conn.execute(
+            update(messages)
+            .where(messages.c.id == ids[22])
+            .values(
+                content='{"content": "'
+                + "y" * 5000
+                + '", "attachments": [{"name": "photo.jpg"}]}'
+            )
+        )
+    cut = past_chats.read_chat(
+        scope(), conversation, message=ids[21], messages_before=0, messages_after=8
+    )
+    assert (
+        cut["messages"][0]["cut"]
+        and len(cut["messages"][0]["text"]) == past_chats.READ_MESSAGE_CHARS
+    )
+    assert (
+        cut["messages"][1]["attachments"] == ["photo.jpg"]
+        and cut["messages"][1]["length"] == 5000
+    )
+    assert len(cut["messages"]) == 5 and cut["later"] == 40 - 21 - 5, (
+        "the 15,000 characters are spent"
+    )
+    alone = past_chats.read_chat(
+        scope(), conversation, message=ids[21], messages_before=0, messages_after=0
+    )
+    assert (
+        len(alone["messages"]) == 1
+        and len(alone["messages"][0]["text"]) == past_chats.READ_MAX_CHARS
+    )
     # Unknown, of another user or another memory: the same answer
-    for other_scope, conversation_id in ((scope(), "nope"), (scope(1), conversation), (scope(vault=persona_id),
-                                                                                         conversation)):
-        assert "No conversation" in refused(past_chats.read_chat, other_scope, conversation_id)
-    assert "has no message 5" in refused(past_chats.read_chat, scope(), conversation, message=5)
+    for other_scope, conversation_id in (
+        (scope(), "nope"),
+        (scope(1), conversation),
+        (scope(vault=persona_id), conversation),
+    ):
+        assert "No conversation" in refused(
+            past_chats.read_chat, other_scope, conversation_id
+        )
+    assert "has no message 5" in refused(
+        past_chats.read_chat, scope(), conversation, message=5
+    )
     # A conversation of two memories: each sees its own part
     with db.connection() as conn:
-        conn.execute(update(messages).where(messages.c.id.in_(ids[:10])).values(memory_vault=persona_id))
+        conn.execute(
+            update(messages)
+            .where(messages.c.id.in_(ids[:10]))
+            .values(memory_vault=persona_id)
+        )
     shared_part = past_chats.read_chat(scope(), conversation)
-    assert shared_part["messages"][0]["id"] == ids[10] and shared_part["message_count"] == 30, shared_part
+    assert (
+        shared_part["messages"][0]["id"] == ids[10]
+        and shared_part["message_count"] == 30
+    ), shared_part
     own_part = past_chats.read_chat(scope(vault=persona_id), conversation)
-    assert [m["id"] for m in own_part["messages"]] == ids[:10] and own_part["later"] == 0, own_part
+    assert [m["id"] for m in own_part["messages"]] == ids[:10] and own_part[
+        "later"
+    ] == 0, own_part
 
 
 # =========================================================================
 # The tools as the model calls them
 # =========================================================================
 
+
 async def test_tools():
     chats = chats_for_search()
-    registry = tools_for_groups(["knowledge_base", "past_chats"], user_id=user_ids[0], vault=0)
-    found = await registry.call("chat_search", {"pattern": r"\bmother\b|mutter", "max_matches": "2"})
-    assert found.startswith("2 matching line(s); 3 message(s) in 2 conversation(s) match in all"), found
-    assert f'Conversation {chats["family"]}: "Family" with {TEST_PERSONA_PREFIX} search, 2026-10-10 12:00 to ' \
-           f'12:01, 2 message(s)' in found, found
-    assert f"- message {at(10, 1)} (assistant, 2026-10-10 12:01):\n  > Wie alt wird deine MUTTER?" in found, found
+    registry = tools_for_groups(
+        ["knowledge_base", "past_chats"], user_id=user_ids[0], vault=0
+    )
+    found = await registry.call(
+        "chat_search", {"pattern": r"\bmother\b|mutter", "max_matches": "2"}
+    )
+    assert found.startswith(
+        "2 matching line(s); 3 message(s) in 2 conversation(s) match in all"
+    ), found
+    assert (
+        f'Conversation {chats["family"]}: "Family" with {TEST_PERSONA_PREFIX} search, 2026-10-10 12:00 to '
+        f"12:01, 2 message(s)" in found
+    ), found
+    assert (
+        f"- message {at(10, 1)} (assistant, 2026-10-10 12:01):\n  > Wie alt wird deine MUTTER?"
+        in found
+    ), found
     # Several matching lines of one message: one block, each line once (like grep -C1)
-    merged = await registry.call("chat_search", {"pattern": "geburtstag|todo", "before": "2026-10-10T12:00:30"})
+    merged = await registry.call(
+        "chat_search", {"pattern": "geburtstag|todo", "before": "2026-10-10T12:00:30"}
+    )
     assert merged.count(f"- message {at(10)} ") == 1, merged
-    assert f"- message {at(10)} (user, 2026-10-10 12:00):\n  > Meine Mutter hat Geburtstag.\n    first line\n" \
-           f"  > TODO: buy flowers\n" in merged, merged
+    assert (
+        f"- message {at(10)} (user, 2026-10-10 12:00):\n  > Meine Mutter hat Geburtstag.\n    first line\n"
+        f"  > TODO: buy flowers\n" in merged
+    ), merged
     nothing = await registry.call("chat_search", {"pattern": "zebra"})
     assert nothing.startswith("No messages match"), nothing
     try:
@@ -489,16 +826,33 @@ async def test_tools():
     except ToolInputError as e:
         assert "not a valid regular expression" in str(e) and "literal" in str(e)
     listed = await registry.call("chat_list", {})
-    assert listed.startswith("2 conversation(s), most recent first:") and "Starts: Meine Mutter" in listed, listed
-    read = await registry.call("chat_read", {"conversation": chats["trip"], "message": str(at(3, 1)),
-                                             "messages_before": 0, "messages_after": 1})
-    assert isinstance(read, ToolText) and read.metadata == {"chat": chats["trip"], "chatMessage": at(3, 1)}
-    assert "Messages 2 to 3 of 4:" in read and "[message " in read and "system" in read, read
+    assert (
+        listed.startswith("2 conversation(s), most recent first:")
+        and "Starts: Meine Mutter" in listed
+    ), listed
+    read = await registry.call(
+        "chat_read",
+        {
+            "conversation": chats["trip"],
+            "message": str(at(3, 1)),
+            "messages_before": 0,
+            "messages_after": 1,
+        },
+    )
+    assert isinstance(read, ToolText) and read.metadata == {
+        "chat": chats["trip"],
+        "chatMessage": at(3, 1),
+    }
+    assert (
+        "Messages 2 to 3 of 4:" in read and "[message " in read and "system" in read
+    ), read
     assert "1 earlier message(s)" in read and "1 later message(s)" in read, read
     # A deleted agent is named as such
     with db.connection() as conn:
         conn.execute(delete(personas).where(personas.c.id == chats["own"]))
-    own_registry = tools_for_groups(["knowledge_base", "past_chats"], user_id=user_ids[0], vault=chats["own"])
+    own_registry = tools_for_groups(
+        ["knowledge_base", "past_chats"], user_id=user_ids[0], vault=chats["own"]
+    )
     assert "with a deleted agent" in await own_registry.call("chat_list", {})
 
 
@@ -506,27 +860,49 @@ async def test_hidden_chats_left_out():
     chats = chats_for_search()
     planner = add_persona("party planner", ["knowledge_base"])
     with db.connection() as conn:
-        conn.execute(update(conversations).where(conversations.c.id == chats["family"]).values(hidden=True))
-        conn.execute(update(personas).where(personas.c.id == planner).values(hidden=True))
+        conn.execute(
+            update(conversations)
+            .where(conversations.c.id == chats["family"])
+            .values(hidden=True)
+        )
+        conn.execute(
+            update(personas).where(personas.c.id == planner).values(hidden=True)
+        )
     party = add_conversation(0, planner, "Party planning")
     add_message(party, "user", "My mother must not find out about the party.", at(14))
     hiding = Scope(user_id=user_ids[0], vault=0, family_mode=True)
-    shown = {c["title"] for c in past_chats.search(scope(), "mother|mutter")["conversations"]}
+    shown = {
+        c["title"] for c in past_chats.search(scope(), "mother|mutter")["conversations"]
+    }
     assert shown == {"Lisbon trip", "Family", "Party planning"}, shown
     hidden = past_chats.search(hiding, "mother|mutter")
     assert [c["title"] for c in hidden["conversations"]] == ["Lisbon trip"], hidden
-    assert hidden["matching_conversations"] == 1, "the count doesn't give them away either"
+    assert hidden["matching_conversations"] == 1, (
+        "the count doesn't give them away either"
+    )
     listed = past_chats.list_chats(hiding)
-    assert [c["title"] for c in listed["conversations"]] == ["Lisbon trip"] and listed["total"] == 1, listed
+    assert [c["title"] for c in listed["conversations"]] == ["Lisbon trip"] and listed[
+        "total"
+    ] == 1, listed
     assert "No conversation" in refused(past_chats.read_chat, hiding, chats["family"])
     assert "No conversation" in refused(past_chats.read_chat, hiding, party)
     assert past_chats.read_chat(scope(), party)["title"] == "Party planning"
 
 
-TESTS = [test_memory_on_insert, test_message_text, test_backfill_of_existing_messages,
-         test_review_claims_messages_without_memory, test_search_matches, test_search_lines_and_limits,
-         test_search_scope_and_period, test_search_uses_the_trigram_index, test_list, test_read, test_tools,
-         test_hidden_chats_left_out]
+TESTS = [
+    test_memory_on_insert,
+    test_message_text,
+    test_backfill_of_existing_messages,
+    test_review_claims_messages_without_memory,
+    test_search_matches,
+    test_search_lines_and_limits,
+    test_search_scope_and_period,
+    test_search_uses_the_trigram_index,
+    test_list,
+    test_read,
+    test_tools,
+    test_hidden_chats_left_out,
+]
 
 
 async def run() -> int:
@@ -549,24 +925,38 @@ async def run() -> int:
 def main() -> int:
     global db
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--database", default=f"{config.POSTGRES_DB}_chats_test",
-                        help="Test database, created if needed (default: <POSTGRES_DB>_chats_test)")
+    parser.add_argument(
+        "--database",
+        default=f"{config.POSTGRES_DB}_chats_test",
+        help="Test database, created if needed (default: <POSTGRES_DB>_chats_test)",
+    )
     args = parser.parse_args()
     if "test" not in args.database:
-        print(f"Refusing to run against '{args.database}': the name must contain 'test'")
+        print(
+            f"Refusing to run against '{args.database}': the name must contain 'test'"
+        )
         return 2
 
     logging.basicConfig(level=logging.WARNING)
     for name in ("backend", "httpx"):
         logging.getLogger(name).setLevel(logging.WARNING)
     from backend.database.db_init import create_database_if_not_exists, migrate_schema
-    create_database_if_not_exists(config.POSTGRES_HOST, config.POSTGRES_PORT, config.POSTGRES_USER,
-                                  config.POSTGRES_PASSWORD, args.database, logging.getLogger("chats-test"))
+
+    create_database_if_not_exists(
+        config.POSTGRES_HOST,
+        config.POSTGRES_PORT,
+        config.POSTGRES_USER,
+        config.POSTGRES_PASSWORD,
+        args.database,
+        logging.getLogger("chats-test"),
+    )
     db = Database(database=args.database)
     # As app_init --prod does: add the columns a test database from an older version lacks, then the schema
     migrate_schema(db.engine, logging.getLogger("chats-test"))
     db.init_tables()
-    past_chats.db = knowledge_base.db = db  # The stores' database; the tools call the stores
+    past_chats.db = knowledge_base.db = (
+        db  # The stores' database; the tools call the stores
+    )
     try:
         return asyncio.run(run())
     finally:

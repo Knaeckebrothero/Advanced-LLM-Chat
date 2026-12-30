@@ -1,13 +1,18 @@
 """
 Settings API endpoints.
 """
+
 import logging
 import time
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from backend.services.hidden_content import auto_hide_definition_of
 from backend.models.settings import AppSettings, AppSettingsResponse
-from backend.catalog.service import CatalogError, check_model_choice, check_persona_choice
+from backend.catalog.service import (
+    CatalogError,
+    check_model_choice,
+    check_persona_choice,
+)
 from backend.database import db
 from backend.database.db import UNSET
 from backend.security.auth import get_current_user
@@ -28,7 +33,9 @@ def _optional_settings(settings: dict) -> dict:
     """The optional fields of a user_settings row, with defaults for rows from before they existed."""
     defaults = AppSettings.model_fields
     fields = {
-        field: settings.get(column) if settings.get(column) is not None else defaults[field].default
+        field: settings.get(column)
+        if settings.get(column) is not None
+        else defaults[field].default
         for field, column in OPTIONAL_FIELDS.items()
     }
     # What agents hide on their own: the user's text, else the server's
@@ -36,11 +43,13 @@ def _optional_settings(settings: dict) -> dict:
     return fields
 
 
-@router.get("/settings",
-            response_model=AppSettingsResponse,
-            summary="Get User Settings",
-            description="Retrieve application settings for the current user",
-            operation_id="getUserSettings")
+@router.get(
+    "/settings",
+    response_model=AppSettingsResponse,
+    summary="Get User Settings",
+    description="Retrieve application settings for the current user",
+    operation_id="getUserSettings",
+)
 async def get_settings(current_user: dict = Depends(get_current_user)):
     """
     Retrieve application settings for the current user.
@@ -64,18 +73,16 @@ async def get_settings(current_user: dict = Depends(get_current_user)):
     if current_user.get("is_guest"):
         # Default settings for guests; lastUpdated 0 so they never override settings stored in the browser
         logger.debug("Guest user - returning default settings")
-        return AppSettingsResponse(
-            theme="auto",
-            language="en",
-            lastUpdated=0
-        )
+        return AppSettingsResponse(theme="auto", language="en", lastUpdated=0)
 
     settings = db.get_user_settings(user_id)
 
     if settings:
-        logger.debug(f"Found settings for user_id {user_id}: theme={settings['theme']}, language={settings['language']}")
+        logger.debug(
+            f"Found settings for user_id {user_id}: theme={settings['theme']}, language={settings['language']}"
+        )
         # Convert datetime to Unix timestamp
-        updated_at = settings['updated_at']
+        updated_at = settings["updated_at"]
         if isinstance(updated_at, str):
             updated_at_dt = datetime.fromisoformat(updated_at)
         else:
@@ -83,13 +90,13 @@ async def get_settings(current_user: dict = Depends(get_current_user)):
         last_updated_ts = int(updated_at_dt.timestamp())
 
         return AppSettingsResponse(
-            theme=settings['theme'],
-            language=settings['language'],
-            defaultModelId=settings.get('default_model_id'),
-            memoryModelId=settings.get('memory_model_id'),
-            defaultPersonaId=settings.get('default_persona_id'),
+            theme=settings["theme"],
+            language=settings["language"],
+            defaultModelId=settings.get("default_model_id"),
+            memoryModelId=settings.get("memory_model_id"),
+            defaultPersonaId=settings.get("default_persona_id"),
             **_optional_settings(settings),
-            lastUpdated=last_updated_ts
+            lastUpdated=last_updated_ts,
         )
     else:
         # Fallback defaults if user has no settings yet (lastUpdated 0: older than anything stored)
@@ -97,17 +104,23 @@ async def get_settings(current_user: dict = Depends(get_current_user)):
         return AppSettingsResponse(
             theme="auto",
             language="en",
-            autoHidePrompt=auto_hide_definition_of(None),  # The server's text, until the user has their own
-            lastUpdated=0
+            autoHidePrompt=auto_hide_definition_of(
+                None
+            ),  # The server's text, until the user has their own
+            lastUpdated=0,
         )
 
 
-@router.put("/settings",
-            response_model=AppSettingsResponse,
-            summary="Update User Settings",
-            description="Update application settings for the current user",
-            operation_id="updateUserSettings")
-async def update_settings(new_settings: AppSettings, current_user: dict = Depends(get_current_user)):
+@router.put(
+    "/settings",
+    response_model=AppSettingsResponse,
+    summary="Update User Settings",
+    description="Update application settings for the current user",
+    operation_id="updateUserSettings",
+)
+async def update_settings(
+    new_settings: AppSettings, current_user: dict = Depends(get_current_user)
+):
     """
     Updates user settings in the database with new preferences and returns the updated settings.
 
@@ -125,7 +138,9 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
     :rtype: AppSettingsResponse
     """
     user_id = current_user["user_id"]
-    logger.debug(f"Update settings for user_id: {user_id} - theme: {new_settings.theme}, language: {new_settings.language}")
+    logger.debug(
+        f"Update settings for user_id: {user_id} - theme: {new_settings.theme}, language: {new_settings.language}"
+    )
 
     if current_user.get("is_guest"):
         logger.warning(f"Guest user attempted to save settings")
@@ -136,7 +151,9 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
     stored = db.get_user_settings(user_id) or {}
 
     def changed(field: str, column: str) -> bool:
-        return field in new_settings.model_fields_set and getattr(new_settings, field) != stored.get(column)
+        return field in new_settings.model_fields_set and getattr(
+            new_settings, field
+        ) != stored.get(column)
 
     # Default model: left out = keep the stored one, null = clear it
     default_model_id = UNSET
@@ -146,7 +163,9 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
             if changed("defaultModelId", "default_model_id"):
                 check_model_choice(current_user, default_model_id)
         except CatalogError as e:
-            logger.warning(f"Rejected default model {default_model_id} for user_id {user_id}: {e}")
+            logger.warning(
+                f"Rejected default model {default_model_id} for user_id {user_id}: {e}"
+            )
             raise HTTPException(status_code=e.status_code, detail=str(e))
 
     # Memory model: as the default model, and it must support tools
@@ -157,11 +176,19 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
             try:
                 check_model_choice(current_user, memory_model_id)
             except CatalogError as e:
-                logger.warning(f"Rejected memory model {memory_model_id} for user_id {user_id}: {e}")
+                logger.warning(
+                    f"Rejected memory model {memory_model_id} for user_id {user_id}: {e}"
+                )
                 raise HTTPException(status_code=e.status_code, detail=str(e))
-            model = db.get_llm_model_by_id(memory_model_id) if memory_model_id is not None else None
+            model = (
+                db.get_llm_model_by_id(memory_model_id)
+                if memory_model_id is not None
+                else None
+            )
             if model is not None and model.get("supports_tools") is False:
-                raise HTTPException(status_code=400, detail="The memory model must support tools")
+                raise HTTPException(
+                    status_code=400, detail="The memory model must support tools"
+                )
 
     # Default agent: left out = keep the stored one, null = none
     default_persona_id = UNSET
@@ -171,7 +198,9 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
             if changed("defaultPersonaId", "default_persona_id"):
                 check_persona_choice(current_user, default_persona_id)
         except CatalogError as e:
-            logger.warning(f"Rejected default agent {default_persona_id} for user_id {user_id}: {e}")
+            logger.warning(
+                f"Rejected default agent {default_persona_id} for user_id {user_id}: {e}"
+            )
             raise HTTPException(status_code=e.status_code, detail=str(e))
 
     # Optional settings: left out = keep the stored values
@@ -192,15 +221,17 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
         default_model_id=default_model_id,
         memory_model_id=memory_model_id,
         default_persona_id=default_persona_id,
-        **optional
+        **optional,
     )
 
-    logger.info(f"Settings updated for user_id {user_id}: theme={new_settings.theme}, language={new_settings.language}, "
-                f"default_model_id={settings.get('default_model_id')}")
+    logger.info(
+        f"Settings updated for user_id {user_id}: theme={new_settings.theme}, language={new_settings.language}, "
+        f"default_model_id={settings.get('default_model_id')}"
+    )
 
     # Convert datetime to Unix timestamp
     try:
-        updated_at = settings['updated_at']
+        updated_at = settings["updated_at"]
         if isinstance(updated_at, str):
             updated_at_dt = datetime.fromisoformat(updated_at)
         else:
@@ -212,11 +243,11 @@ async def update_settings(new_settings: AppSettings, current_user: dict = Depend
         last_updated_ts = int(time.time())
 
     return AppSettingsResponse(
-        theme=settings['theme'],
-        language=settings['language'],
-        defaultModelId=settings.get('default_model_id'),
-        memoryModelId=settings.get('memory_model_id'),
-        defaultPersonaId=settings.get('default_persona_id'),
+        theme=settings["theme"],
+        language=settings["language"],
+        defaultModelId=settings.get("default_model_id"),
+        memoryModelId=settings.get("memory_model_id"),
+        defaultPersonaId=settings.get("default_persona_id"),
         **_optional_settings(settings),
-        lastUpdated=last_updated_ts
+        lastUpdated=last_updated_ts,
     )

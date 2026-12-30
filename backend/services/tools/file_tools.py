@@ -16,6 +16,7 @@ ToolInputError with a message for the model, so the step shows as failed.
   own resolution. An agent with the knowledge base also reads the files its notes keep
   (docs/knowledge_base.md, "Files"), by their names there: a file of the conversation comes first.
 """
+
 import asyncio
 import base64
 import logging
@@ -31,9 +32,15 @@ logger = logging.getLogger(__name__)
 
 def _origin(row: dict) -> str:
     """Where a file comes from, for the model."""
-    kept = f", kept in the knowledge base by the note [[{row['note_slug']}]]" if row.get("note_slug") else ""
+    kept = (
+        f", kept in the knowledge base by the note [[{row['note_slug']}]]"
+        if row.get("note_slug")
+        else ""
+    )
     if row.get("source") == file_store.SOURCE_TOOL:
-        return (f"created by {row['origin']}" if row.get("origin") else "created by a tool") + kept
+        return (
+            f"created by {row['origin']}" if row.get("origin") else "created by a tool"
+        ) + kept
     return "uploaded by the user" + kept
 
 
@@ -51,8 +58,12 @@ def _describe(row: dict, with_id: bool = False) -> str:
     return line
 
 
-def _find(conversation_id: Optional[str], user_id: Optional[int], reference: str,
-          knowledge_base: Optional[tuple] = None) -> dict:
+def _find(
+    conversation_id: Optional[str],
+    user_id: Optional[int],
+    reference: str,
+    knowledge_base: Optional[tuple] = None,
+) -> dict:
     """
     The file a model means: one of the conversation, else one the knowledge base keeps
     (knowledge_base: its vault and whether the device is in family mode; None for an agent without one).
@@ -62,6 +73,7 @@ def _find(conversation_id: Optional[str], user_id: Optional[int], reference: str
     except FileStoreError as e:
         if knowledge_base is not None and user_id is not None:
             from backend.services import knowledge_base as kb
+
             vault, family_mode = knowledge_base
             kept = kb.find_file(user_id, vault, reference, family_mode=family_mode)
             if kept is not None:
@@ -74,9 +86,13 @@ def _image_content(data: bytes, mime_type: str, info: dict) -> dict:
     Image data as a tool result carries it for a vision model: an image_url part (OpenAI format),
     with the file it shows (backend/llm/images.py), so that later turns send it again.
     """
-    return {"type": "image_url",
-            "image_url": {"url": f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"},
-            IMAGE_FILE_KEY: info}
+    return {
+        "type": "image_url",
+        "image_url": {
+            "url": f"data:{mime_type};base64,{base64.b64encode(data).decode('ascii')}"
+        },
+        IMAGE_FILE_KEY: info,
+    }
 
 
 async def image_content(row: dict) -> Optional[dict]:
@@ -89,7 +105,9 @@ async def image_content(row: dict) -> Optional[dict]:
         return None
     info = {"id": row["file_id"], "name": file_store.file_name(row)}
     if row.get("width") and row.get("height"):
-        info["width"], info["height"] = file_store.model_size(row["width"], row["height"])
+        info["width"], info["height"] = file_store.model_size(
+            row["width"], row["height"]
+        )
         if (info["width"], info["height"]) != (row["width"], row["height"]):
             info["full_width"], info["full_height"] = row["width"], row["height"]
     return _image_content(*prepared, info)
@@ -124,14 +142,20 @@ def _region(region) -> tuple[float, float, float, float]:
     try:
         edges = [float(region[name]) for name in ("left", "top", "right", "bottom")]
     except (KeyError, TypeError, ValueError):
-        raise ToolInputError(f"region needs the four edges left, top, right and bottom in percent of the image, "
-                             f"e.g. {REGION_EXAMPLE} for its top right quarter")
+        raise ToolInputError(
+            f"region needs the four edges left, top, right and bottom in percent of the image, "
+            f"e.g. {REGION_EXAMPLE} for its top right quarter"
+        )
     if all(0 <= edge <= 1 for edge in edges):
-        edges = [edge * 100 for edge in edges]  # Fractions, meant as shares of the image
+        edges = [
+            edge * 100 for edge in edges
+        ]  # Fractions, meant as shares of the image
     left, top, right, bottom = (min(max(edge, 0.0), 100.0) for edge in edges)
     if right - left < MIN_REGION or bottom - top < MIN_REGION:
-        raise ToolInputError("region: right must be greater than left and bottom greater than top, in percent of "
-                             f"the image from its top left corner (0 to 100), e.g. {REGION_EXAMPLE}")
+        raise ToolInputError(
+            "region: right must be greater than left and bottom greater than top, in percent of "
+            f"the image from its top left corner (0 to 100), e.g. {REGION_EXAMPLE}"
+        )
     return left, top, right, bottom
 
 
@@ -139,29 +163,57 @@ async def _read_region(row: dict, region, query: Optional[str], vision: bool) ->
     """A part of an image, to look closer: the part itself for a vision model, else what the vision helper says."""
     name = file_store.file_name(row)
     if not file_store.file_type(row).startswith("image/"):
-        raise ToolInputError(f"region is for images; {name} is {file_store.file_type(row)}")
+        raise ToolInputError(
+            f"region is for images; {name} is {file_store.file_type(row)}"
+        )
     left, top, right, bottom = _region(region)
-    part = await asyncio.to_thread(file_store.image_part_for_model, row["file_id"],
-                                   (left / 100, top / 100, right / 100, bottom / 100))
+    part = await asyncio.to_thread(
+        file_store.image_part_for_model,
+        row["file_id"],
+        (left / 100, top / 100, right / 100, bottom / 100),
+    )
     if part is None:
-        raise ToolInputError(f"No part of {name} can be shown: it can't be read as an image, or it has too many pixels")
-    of = f" of {row['width']}×{row['height']} px" if row.get("width") and row.get("height") else ""
-    scale = ("at the image's own resolution" if part.scale >= 0.995
-             else f"scaled down to {part.width}×{part.height} px ({part.scale:.0%})")
-    where = (f"{name}, the part from {_percent(left)}% to {_percent(right)}% of its width and {_percent(top)}% to "
-             f"{_percent(bottom)}% of its height: {part.box[2] - part.box[0]}×{part.box[3] - part.box[1]} px{of}, {scale}.")
+        raise ToolInputError(
+            f"No part of {name} can be shown: it can't be read as an image, or it has too many pixels"
+        )
+    of = (
+        f" of {row['width']}×{row['height']} px"
+        if row.get("width") and row.get("height")
+        else ""
+    )
+    scale = (
+        "at the image's own resolution"
+        if part.scale >= 0.995
+        else f"scaled down to {part.width}×{part.height} px ({part.scale:.0%})"
+    )
+    where = (
+        f"{name}, the part from {_percent(left)}% to {_percent(right)}% of its width and {_percent(top)}% to "
+        f"{_percent(bottom)}% of its height: {part.box[2] - part.box[0]}×{part.box[3] - part.box[1]} px{of}, {scale}."
+    )
     if vision:
-        info = {"id": row["file_id"], "name": name, "region": [left / 100, top / 100, right / 100, bottom / 100],
-                "width": part.width, "height": part.height}
-        return ToolText(f"{where} It follows.", images=[_image_content(part.data, part.mime_type, info)])
+        info = {
+            "id": row["file_id"],
+            "name": name,
+            "region": [left / 100, top / 100, right / 100, bottom / 100],
+            "width": part.width,
+            "height": part.height,
+        }
+        return ToolText(
+            f"{where} It follows.",
+            images=[_image_content(part.data, part.mime_type, info)],
+        )
     from ..file_retrieval_service import get_file_retrieval_service
+
     label = ",".join(_percent(edge) for edge in (left, top, right, bottom))
-    described = await get_file_retrieval_service().describe_image_part(row["file_id"], part.data, part.mime_type,
-                                                                       label, query)
+    described = await get_file_retrieval_service().describe_image_part(
+        row["file_id"], part.data, part.mime_type, label, query
+    )
     return f"{where}\n{described}"
 
 
-def list_files(*, user_id: Optional[int] = None, conversation_id: Optional[str] = None) -> str:
+def list_files(
+    *, user_id: Optional[int] = None, conversation_id: Optional[str] = None
+) -> str:
     """
     The files of the conversation, oldest first.
 
@@ -173,8 +225,10 @@ def list_files(*, user_id: Optional[int] = None, conversation_id: Optional[str] 
     if not files:
         return "This conversation has no files."
     names = [file_store.file_name(row).lower() for row in files]
-    lines = [f"{number}. {_describe(row, with_id=names.count(file_store.file_name(row).lower()) > 1)}"
-             for number, row in enumerate(files, 1)]
+    lines = [
+        f"{number}. {_describe(row, with_id=names.count(file_store.file_name(row).lower()) > 1)}"
+        for number, row in enumerate(files, 1)
+    ]
     count = "1 file" if len(files) == 1 else f"{len(files)} files"
     return f"{count} in this conversation, oldest first:\n" + "\n".join(lines)
 
@@ -188,7 +242,7 @@ async def read_file(
     user_id: Optional[int] = None,
     conversation_id: Optional[str] = None,
     vision: bool = False,
-    knowledge_base: Optional[tuple] = None
+    knowledge_base: Optional[tuple] = None,
 ) -> str:
     """
     The content of a file of the conversation, or of one the agent's knowledge base keeps.
@@ -219,10 +273,14 @@ async def read_file(
     """
     from ..file_retrieval_service import get_file_retrieval_service
 
-    logger.info(f"read_file called: file={file}, query={query}, pages={pages}, region={region}")
+    logger.info(
+        f"read_file called: file={file}, query={query}, pages={pages}, region={region}"
+    )
     row = await asyncio.to_thread(_find, conversation_id, user_id, file, knowledge_base)
     file_id = row["file_id"]
-    made_with = f"\n[Made with these arguments: {row['details']}]" if row.get("details") else ""
+    made_with = (
+        f"\n[Made with these arguments: {row['details']}]" if row.get("details") else ""
+    )
 
     if region is not None:
         return await _read_region(row, region, query, vision)
@@ -232,11 +290,16 @@ async def read_file(
             closer = seen_scaled(row)
             if closer:
                 closer += f" To look closer at a part of it, call read_file with region, e.g. {REGION_EXAMPLE}."
-            return ToolText(f"{_describe(row)}. The image follows.{closer}{made_with}", images=[image])
+            return ToolText(
+                f"{_describe(row)}. The image follows.{closer}{made_with}",
+                images=[image],
+            )
 
     service = get_file_retrieval_service()
     # Text mode: the image itself went above; anything else the model gets as text
-    result = await service.get_content(file_id=file_id, query=query, pages=pages, model_receives_images=False)
+    result = await service.get_content(
+        file_id=file_id, query=query, pages=pages, model_receives_images=False
+    )
     if result.error:
         logger.warning(f"File retrieval error for {file_id}: {result.error}")
         raise ToolInputError(result.error.replace(file_id, file_store.file_name(row)))
@@ -250,4 +313,3 @@ async def read_file(
     if not parts:
         return f"[No content found in {file_store.file_name(row)}]"
     return "\n".join(parts) + made_with
-

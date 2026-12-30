@@ -25,6 +25,7 @@ contain "test") and deletes its own test users, so it never touches the real dat
 
 Exit code 0 if every check passed.
 """
+
 import argparse
 import asyncio
 import json
@@ -48,27 +49,40 @@ TEST_EMAILS = ("versions-test-1@example.com", "versions-test-2@example.com")
 SECOND = 1794741599
 QUESTION = SECOND * 1000 + 100
 ANSWER = SECOND * 1000 + 300
-RECORD = [{"role": "assistant", "content": None,
-           "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}]},
-          {"role": "tool", "tool_call_id": "call_1", "content": "a fact"},
-          {"role": "assistant", "content": "The first story"}]  # A record ends with the answer's text
+RECORD = [
+    {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "lookup", "arguments": "{}"},
+            }
+        ],
+    },
+    {"role": "tool", "tool_call_id": "call_1", "content": "a fact"},
+    {"role": "assistant", "content": "The first story"},
+]  # A record ends with the answer's text
 FILES_DIR = tempfile.mkdtemp(prefix="versions-test-files-")
 
 
 def configure(database: str) -> None:
     """The backend's settings for this test, set before it reads its configuration."""
-    os.environ.update({
-        "POSTGRES_DB": database,
-        "DATABASE_URL": "",
-        "AUTH_MODE": "mock",
-        "CORS_ORIGINS": ORIGIN,
-        "FRONTEND_URL": ORIGIN,
-        "USE_DEV_CERTS": "False",
-        "FILES_DIR": FILES_DIR,
-        "FILESYSTEM_PATH": tempfile.mkdtemp(prefix="versions-test-filesystem-"),
-        "MODEL_CATALOG_FILE": "",
-        "MEMORY_REVIEW_ENABLED": "false",
-    })
+    os.environ.update(
+        {
+            "POSTGRES_DB": database,
+            "DATABASE_URL": "",
+            "AUTH_MODE": "mock",
+            "CORS_ORIGINS": ORIGIN,
+            "FRONTEND_URL": ORIGIN,
+            "USE_DEV_CERTS": "False",
+            "FILES_DIR": FILES_DIR,
+            "FILESYSTEM_PATH": tempfile.mkdtemp(prefix="versions-test-filesystem-"),
+            "MODEL_CATALOG_FILE": "",
+            "MEMORY_REVIEW_ENABLED": "false",
+        }
+    )
 
 
 # Set by main(), once the backend is imported
@@ -82,6 +96,7 @@ class Browser:
 
     def __init__(self, email: str):
         from fastapi.testclient import TestClient
+
         # https, or the client would not send the Secure cookies back
         self.client = TestClient(app, base_url="https://testserver")
         response = self.post("/api/auth/mock-login", json={"email": email})
@@ -100,11 +115,14 @@ class Browser:
     def user(self) -> dict:
         """The signed-in user as the endpoints get it (get_current_user())."""
         from backend.security.auth import validate_session
+
         return validate_session(self.client.cookies.get("session"))
 
     def conversation(self) -> str:
-        response = self.post("/api/conversation/create",
-                             json={"name": "Versions test", "participants": ["user", "Assistant"]})
+        response = self.post(
+            "/api/conversation/create",
+            json={"name": "Versions test", "participants": ["user", "Assistant"]},
+        )
         assert response.status_code == 201, response.text
         return response.json()["id"]
 
@@ -115,7 +133,10 @@ class Browser:
 
     def stream(self, conversation_id: str, **body) -> dict:
         """stream-generate to its end: {event: data} of the last event of each kind, and all tokens."""
-        response = self.post("/api/message/stream-generate", json={"conversationId": conversation_id, **body})
+        response = self.post(
+            "/api/message/stream-generate",
+            json={"conversationId": conversation_id, **body},
+        )
         assert response.status_code == 200, f"{response.status_code} {response.text}"
         events = {}
         for event, data in sse_events(response.text):
@@ -123,12 +144,20 @@ class Browser:
         return events
 
     def switch(self, conversation_id: str, message_id: int, position: int):
-        return self.post("/api/message/alternatives/switch",
-                         json={"conversationId": conversation_id, "messageId": message_id, "position": position})
+        return self.post(
+            "/api/message/alternatives/switch",
+            json={
+                "conversationId": conversation_id,
+                "messageId": message_id,
+                "position": position,
+            },
+        )
 
     def delete_version(self, conversation_id: str, message_id: int):
-        return self.post("/api/message/alternatives/delete",
-                         json={"conversationId": conversation_id, "messageId": message_id})
+        return self.post(
+            "/api/message/alternatives/delete",
+            json={"conversationId": conversation_id, "messageId": message_id},
+        )
 
 
 def sse_events(text: str) -> list[tuple[str, str]]:
@@ -136,8 +165,12 @@ def sse_events(text: str) -> list[tuple[str, str]]:
     events = []
     for block in text.replace("\r\n", "\n").split("\n\n"):
         lines = block.strip().splitlines()
-        event = next((line[6:].strip() for line in lines if line.startswith("event:")), None)
-        data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
+        event = next(
+            (line[6:].strip() for line in lines if line.startswith("event:")), None
+        )
+        data = "\n".join(
+            line[5:].lstrip() for line in lines if line.startswith("data:")
+        )
         if event:
             events.append((event, data))
     return events
@@ -146,7 +179,12 @@ def sse_events(text: str) -> list[tuple[str, str]]:
 def answer(text: str):
     """A responder of the fake model: this text, streamed."""
     from backend.llm.tests.fake_openai_server import chunk, usage_chunk
-    return lambda body: [chunk(content=text), chunk(finish_reason="stop"), usage_chunk(10, 3)]
+
+    return lambda body: [
+        chunk(content=text),
+        chunk(finish_reason="stop"),
+        usage_chunk(10, 3),
+    ]
 
 
 def failure(body):
@@ -162,26 +200,51 @@ def sent_text(request: dict) -> str:
 def seed(conversation_id: str) -> None:
     """A question and its answer, which called a tool and is rated."""
     db.create_message(QUESTION, conversation_id, "user", "Tell me a story", SECOND)
-    db.create_agent_message(ANSWER, conversation_id, "Assistant", SECOND, "The first story",
-                            steps=[{"id": "s1", "type": "tool_call", "title": "Looking up", "content": "{}",
-                                    "timestamp": ANSWER}],
-                            model_id=3, model_name="Old model", tool_record=RECORD)
+    db.create_agent_message(
+        ANSWER,
+        conversation_id,
+        "Assistant",
+        SECOND,
+        "The first story",
+        steps=[
+            {
+                "id": "s1",
+                "type": "tool_call",
+                "title": "Looking up",
+                "content": "{}",
+                "timestamp": ANSWER,
+            }
+        ],
+        model_id=3,
+        model_name="Old model",
+        tool_record=RECORD,
+    )
     db.update_message_rating(ANSWER, conversation_id, 1)
 
 
 def row(message_id: int) -> dict:
     from sqlalchemy import select
     from backend.database.tables import messages
+
     with db.connection() as conn:
-        return dict(conn.execute(select(messages).where(messages.c.id == message_id)).fetchone()._mapping)
+        return dict(
+            conn.execute(select(messages).where(messages.c.id == message_id))
+            .fetchone()
+            ._mapping
+        )
 
 
 def alternatives(message_id: int) -> list[dict]:
     """The versions not shown: [(position, content, rating, tool_record)]."""
     from sqlalchemy import select
     from backend.database.tables import message_alternatives as table
+
     with db.connection() as conn:
-        rows = conn.execute(select(table).where(table.c.message_id == message_id).order_by(table.c.position))
+        rows = conn.execute(
+            select(table)
+            .where(table.c.message_id == message_id)
+            .order_by(table.c.position)
+        )
         return [(r.position, r.content, r.rating, r.tool_record) for r in rows]
 
 
@@ -201,23 +264,46 @@ def test_regenerate_keeps_the_earlier_version():
     conversation_id = browser.conversation()
     seed(conversation_id)
     # A system message after the answer is an instruction for the answers after it, not for this one
-    db.create_message(ANSWER + 50, conversation_id, "system", "Speak like a pirate", SECOND)
+    db.create_message(
+        ANSWER + 50, conversation_id, "system", "Speak like a pirate", SECOND
+    )
 
     server.reset()
     done = regenerated(browser, conversation_id, "The second story")
-    assert (done["version"], done["alternativePosition"], done["alternativeCount"]) == (2, 2, 2), done
+    assert (done["version"], done["alternativePosition"], done["alternativeCount"]) == (
+        2,
+        2,
+        2,
+    ), done
     request = sent_text(server.requests[0])
     assert "Tell me a story" in request and "The first story" not in request, request
-    assert "pirate" not in json.dumps(server.requests[0]), "the system message after the answer was sent"
+    assert "pirate" not in json.dumps(server.requests[0]), (
+        "the system message after the answer was sent"
+    )
 
     stored = row(ANSWER)
-    assert (stored["content"], stored["rating"], stored["alternative_position"]) == ("The second story", None, 2)
+    assert (stored["content"], stored["rating"], stored["alternative_position"]) == (
+        "The second story",
+        None,
+        2,
+    )
     assert stored["model_name"] == "Fake Kimi" and db.get_tool_record(ANSWER) is None
-    assert alternatives(ANSWER) == [(1, "The first story", 1, RECORD)], alternatives(ANSWER)
+    assert alternatives(ANSWER) == [(1, "The first story", 1, RECORD)], alternatives(
+        ANSWER
+    )
 
-    answer_json = next(m for m in browser.messages(conversation_id) if m["id"] == ANSWER)
-    assert (answer_json["alternativePosition"], answer_json["alternativeCount"]) == (2, 2), answer_json
-    assert [m["id"] for m in browser.messages(conversation_id)] == [QUESTION, ANSWER, ANSWER + 50]
+    answer_json = next(
+        m for m in browser.messages(conversation_id) if m["id"] == ANSWER
+    )
+    assert (answer_json["alternativePosition"], answer_json["alternativeCount"]) == (
+        2,
+        2,
+    ), answer_json
+    assert [m["id"] for m in browser.messages(conversation_id)] == [
+        QUESTION,
+        ANSWER,
+        ANSWER + 50,
+    ]
     question_json = browser.messages(conversation_id)[0]
     assert question_json["alternativeCount"] is None
 
@@ -238,25 +324,43 @@ def test_switching_swaps_everything():
     # Speech of the version shown, and a summary that covers the answer
     audio = Path(FILES_DIR) / f"tts_{conversation_id}_{ANSWER}.mp3"
     text = Path(FILES_DIR) / f"tts_{conversation_id}_{ANSWER}_preprocessed_1.txt"
-    other = Path(FILES_DIR) / f"tts_{conversation_id}_{ANSWER}1.mp3"  # Another message's speech stays
+    other = (
+        Path(FILES_DIR) / f"tts_{conversation_id}_{ANSWER}1.mp3"
+    )  # Another message's speech stays
     for path in (audio, text, other):
         path.write_text("speech")
-    db.save_conversation_summary(conversation_id, covers_until=ANSWER, message_count=2, content="Summary")
+    db.save_conversation_summary(
+        conversation_id, covers_until=ANSWER, message_count=2, content="Summary"
+    )
 
     response = browser.switch(conversation_id, ANSWER, 1)
     assert response.status_code == 200, response.text
     shown = response.json()
     assert shown["content"] == "The first story" and shown["rating"] == 1, shown
     assert shown["modelName"] == "Old model" and shown["steps"][0]["id"] == "s1", shown
-    assert (shown["alternativePosition"], shown["alternativeCount"], shown["version"]) == (1, 2, 3), shown
+    assert (
+        shown["alternativePosition"],
+        shown["alternativeCount"],
+        shown["version"],
+    ) == (1, 2, 3), shown
     assert db.get_tool_record(ANSWER) == RECORD
-    assert alternatives(ANSWER) == [(2, "The second story", None, None)], alternatives(ANSWER)
+    assert alternatives(ANSWER) == [(2, "The second story", None, None)], alternatives(
+        ANSWER
+    )
     assert not audio.exists() and not text.exists() and other.exists()
     assert db.get_conversation_summary(conversation_id) is None
 
     # The copy of the browser that still shows the second story is out of date
-    patch = browser.client.patch("/api/message/patch", headers=browser.headers(), json={
-        "id": ANSWER, "conversationId": conversation_id, "content": "Edited", "version": 2})
+    patch = browser.client.patch(
+        "/api/message/patch",
+        headers=browser.headers(),
+        json={
+            "id": ANSWER,
+            "conversationId": conversation_id,
+            "content": "Edited",
+            "version": 2,
+        },
+    )
     assert patch.status_code == 409, patch.text
 
     # The version shown is not among the others, nor is a version that doesn't exist
@@ -282,7 +386,10 @@ def test_more_versions_and_failed_ones():
 
     done = regenerated(browser, conversation_id, "The third story")
     assert (done["alternativePosition"], done["alternativeCount"]) == (3, 3), done
-    assert [a[:2] for a in alternatives(ANSWER)] == [(1, "The first story"), (2, "The second story")]
+    assert [a[:2] for a in alternatives(ANSWER)] == [
+        (1, "The first story"),
+        (2, "The second story"),
+    ]
 
     # A version that fails before it writes anything is shown with its error
     server.reset()
@@ -290,13 +397,20 @@ def test_more_versions_and_failed_ones():
     events = browser.stream(conversation_id, regenerateId=ANSWER)
     server.reset()
     assert "error" in events and events["error"]["messageId"] == ANSWER, events
-    assert (events["error"]["alternativePosition"], events["error"]["alternativeCount"]) == (4, 4), events
+    assert (
+        events["error"]["alternativePosition"],
+        events["error"]["alternativeCount"],
+    ) == (4, 4), events
     assert row(ANSWER)["agent_status"] == "error"
 
     # The next version takes its place
     done = regenerated(browser, conversation_id, "The fourth story")
     assert (done["alternativePosition"], done["alternativeCount"]) == (4, 4), done
-    assert [a[1] for a in alternatives(ANSWER)] == ["The first story", "The second story", "The third story"]
+    assert [a[1] for a in alternatives(ANSWER)] == [
+        "The first story",
+        "The second story",
+        "The third story",
+    ]
 
 
 def test_deleting_versions():
@@ -311,12 +425,19 @@ def test_deleting_versions():
     response = browser.delete_version(conversation_id, ANSWER)
     assert response.status_code == 200, response.text
     shown = response.json()
-    assert (shown["content"], shown["alternativePosition"], shown["alternativeCount"]) == ("C", 2, 2), shown
+    assert (
+        shown["content"],
+        shown["alternativePosition"],
+        shown["alternativeCount"],
+    ) == ("C", 2, 2), shown
     assert [a[:2] for a in alternatives(ANSWER)] == [(1, "The first story")]
 
     shown = browser.delete_version(conversation_id, ANSWER).json()
-    assert (shown["content"], shown["alternativePosition"], shown["alternativeCount"]) == \
-        ("The first story", None, None), shown
+    assert (
+        shown["content"],
+        shown["alternativePosition"],
+        shown["alternativeCount"],
+    ) == ("The first story", None, None), shown
     assert shown["rating"] == 1 and db.get_tool_record(ANSWER) == RECORD
     assert alternatives(ANSWER) == [] and row(ANSWER)["alternative_position"] is None
 
@@ -325,7 +446,9 @@ def test_deleting_versions():
 
     # Deleting an answer deletes its versions
     regenerated(browser, conversation_id, "D")
-    response = browser.client.delete(f"/api/message/delete/{conversation_id}/{ANSWER}", headers=browser.headers())
+    response = browser.client.delete(
+        f"/api/message/delete/{conversation_id}/{ANSWER}", headers=browser.headers()
+    )
     assert response.status_code == 204, response.text
     assert alternatives(ANSWER) == []
 
@@ -340,20 +463,30 @@ def test_export_and_import():
 
     exported = browser.client.get(f"/api/conversation/{conversation_id}/export").json()
     answer_entry = exported["messages"][1]
-    assert answer_entry["content"] == "The first story" and answer_entry["alternativePosition"] == 1, answer_entry
-    assert [v["content"] for v in answer_entry["alternatives"]] == ["The second story"], answer_entry
+    assert (
+        answer_entry["content"] == "The first story"
+        and answer_entry["alternativePosition"] == 1
+    ), answer_entry
+    assert [v["content"] for v in answer_entry["alternatives"]] == [
+        "The second story"
+    ], answer_entry
     assert answer_entry["alternatives"][0]["modelName"] == "Fake Kimi"
 
     response = browser.post("/api/conversation/import", json=exported)
     assert response.status_code == 201, response.text
     imported = browser.messages(response.json()["id"])
     assert imported[1]["content"] == "The first story", imported
-    assert (imported[1]["alternativePosition"], imported[1]["alternativeCount"]) == (1, 2), imported[1]
+    assert (imported[1]["alternativePosition"], imported[1]["alternativeCount"]) == (
+        1,
+        2,
+    ), imported[1]
     assert alternatives(imported[1]["id"])[0][1] == "The second story"
 
     # Versions of a user message, and a version that isn't there, are refused
     wrong = json.loads(json.dumps(exported))
-    wrong["messages"][0]["alternatives"] = [{"time": "2026-01-01T00:00:00Z", "content": "x"}]
+    wrong["messages"][0]["alternatives"] = [
+        {"time": "2026-01-01T00:00:00Z", "content": "x"}
+    ]
     assert browser.post("/api/conversation/import", json=wrong).status_code == 400
     wrong = json.loads(json.dumps(exported))
     wrong["messages"][1]["alternativePosition"] = 3
@@ -369,11 +502,16 @@ def test_what_can_be_regenerated():
     server.script(answer("A new answer"))
     events = browser.stream(conversation_id, regenerateId=ANSWER + 7)
     new_id = events["message_start"]["messageId"]
-    assert new_id not in (ANSWER, ANSWER + 7) and events["done"]["alternativeCount"] is None, events
+    assert (
+        new_id not in (ANSWER, ANSWER + 7)
+        and events["done"]["alternativeCount"] is None
+    ), events
     assert row(new_id)["content"] == "A new answer"
 
-    response = browser.post("/api/message/stream-generate",
-                            json={"conversationId": conversation_id, "regenerateId": QUESTION})
+    response = browser.post(
+        "/api/message/stream-generate",
+        json={"conversationId": conversation_id, "regenerateId": QUESTION},
+    )
     assert response.status_code == 400, response.text
 
 
@@ -386,23 +524,34 @@ class HeldAnswer:
 
     def __call__(self, body):
         from backend.llm.tests.fake_openai_server import chunk
+
         if self.first is not None:
             yield chunk(content=self.first)
         self.release.wait(10)
 
 
-async def stop(browser: Browser, conversation_id: str, regenerate: bool = False, first: str = "Once upon") -> None:
+async def stop(
+    browser: Browser,
+    conversation_id: str,
+    regenerate: bool = False,
+    first: str = "Once upon",
+) -> None:
     """
     Start an answer, then stop it with Stop (POST /api/message/stop, docs/background_answers.md)
     while the model call waits for more; closing the stream would not stop it.
     """
     from backend.api import messages as messages_api
     from backend.models.message import StopAnswerRequest, StreamGenerateRequest
+
     held = HeldAnswer(first)
     server.reset()
     server.script(held)
-    request = StreamGenerateRequest(conversationId=conversation_id, regenerateId=ANSWER if regenerate else None)
-    response = await messages_api.stream_generate(request, current_user=browser.user(), hide=False)
+    request = StreamGenerateRequest(
+        conversationId=conversation_id, regenerateId=ANSWER if regenerate else None
+    )
+    response = await messages_api.stream_generate(
+        request, current_user=browser.user(), hide=False
+    )
     stream = response.body_iterator
     try:
         run_id = None
@@ -412,8 +561,10 @@ async def stop(browser: Browser, conversation_id: str, regenerate: bool = False,
             if event["event"] == "token" or (first is None and run_id):
                 break
         await asyncio.sleep(0.3)  # Inside the model call, waiting for more
-        result = await messages_api.stop_answer(StopAnswerRequest(conversationId=conversation_id, runId=run_id),
-                                                current_user=browser.user())
+        result = await messages_api.stop_answer(
+            StopAnswerRequest(conversationId=conversation_id, runId=run_id),
+            current_user=browser.user(),
+        )
         assert result.stopped, result
         await stream.aclose()
     finally:
@@ -455,8 +606,10 @@ def test_only_the_owner():
     stranger = Browser(TEST_EMAILS[1])
     assert stranger.switch(conversation_id, ANSWER, 1).status_code == 403
     assert stranger.delete_version(conversation_id, ANSWER).status_code == 403
-    response = stranger.post("/api/message/stream-generate",
-                             json={"conversationId": conversation_id, "regenerateId": ANSWER})
+    response = stranger.post(
+        "/api/message/stream-generate",
+        json={"conversationId": conversation_id, "regenerateId": ANSWER},
+    )
     assert response.status_code == 403
     assert row(ANSWER)["content"] == "The second story"
 
@@ -477,8 +630,14 @@ def delete_test_users() -> None:
     """The test users with their conversations (and so their messages) and sessions."""
     from sqlalchemy import delete, select
     from backend.database.tables import conversations, sessions, users
+
     with db.connection() as conn:
-        ids = [row[0] for row in conn.execute(select(users.c.id).where(users.c.email.in_(TEST_EMAILS)))]
+        ids = [
+            row[0]
+            for row in conn.execute(
+                select(users.c.id).where(users.c.email.in_(TEST_EMAILS))
+            )
+        ]
         conn.execute(delete(conversations).where(conversations.c.userId.in_(ids)))
         conn.execute(delete(sessions).where(sessions.c.user_id.in_(ids)))
         conn.execute(delete(users).where(users.c.id.in_(ids)))
@@ -489,24 +648,38 @@ def main() -> int:
     env_file = dotenv_values(find_dotenv())
     base = os.environ.get("POSTGRES_DB") or env_file.get("POSTGRES_DB") or "llm_chat"
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--database", default=f"{base}_versions_test",
-                        help="Test database, created if needed (default: <POSTGRES_DB>_versions_test)")
+    parser.add_argument(
+        "--database",
+        default=f"{base}_versions_test",
+        help="Test database, created if needed (default: <POSTGRES_DB>_versions_test)",
+    )
     args = parser.parse_args()
     if "test" not in args.database:
-        print(f"Refusing to run against '{args.database}': the name must contain 'test'")
+        print(
+            f"Refusing to run against '{args.database}': the name must contain 'test'"
+        )
         return 2
     configure(args.database)
 
     from backend import config
+
     logging.disable(logging.CRITICAL)
     from backend.database.db_init import create_database_if_not_exists, migrate_schema
-    create_database_if_not_exists(config.POSTGRES_HOST, config.POSTGRES_PORT, config.POSTGRES_USER,
-                                  config.POSTGRES_PASSWORD, args.database, logging.getLogger("versions-test"))
+
+    create_database_if_not_exists(
+        config.POSTGRES_HOST,
+        config.POSTGRES_PORT,
+        config.POSTGRES_USER,
+        config.POSTGRES_PASSWORD,
+        args.database,
+        logging.getLogger("versions-test"),
+    )
     from backend.database import db as database
     from backend.main import app as backend_app
     from backend.api import messages as messages_api
     from backend.llm.tests.fake_openai_server import FakeOpenAIServer
     from backend.llm.tests.test_openai_loop import make_config
+
     app, db = backend_app, database
     migrate_schema(db.engine, logging.getLogger("versions-test"))
     db.init_tables()
@@ -514,7 +687,9 @@ def main() -> int:
     failures = 0
     with FakeOpenAIServer() as fake:
         server = fake
-        fake._httpd.handle_error = lambda request, address: None  # A stopped answer closes the connection
+        fake._httpd.handle_error = (
+            lambda request, address: None
+        )  # A stopped answer closes the connection
         model = make_config(fake.base_url, supports_tools=False)
         messages_api._resolve_model = lambda user, conversation_id, model_id=None: model
         for test in TESTS:

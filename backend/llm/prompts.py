@@ -9,6 +9,7 @@ a persona is used. The agent's skills (with_skills()) and MCP servers
 follows (with_memory()). A conversation's system messages come last
 (with_instructions()).
 """
+
 import logging
 import re
 from datetime import date, datetime, timezone, tzinfo
@@ -41,8 +42,10 @@ TOOLS_PROMPT = "Use your tools when they help you give a better answer."
 WEB_SEARCH_PROMPT = "Use web search for current events or facts you are unsure about."
 
 # Added when the agent may open web addresses (the tool group web_fetch, docs/files.md)
-WEB_FETCH_PROMPT = ("Use web_fetch to read a page or to look at an image at a web address. An image or file it "
-                    "fetches is saved to this conversation: show it by placing it in your answer under its saved name.")
+WEB_FETCH_PROMPT = (
+    "Use web_fetch to read a page or to look at an image at a web address. An image or file it "
+    "fetches is saved to this conversation: show it by placing it in your answer under its saved name."
+)
 
 # Added when the file tools are enabled (docs/files.md)
 FILE_ACCESS_PROMPT = """## Files:
@@ -61,29 +64,35 @@ Name a file by its name, or by its fileId when several have the same name. Only 
 VISION_ATTACHMENTS = (
     "- What the user attached stays in their message: images you see yourself, documents as their text. Every "
     "image, also of a tool result, comes after a caption that names it, like [Image: fox-1.png, 4000×2667 px, you "
-    "see it at 1568×1045]. Refer to an image by that name, also when you compare two.")
+    "see it at 1568×1045]. Refer to an image by that name, also when you compare two."
+)
 VISION_IMAGES = (
     "- Images reach you scaled down, and fine detail is hard to see in them. Before you state something you can't "
     "see clearly (small text, a count, hands, a face, whether it matches an earlier image), look closer: "
-    "read_file(file=\"fox-1.png\", region={\"left\": 50, \"top\": 0, \"right\": 100, \"bottom\": 50}) shows "
+    'read_file(file="fox-1.png", region={"left": 50, "top": 0, "right": 100, "bottom": 50}) shows '
     "its top right quarter on its own, at up to the image's full resolution, where you see details that the whole "
     "image hides. The edges are percent of the image's width and height; a region just around the detail works best. If you still can't make it out, say so instead "
     "of guessing. What an image shows wins over what was asked for or what you expected.\n"
-    "- Where a note says an image is left out, read_file shows it again.")
+    "- Where a note says an image is left out, read_file shows it again."
+)
 # For a model that doesn't see images: they come as descriptions by a vision model (read_file)
 TEXT_ATTACHMENTS = (
     "- What the user attached stays in their message: documents as their text, other files as a placeholder like "
-    "[Attachment: photo.jpg (fileId: abc123) - Image].")
+    "[Attachment: photo.jpg (fileId: abc123) - Image]."
+)
 TEXT_IMAGES = (
     "- You don't see images yourself: read_file gives you a description of one by a vision model. Ask it what "
-    "matters with query, and have a part looked at closer with region, e.g. read_file(file=\"fox-1.png\", "
-    "region={\"left\": 50, \"top\": 0, \"right\": 100, \"bottom\": 50}) for its top right quarter (the edges are "
-    "percent of the image's width and height). A description can be wrong: say what it says, not more.")
+    'matters with query, and have a part looked at closer with region, e.g. read_file(file="fox-1.png", '
+    'region={"left": 50, "top": 0, "right": 100, "bottom": 50}) for its top right quarter (the edges are '
+    "percent of the image's width and height). A description can be wrong: say what it says, not more."
+)
 
 # In its place for an agent that also has the knowledge base, whose notes keep files (docs/knowledge_base.md, "Files")
 _ONLY_CONVERSATION_FILES = "Only files of this conversation can be placed."
-_ALSO_KEPT_FILES = ("Only files of this conversation and files that notes of your knowledge base keep can be placed; "
-                    "read_file reads the kept ones too, by the names they have there.")
+_ALSO_KEPT_FILES = (
+    "Only files of this conversation and files that notes of your knowledge base keep can be placed; "
+    "read_file reads the kept ones too, by the names they have there."
+)
 
 FILE_TOOL_NAMES = set(TOOL_GROUPS["files"])
 
@@ -93,11 +102,14 @@ def file_access_prompt(with_knowledge_base: bool = False, vision: bool = True) -
     The section on the conversation's files, for a model that sees images (vision) or one that gets
     descriptions of them; with the knowledge base, it also names the files notes keep.
     """
-    prompt = FILE_ACCESS_PROMPT.format(attachments=VISION_ATTACHMENTS if vision else TEXT_ATTACHMENTS,
-                                       images=VISION_IMAGES if vision else TEXT_IMAGES)
+    prompt = FILE_ACCESS_PROMPT.format(
+        attachments=VISION_ATTACHMENTS if vision else TEXT_ATTACHMENTS,
+        images=VISION_IMAGES if vision else TEXT_IMAGES,
+    )
     if not with_knowledge_base:
         return prompt
     return prompt.replace(_ONLY_CONVERSATION_FILES, _ALSO_KEPT_FILES)
+
 
 # Added when the Neo4j knowledge graph tools are enabled
 GRAPH_PROMPT = """## Knowledge Graph:
@@ -202,7 +214,12 @@ def hide_prompt(definition: str, with_knowledge_base: bool) -> str:
 
 
 # The section in a system prompt: from its heading to the next section, or to the end
-_HIDE_SECTION = re.compile(r"(?:\A|\n\n)(" + re.escape(HIDE_PROMPT.split("\n", 1)[0]) + r"\n.*?)(?=\n\n## |\Z)", re.S)
+_HIDE_SECTION = re.compile(
+    r"(?:\A|\n\n)("
+    + re.escape(HIDE_PROMPT.split("\n", 1)[0])
+    + r"\n.*?)(?=\n\n## |\Z)",
+    re.S,
+)
 
 
 def hide_section(system_prompt: str) -> str:
@@ -215,13 +232,16 @@ def without_hide_section(system_prompt: str) -> str:
     """A system prompt without its section on hidden content: what a device in family mode is shown of it."""
     return _HIDE_SECTION.sub("", system_prompt or "").lstrip("\n")
 
+
 # The section of the agent's skills (docs/skills.md), with the tool use_skill
 SKILLS_HEADING = "## Skills:"
-SKILLS_INTRO = ("You have skills: instructions for particular kinds of work, with what you would otherwise miss. "
-                "Before every answer, go through the list below and decide for each skill whether the request falls "
-                "under its description. If one does, your first action is to call use_skill with its name, before you "
-                "write anything, even if you think you know how; then follow it. Skip this only for a skill whose text "
-                "is already in this conversation.")
+SKILLS_INTRO = (
+    "You have skills: instructions for particular kinds of work, with what you would otherwise miss. "
+    "Before every answer, go through the list below and decide for each skill whether the request falls "
+    "under its description. If one does, your first action is to call use_skill with its name, before you "
+    "write anything, even if you think you know how; then follow it. Skip this only for a skill whose text "
+    "is already in this conversation."
+)
 
 
 def with_skills(system_prompt: str, skills: Iterable[dict]) -> str:
@@ -232,7 +252,10 @@ def with_skills(system_prompt: str, skills: Iterable[dict]) -> str:
     Args:
         skills: The agent's enabled skills ({"name", "description"}); none leaves the prompt as it is.
     """
-    lines = [f"- {skill['name']}: {' '.join(skill['description'].split())}" for skill in skills]
+    lines = [
+        f"- {skill['name']}: {' '.join(skill['description'].split())}"
+        for skill in skills
+    ]
     if not lines:
         return system_prompt
     return f"{system_prompt}\n\n{SKILLS_HEADING}\n{SKILLS_INTRO}\n" + "\n".join(lines)
@@ -243,11 +266,15 @@ INSTRUCTIONS_HEADING = "## Instructions for this conversation:"
 
 # The section of the MCP servers an answer has tools from (docs/mcp.md)
 MCP_HEADING = "## Tools from MCP servers:"
-MCP_INTRO = ("Some of your tools come from MCP servers, external services connected to this chat. Their names "
-             "start with the server's prefix. Mind what a tool changes outside this chat before you call it.")
+MCP_INTRO = (
+    "Some of your tools come from MCP servers, external services connected to this chat. Their names "
+    "start with the server's prefix. Mind what a tool changes outside this chat before you call it."
+)
 MCP_INSTRUCTIONS_CHARS = 2000
-MCP_UNAVAILABLE_INTRO = ("Not available in this answer (their tools may appear in earlier answers of this conversation, "
-                         "they just can't be used now; tell the user what to do if they ask for them):")
+MCP_UNAVAILABLE_INTRO = (
+    "Not available in this answer (their tools may appear in earlier answers of this conversation, "
+    "they just can't be used now; tell the user what to do if they ask for them):"
+)
 
 
 def build_system_prompt(
@@ -279,7 +306,11 @@ def build_system_prompt(
     else:
         names = set(tools)
 
-    identity = persona_prompt.strip() if persona_prompt and persona_prompt.strip() else IDENTITY_PROMPT
+    identity = (
+        persona_prompt.strip()
+        if persona_prompt and persona_prompt.strip()
+        else IDENTITY_PROMPT
+    )
     sections = [identity, FORMAT_PROMPT]
 
     if names:
@@ -318,7 +349,9 @@ def memory_today() -> date:
     return datetime.now(memory_time_zone()).date()
 
 
-def with_memory(system_prompt: str, memory: Optional[str], today: Optional[date] = None) -> str:
+def with_memory(
+    system_prompt: str, memory: Optional[str], today: Optional[date] = None
+) -> str:
     """
     The system prompt followed by the agent's memory of the user (the memory note of its knowledge
     base), for an agent with the knowledge base tools. Comes before the conversation's instructions.
@@ -347,7 +380,9 @@ def with_instructions(system_prompt: str, instructions: Iterable[str]) -> str:
     return f"{system_prompt}\n\n{section}" if system_prompt else section
 
 
-def with_mcp_servers(system_prompt: str, servers: Iterable[dict], unavailable: Iterable[dict] = ()) -> str:
+def with_mcp_servers(
+    system_prompt: str, servers: Iterable[dict], unavailable: Iterable[dict] = ()
+) -> str:
     """
     The system prompt with a section on the MCP servers of the answer: the ones it has tools from,
     and the ones that give none this time (the model would otherwise take tool results of earlier
@@ -366,9 +401,14 @@ def with_mcp_servers(system_prompt: str, servers: Iterable[dict], unavailable: I
         if instructions:
             if len(instructions) > MCP_INSTRUCTIONS_CHARS:
                 instructions = instructions[:MCP_INSTRUCTIONS_CHARS].rstrip() + " [...]"
-            line += "\n  The server's instructions:\n  " + instructions.replace("\n", "\n  ")
+            line += "\n  The server's instructions:\n  " + instructions.replace(
+                "\n", "\n  "
+            )
         lines.append(line)
-    missing = [f"- **{server['name']}** (tools `{server['prefix']}__*`): {server['reason']}" for server in unavailable]
+    missing = [
+        f"- **{server['name']}** (tools `{server['prefix']}__*`): {server['reason']}"
+        for server in unavailable
+    ]
     if not lines and not missing:
         return system_prompt
     section = f"{system_prompt}\n\n{MCP_HEADING}\n{MCP_INTRO}"

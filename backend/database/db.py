@@ -20,6 +20,7 @@ Example usage:
         time=1234567890
     )
 """
+
 import json
 import logging
 import os
@@ -29,7 +30,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Generator
 
-from sqlalchemy import create_engine, inspect, text, select, insert, update, delete, null, func, or_, case
+from sqlalchemy import (
+    create_engine,
+    inspect,
+    text,
+    select,
+    insert,
+    update,
+    delete,
+    null,
+    func,
+    or_,
+    case,
+)
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Engine, Connection
 from sqlalchemy.pool import QueuePool
@@ -116,31 +129,49 @@ def _with_file_ids(value, file_ids: dict):
 
 def _message_attachments(content: str) -> list[dict]:
     """The attachments of a stored message content ({"content", "attachments"} JSON), else []."""
-    if not content or not content.startswith('{'):
+    if not content or not content.startswith("{"):
         return []
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError:
         return []
-    attachments = parsed.get('attachments') if isinstance(parsed, dict) else None
-    return [att for att in attachments if isinstance(att, dict)] if isinstance(attachments, list) else []
+    attachments = parsed.get("attachments") if isinstance(parsed, dict) else None
+    return (
+        [att for att in attachments if isinstance(att, dict)]
+        if isinstance(attachments, list)
+        else []
+    )
 
 
 # The columns of an answer that are one version of it: in messages for the version shown, in
 # message_alternatives for the others (docs/answer_versions.md)
-ANSWER_VERSION_COLUMNS = ('type', 'content', 'time', 'rating', 'agent_status', 'agent_steps', 'agent_error',
-                          'model_id', 'model_name', 'usage')
+ANSWER_VERSION_COLUMNS = (
+    "type",
+    "content",
+    "time",
+    "rating",
+    "agent_status",
+    "agent_steps",
+    "agent_error",
+    "model_id",
+    "model_name",
+    "usage",
+)
 
 
 def _version_values(row) -> dict:
     """The columns of one version of an answer, from a messages or a message_alternatives row."""
-    return {column: _jsonb(row[column]) if column in ('agent_steps', 'usage') else row[column]
-            for column in ANSWER_VERSION_COLUMNS}
+    return {
+        column: _jsonb(row[column])
+        if column in ("agent_steps", "usage")
+        else row[column]
+        for column in ANSWER_VERSION_COLUMNS
+    }
 
 
 def _failed_without_text(row) -> bool:
     """An answer that failed before it wrote any text: not kept as a version when another replaces it."""
-    return row['agent_status'] == 'error' and not (row['content'] or '').strip()
+    return row["agent_status"] == "error" and not (row["content"] or "").strip()
 
 
 def _renumber_alternatives(conn: Connection, message_id: int) -> list[int]:
@@ -150,15 +181,25 @@ def _renumber_alternatives(conn: Connection, message_id: int) -> list[int]:
     Returns:
         The positions they had, in their order: the new position of each is its index + 1.
     """
-    old_positions = [row.position for row in conn.execute(
-        select(message_alternatives.c.position).where(message_alternatives.c.message_id == message_id)
-        .order_by(message_alternatives.c.position))]
+    old_positions = [
+        row.position
+        for row in conn.execute(
+            select(message_alternatives.c.position)
+            .where(message_alternatives.c.message_id == message_id)
+            .order_by(message_alternatives.c.position)
+        )
+    ]
     # In ascending order a version only moves down into a place that is free by then
     for index, position in enumerate(old_positions):
         if position != index + 1:
-            conn.execute(update(message_alternatives).where(
-                (message_alternatives.c.message_id == message_id) & (message_alternatives.c.position == position)
-            ).values(position=index + 1))
+            conn.execute(
+                update(message_alternatives)
+                .where(
+                    (message_alternatives.c.message_id == message_id)
+                    & (message_alternatives.c.position == position)
+                )
+                .values(position=index + 1)
+            )
     return old_positions
 
 
@@ -168,12 +209,18 @@ def _note_new_message(conn: Connection, conversation_id: str, message_id: int) -
     the message's time, unless it is already later. Message ids are the server's clock in
     milliseconds. updatedAt stays: the trigger skips updates that move lastMessageAt.
     """
-    stored_at = datetime.fromtimestamp(message_id / 1000, timezone.utc).replace(tzinfo=None)
+    stored_at = datetime.fromtimestamp(message_id / 1000, timezone.utc).replace(
+        tzinfo=None
+    )
     last = conversations.c.lastMessageAt
     conn.execute(
         update(conversations)
-        .where(conversations.c.id == conversation_id, or_(last.is_(None), last < stored_at))
-        .values(lastMessageAt=stored_at, updatedAt=conversations.c.updatedAt)  # No onupdate now()
+        .where(
+            conversations.c.id == conversation_id, or_(last.is_(None), last < stored_at)
+        )
+        .values(
+            lastMessageAt=stored_at, updatedAt=conversations.c.updatedAt
+        )  # No onupdate now()
     )
 
 
@@ -198,29 +245,42 @@ def backfill_uploaded_files(conn: Connection) -> tuple[int, int]:
 
     referencing = (
         select(messages.c.content, conversations.c.userId)
-        .select_from(messages.join(conversations, messages.c.conversationId == conversations.c.id))
-        .where(messages.c.content.like('%attachments%'))
+        .select_from(
+            messages.join(
+                conversations, messages.c.conversationId == conversations.c.id
+            )
+        )
+        .where(messages.c.content.like("%attachments%"))
         .order_by(messages.c.id)
     )
     owners: dict[str, int] = {}
     for content, user_id in conn.execute(referencing):
         for attachment in _message_attachments(content):
-            file_id = attachment.get('fileId', attachment.get('id'))
+            file_id = attachment.get("fileId", attachment.get("id"))
             if is_file_id(file_id):
                 owners.setdefault(file_id, user_id)
 
     added = 0
     if owners:
-        stmt = pg_insert(uploaded_files).values(
-            [{"file_id": file_id, "user_id": user_id} for file_id, user_id in owners.items()]
-        ).on_conflict_do_nothing(index_elements=['file_id'])
+        stmt = (
+            pg_insert(uploaded_files)
+            .values(
+                [
+                    {"file_id": file_id, "user_id": user_id}
+                    for file_id, user_id in owners.items()
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["file_id"])
+        )
         added = conn.execute(stmt).rowcount
 
     owned = {row[0] for row in conn.execute(select(uploaded_files.c.file_id))}
     return added, len(stored_file_ids() - owned)
 
 
-def _link_message_files(conn: Connection, conversation_id: str, message_id: int, content: str) -> int:
+def _link_message_files(
+    conn: Connection, conversation_id: str, message_id: int, content: str
+) -> int:
     """
     The files a stored message attaches now belong to its conversation (docs/files.md).
 
@@ -233,32 +293,50 @@ def _link_message_files(conn: Connection, conversation_id: str, message_id: int,
     """
     from backend.services.file_utils import is_file_id
 
-    owner = select(conversations.c.userId).where(conversations.c.id == conversation_id).scalar_subquery()
+    owner = (
+        select(conversations.c.userId)
+        .where(conversations.c.id == conversation_id)
+        .scalar_subquery()
+    )
     linked = 0
     for attachment in _message_attachments(content):
-        file_id = attachment.get('fileId', attachment.get('id'))
+        file_id = attachment.get("fileId", attachment.get("id"))
         if not is_file_id(file_id):
             continue
-        name = attachment.get('name') or attachment.get('fileName')
-        mime_type = attachment.get('mimeType')
-        size = attachment.get('fileSize', attachment.get('size'))
+        name = attachment.get("name") or attachment.get("fileName")
+        mime_type = attachment.get("mimeType")
+        size = attachment.get("fileSize", attachment.get("size"))
         linked += conn.execute(
             update(uploaded_files)
-            .where(uploaded_files.c.file_id == file_id, uploaded_files.c.conversation_id.is_(None),
-                   uploaded_files.c.user_id == owner)
+            .where(
+                uploaded_files.c.file_id == file_id,
+                uploaded_files.c.conversation_id.is_(None),
+                uploaded_files.c.user_id == owner,
+            )
             .values(
                 conversation_id=conversation_id,
                 message_id=message_id,
-                name=func.coalesce(uploaded_files.c.name, name if isinstance(name, str) else None),
-                mime_type=func.coalesce(uploaded_files.c.mime_type, mime_type if isinstance(mime_type, str) else None),
-                size_bytes=func.coalesce(uploaded_files.c.size_bytes,
-                                         size if isinstance(size, int) and not isinstance(size, bool) else None),
+                name=func.coalesce(
+                    uploaded_files.c.name, name if isinstance(name, str) else None
+                ),
+                mime_type=func.coalesce(
+                    uploaded_files.c.mime_type,
+                    mime_type if isinstance(mime_type, str) else None,
+                ),
+                size_bytes=func.coalesce(
+                    uploaded_files.c.size_bytes,
+                    size
+                    if isinstance(size, int) and not isinstance(size, bool)
+                    else None,
+                ),
             )
         ).rowcount
     return linked
 
 
-def _unlink_message_files(conn: Connection, conversation_id: str, condition=None) -> int:
+def _unlink_message_files(
+    conn: Connection, conversation_id: str, condition=None
+) -> int:
     """
     Files of deleted messages leave the conversation: its agent no longer sees them. The files
     themselves stay (their owner can still open them).
@@ -266,7 +344,9 @@ def _unlink_message_files(conn: Connection, conversation_id: str, condition=None
     Args:
         condition: Which of the conversation's files (on uploaded_files.c.message_id); None for all.
     """
-    stmt = update(uploaded_files).where(uploaded_files.c.conversation_id == conversation_id)
+    stmt = update(uploaded_files).where(
+        uploaded_files.c.conversation_id == conversation_id
+    )
     if condition is not None:
         stmt = stmt.where(condition)
     return conn.execute(stmt.values(conversation_id=None)).rowcount
@@ -277,7 +357,9 @@ def files_lack_conversations(engine: Engine) -> bool:
     inspector = inspect(engine)
     if not inspector.has_table("uploaded_files"):
         return True
-    return "conversation_id" not in {column["name"] for column in inspector.get_columns("uploaded_files")}
+    return "conversation_id" not in {
+        column["name"] for column in inspector.get_columns("uploaded_files")
+    }
 
 
 def backfill_file_conversations(conn: Connection) -> int:
@@ -292,11 +374,13 @@ def backfill_file_conversations(conn: Connection) -> int:
     """
     referencing = (
         select(messages.c.id, messages.c.conversationId, messages.c.content)
-        .where(messages.c.content.like('%attachments%'))
+        .where(messages.c.content.like("%attachments%"))
         .order_by(messages.c.id)
     )
-    return sum(_link_message_files(conn, conversation_id, message_id, content)
-               for message_id, conversation_id, content in conn.execute(referencing).fetchall())
+    return sum(
+        _link_message_files(conn, conversation_id, message_id, content)
+        for message_id, conversation_id, content in conn.execute(referencing).fetchall()
+    )
 
 
 def messages_lack_memory(engine: Engine) -> bool:
@@ -304,7 +388,9 @@ def messages_lack_memory(engine: Engine) -> bool:
     inspector = inspect(engine)
     if not inspector.has_table("messages"):
         return False  # A new database: no messages to fill in
-    return "memory_vault" not in {column["name"] for column in inspector.get_columns("messages")}
+    return "memory_vault" not in {
+        column["name"] for column in inspector.get_columns("messages")
+    }
 
 
 def backfill_message_memory(conn: Connection) -> int:
@@ -318,7 +404,8 @@ def backfill_message_memory(conn: Connection) -> int:
     Returns:
         Number of messages that got a memory.
     """
-    return conn.execute(text("""
+    return conn.execute(
+        text("""
         UPDATE messages m
         SET memory_vault = found.vault
         FROM (
@@ -335,7 +422,8 @@ def backfill_message_memory(conn: Connection) -> int:
             WHERE c.persona_id IS NOT NULL
         ) AS found
         WHERE found.id = m."conversationId" AND found.vault IS NOT NULL AND m.memory_vault IS NULL
-    """)).rowcount
+    """)
+    ).rowcount
 
 
 def personas_lack_creator(engine: Engine) -> bool:
@@ -343,7 +431,9 @@ def personas_lack_creator(engine: Engine) -> bool:
     inspector = inspect(engine)
     if not inspector.has_table("personas"):
         return False  # A new database: nothing to fill in or turn around
-    return "created_by" not in {column["name"] for column in inspector.get_columns("personas")}
+    return "created_by" not in {
+        column["name"] for column in inspector.get_columns("personas")
+    }
 
 
 def backfill_persona_creators(conn: Connection) -> int:
@@ -355,7 +445,8 @@ def backfill_persona_creators(conn: Connection) -> int:
     Returns:
         Number of agents that got a creator.
     """
-    return conn.execute(text("""
+    return conn.execute(
+        text("""
         UPDATE personas p
         SET created_by = top.user_id
         FROM (
@@ -367,7 +458,8 @@ def backfill_persona_creators(conn: Connection) -> int:
             ORDER BY c.persona_id, COUNT(*) DESC, c."userId"
         ) AS top
         WHERE p.id = top.persona_id AND p.hidden AND p.created_by IS NULL
-    """)).rowcount
+    """)
+    ).rowcount
 
 
 def personas_lack_public(engine: Engine) -> bool:
@@ -375,7 +467,9 @@ def personas_lack_public(engine: Engine) -> bool:
     inspector = inspect(engine)
     if not inspector.has_table("personas"):
         return False  # A new database: no agents to keep public
-    return "public" not in {column["name"] for column in inspector.get_columns("personas")}
+    return "public" not in {
+        column["name"] for column in inspector.get_columns("personas")
+    }
 
 
 def backfill_persona_public(conn: Connection) -> int:
@@ -387,8 +481,12 @@ def backfill_persona_public(conn: Connection) -> int:
     Returns:
         Number of agents that are public.
     """
-    conn.execute(text("UPDATE personas SET public = NOT (hidden AND created_by IS NOT NULL)"))
-    return conn.execute(text("SELECT COUNT(*) FROM personas WHERE public")).scalar() or 0
+    conn.execute(
+        text("UPDATE personas SET public = NOT (hidden AND created_by IS NOT NULL)")
+    )
+    return (
+        conn.execute(text("SELECT COUNT(*) FROM personas WHERE public")).scalar() or 0
+    )
 
 
 def reverse_sort_orders(conn: Connection) -> None:
@@ -398,12 +496,14 @@ def reverse_sort_orders(conn: Connection) -> None:
     once, in the transaction that adds personas.created_by (init_tables() or db_init).
     """
     for table in ("llm_models", "personas", "mcp_servers"):
-        conn.execute(text(f"""
+        conn.execute(
+            text(f"""
             UPDATE {table}
             SET sort_order = bounds.lowest + bounds.highest - COALESCE(sort_order, 0)
             FROM (SELECT MIN(COALESCE(sort_order, 0)) AS lowest, MAX(COALESCE(sort_order, 0)) AS highest
                   FROM {table}) AS bounds
-        """))
+        """)
+        )
 
 
 def prepare_database(engine: Engine) -> None:
@@ -432,41 +532,65 @@ def prepare_database(engine: Engine) -> None:
 def _prepare_vector(conn: Connection) -> None:
     """The vector extension, with the index rebuild after the switch from Alpine (prepare_database())."""
     try:
-        if conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first():
+        if conn.execute(
+            text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+        ).first():
             return
-        if not conn.execute(text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first():
-            log.info("This Postgres server has no pgvector (image pgvector/pgvector:pg16 has it); "
-                     "nothing needs it yet")
+        if not conn.execute(
+            text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
+        ).first():
+            log.info(
+                "This Postgres server has no pgvector (image pgvector/pgvector:pg16 has it); "
+                "nothing needs it yet"
+            )
             return
-        name, recorded, actual = conn.execute(text(
-            "SELECT datname, datcollversion, pg_database_collation_actual_version(oid) "
-            "FROM pg_database WHERE datname = current_database()"
-        )).one()
+        name, recorded, actual = conn.execute(
+            text(
+                "SELECT datname, datcollversion, pg_database_collation_actual_version(oid) "
+                "FROM pg_database WHERE datname = current_database()"
+            )
+        ).one()
         if recorded is None and actual is not None:
-            log.warning(f"Database {name} has no collation version but the server reports {actual}, as after "
-                        f"the switch from postgres:16-alpine: rebuilding its indexes")
-            conn.execute(text(f"REINDEX DATABASE {conn.dialect.identifier_preparer.quote(name)}"))
+            log.warning(
+                f"Database {name} has no collation version but the server reports {actual}, as after "
+                f"the switch from postgres:16-alpine: rebuilding its indexes"
+            )
+            conn.execute(
+                text(f"REINDEX DATABASE {conn.dialect.identifier_preparer.quote(name)}")
+            )
             log.info(f"Rebuilt the indexes of database {name}")
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         log.info(f"Created the vector extension in database {name}")
     except Exception as e:
-        log.error(f"Could not prepare the database (index rebuild after the switch from postgres:16-alpine, "
-                  f"vector extension); trying again on the next start: {e}")
+        log.error(
+            f"Could not prepare the database (index rebuild after the switch from postgres:16-alpine, "
+            f"vector extension); trying again on the next start: {e}"
+        )
 
 
 def _create_trigram_extension(conn: Connection) -> None:
     """pg_trgm for the index of the search over past chats (prepare_database())."""
     try:
-        if conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")).first():
+        if conn.execute(
+            text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+        ).first():
             return
-        if not conn.execute(text("SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm'")).first():
-            log.info("This Postgres server has no pg_trgm: the search over past chats scans the messages")
+        if not conn.execute(
+            text("SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm'")
+        ).first():
+            log.info(
+                "This Postgres server has no pg_trgm: the search over past chats scans the messages"
+            )
             return
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-        log.info("Created the pg_trgm extension (the index of the search over past chats)")
+        log.info(
+            "Created the pg_trgm extension (the index of the search over past chats)"
+        )
     except Exception as e:
-        log.error(f"Could not create the pg_trgm extension, the search over past chats scans the messages; "
-                  f"trying again on the next start: {e}")
+        log.error(
+            f"Could not create the pg_trgm extension, the search over past chats scans the messages; "
+            f"trying again on the next start: {e}"
+        )
 
 
 class Database:
@@ -523,11 +647,17 @@ class Database:
         # Build connection URL. The driver is psycopg2 (requirements.txt): from SQLAlchemy 2.1 on,
         # a plain postgresql:// URL means psycopg 3, which isn't installed
         if database_url or DATABASE_URL:
-            url = re.sub(r"^postgres(ql)?://", "postgresql+psycopg2://", database_url or DATABASE_URL)
+            url = re.sub(
+                r"^postgres(ql)?://",
+                "postgresql+psycopg2://",
+                database_url or DATABASE_URL,
+            )
         else:
             url = f"postgresql+psycopg2://{self._user}:{self._password}@{self._host}:{self._port}/{self._database}"
 
-        log.debug(f"Initializing database connection to {self._host}:{self._port}/{self._database}")
+        log.debug(
+            f"Initializing database connection to {self._host}:{self._port}/{self._database}"
+        )
 
         # Create engine with connection pooling
         self.engine: Engine = create_engine(
@@ -654,13 +784,13 @@ class Database:
             char = sql[i]
 
             # Check for dollar quote start/end
-            if char == '$':
+            if char == "$":
                 # Look for dollar quote tag (e.g., $$ or $tag$)
                 j = i + 1
-                while j < len(sql) and (sql[j].isalnum() or sql[j] == '_'):
+                while j < len(sql) and (sql[j].isalnum() or sql[j] == "_"):
                     j += 1
-                if j < len(sql) and sql[j] == '$':
-                    tag = sql[i:j + 1]
+                if j < len(sql) and sql[j] == "$":
+                    tag = sql[i : j + 1]
                     if not in_dollar_quote:
                         in_dollar_quote = True
                         dollar_tag = tag
@@ -672,8 +802,8 @@ class Database:
                     continue
 
             # Handle semicolons (statement separator) only outside quotes
-            if char == ';' and not in_dollar_quote:
-                stmt = ''.join(current).strip()
+            if char == ";" and not in_dollar_quote:
+                stmt = "".join(current).strip()
                 if stmt:
                     statements.append(stmt)
                 current = []
@@ -682,7 +812,7 @@ class Database:
             i += 1
 
         # Add final statement if any
-        stmt = ''.join(current).strip()
+        stmt = "".join(current).strip()
         if stmt:
             statements.append(stmt)
 
@@ -731,25 +861,35 @@ class Database:
 
             if backfill_file_owners:
                 added, unowned = backfill_uploaded_files(conn)
-                log.info(f"Created uploaded_files: {added} existing file(s) got the owner of the conversation "
-                         f"that references them, {unowned} without owner can't be read any more")
+                log.info(
+                    f"Created uploaded_files: {added} existing file(s) got the owner of the conversation "
+                    f"that references them, {unowned} without owner can't be read any more"
+                )
             if link_files:
                 linked = backfill_file_conversations(conn)
-                log.info(f"Files belong to conversations now: {linked} existing file(s) got the conversation "
-                         f"whose message attaches them")
+                log.info(
+                    f"Files belong to conversations now: {linked} existing file(s) got the conversation "
+                    f"whose message attaches them"
+                )
             if fill_memory:
                 filled = backfill_message_memory(conn)
-                log.info(f"Messages belong to a memory now: {filled} existing message(s) got the one of their "
-                         f"conversation's agent")
+                log.info(
+                    f"Messages belong to a memory now: {filled} existing message(s) got the one of their "
+                    f"conversation's agent"
+                )
             if add_creators:
                 reverse_sort_orders(conn)
                 creators = backfill_persona_creators(conn)
-                log.info(f"Higher sort orders come first now: turned the existing ones around; {creators} hidden "
-                         f"agent(s) got the user who talks to them as creator")
+                log.info(
+                    f"Higher sort orders come first now: turned the existing ones around; {creators} hidden "
+                    f"agent(s) got the user who talks to them as creator"
+                )
             if add_public:
                 public = backfill_persona_public(conn)
-                log.info(f"Agents are their creator's until made public now: {public} existing agent(s) are "
-                         f"public, hidden ones with a creator stay their creator's")
+                log.info(
+                    f"Agents are their creator's until made public now: {public} existing agent(s) are "
+                    f"public, hidden ones with a creator stay their creator's"
+                )
 
         log.info("Database tables initialized successfully")
 
@@ -825,13 +965,20 @@ class Database:
             Updated user dictionary or None if not found.
         """
         with self.connection() as conn:
-            stmt = update(users).where(users.c.id == user_id).values(oidc_sub=oidc_sub).returning(users)
+            stmt = (
+                update(users)
+                .where(users.c.id == user_id)
+                .values(oidc_sub=oidc_sub)
+                .returning(users)
+            )
             result = conn.execute(stmt).fetchone()
             if result:
                 log.info(f"Linked user {user_id} to an OIDC login")
             return self._row_to_dict(result)
 
-    def create_user(self, email: str, name: str = None, is_guest: bool = False, oidc_sub: str = None) -> dict:
+    def create_user(
+        self, email: str, name: str = None, is_guest: bool = False, oidc_sub: str = None
+    ) -> dict:
         """
         Create a new user.
 
@@ -845,13 +992,18 @@ class Database:
             The created user dictionary.
         """
         with self.connection() as conn:
-            stmt = insert(users).values(email=email, name=name, is_guest=is_guest,
-                                        oidc_sub=oidc_sub).returning(users)
+            stmt = (
+                insert(users)
+                .values(email=email, name=name, is_guest=is_guest, oidc_sub=oidc_sub)
+                .returning(users)
+            )
             result = conn.execute(stmt).fetchone()
             log.info(f"Created user: {email}")
             return self._row_to_dict(result)
 
-    def update_user(self, user_id: int, name: str = None, email: str = None) -> Optional[dict]:
+    def update_user(
+        self, user_id: int, name: str = None, email: str = None
+    ) -> Optional[dict]:
         """
         Update a user's information.
 
@@ -866,16 +1018,21 @@ class Database:
         log.debug(f"Updating user {user_id}: name={name}, email={email}")
         values = {}
         if name is not None:
-            values['name'] = name
+            values["name"] = name
         if email is not None:
-            values['email'] = email
+            values["email"] = email
 
         if not values:
             log.debug("No values to update")
             return self.get_user_by_id(user_id)
 
         with self.connection() as conn:
-            stmt = update(users).where(users.c.id == user_id).values(**values).returning(users)
+            stmt = (
+                update(users)
+                .where(users.c.id == user_id)
+                .values(**values)
+                .returning(users)
+            )
             result = conn.execute(stmt).fetchone()
             if result:
                 log.info(f"Updated user: {user_id}")
@@ -910,7 +1067,7 @@ class Database:
         self,
         conversation_id: str,
         user_id: int = None,
-        include_message_count: bool = False
+        include_message_count: bool = False,
     ) -> Optional[dict]:
         """
         Get a conversation by its ID.
@@ -927,19 +1084,24 @@ class Database:
         with self.connection() as conn:
             if include_message_count:
                 if user_id is not None:
-                    query = self._load_query("complex.sql", "get_conversation_with_message_count")
+                    query = self._load_query(
+                        "complex.sql", "get_conversation_with_message_count"
+                    )
                     result = conn.execute(
                         text(query),
-                        {"conversation_id": conversation_id, "user_id": user_id}
+                        {"conversation_id": conversation_id, "user_id": user_id},
                     ).fetchone()
                 else:
-                    query = self._load_query("complex.sql", "get_conversation_with_message_count_guest")
+                    query = self._load_query(
+                        "complex.sql", "get_conversation_with_message_count_guest"
+                    )
                     result = conn.execute(
-                        text(query),
-                        {"conversation_id": conversation_id}
+                        text(query), {"conversation_id": conversation_id}
                     ).fetchone()
             else:
-                stmt = select(conversations).where(conversations.c.id == conversation_id)
+                stmt = select(conversations).where(
+                    conversations.c.id == conversation_id
+                )
                 if user_id is not None:
                     stmt = stmt.where(conversations.c.userId == user_id)
                 result = conn.execute(stmt).fetchone()
@@ -966,7 +1128,11 @@ class Database:
             stmt = (
                 select(conversations)
                 .where(conversations.c.userId == user_id)
-                .order_by(func.coalesce(conversations.c.lastMessageAt, conversations.c.createdAt).desc())
+                .order_by(
+                    func.coalesce(
+                        conversations.c.lastMessageAt, conversations.c.createdAt
+                    ).desc()
+                )
             )
             results = conn.execute(stmt).fetchall()
             conv_list = [self._row_to_dict(row) for row in results]
@@ -988,7 +1154,7 @@ class Database:
         system_prompt: Optional[str] = None,
         parent_id: Optional[str] = None,
         fork_message_id: Optional[int] = None,
-        side_chat: bool = False
+        side_chat: bool = False,
     ) -> dict:
         """
         Create a new conversation.
@@ -1013,22 +1179,26 @@ class Database:
             The created conversation dictionary.
         """
         with self.connection() as conn:
-            stmt = insert(conversations).values(
-                id=conversation_id,
-                userId=user_id,
-                name=name,
-                participants=participants,
-                lastModified=last_modified,
-                model_id=model_id,
-                persona_id=persona_id,
-                persona_values=_jsonb(persona_values),
-                hidden=bool(hidden),
-                hidden_by=hidden_by,
-                system_prompt=system_prompt,
-                parent_id=parent_id,
-                fork_message_id=fork_message_id,
-                side_chat=bool(side_chat),
-            ).returning(conversations)
+            stmt = (
+                insert(conversations)
+                .values(
+                    id=conversation_id,
+                    userId=user_id,
+                    name=name,
+                    participants=participants,
+                    lastModified=last_modified,
+                    model_id=model_id,
+                    persona_id=persona_id,
+                    persona_values=_jsonb(persona_values),
+                    hidden=bool(hidden),
+                    hidden_by=hidden_by,
+                    system_prompt=system_prompt,
+                    parent_id=parent_id,
+                    fork_message_id=fork_message_id,
+                    side_chat=bool(side_chat),
+                )
+                .returning(conversations)
+            )
             result = conn.execute(stmt).fetchone()
             log.info(f"Created conversation: {conversation_id}")
             return self._row_to_dict(result)
@@ -1041,7 +1211,7 @@ class Database:
         created_at: datetime,
         updated_at: datetime,
         message_rows: list[dict],
-        hidden: bool = False
+        hidden: bool = False,
     ) -> dict:
         """
         Create a conversation with its messages in one transaction (conversation import).
@@ -1067,52 +1237,82 @@ class Database:
             The created conversation dictionary.
         """
         from sqlalchemy.dialects.postgresql import insert as pg_insert
+
         with self.connection() as conn:
-            result = conn.execute(insert(conversations).values(
-                id=conversation_id,
-                userId=user_id,
-                name=name,
-                participants=json.dumps(['user', 'Assistant']),
-                createdAt=created_at,
-                updatedAt=updated_at,
-                lastModified=int(updated_at.replace(tzinfo=timezone.utc).timestamp()),
-                hidden=bool(hidden),
-            ).returning(conversations)).fetchone()
+            result = conn.execute(
+                insert(conversations)
+                .values(
+                    id=conversation_id,
+                    userId=user_id,
+                    name=name,
+                    participants=json.dumps(["user", "Assistant"]),
+                    createdAt=created_at,
+                    updatedAt=updated_at,
+                    lastModified=int(
+                        updated_at.replace(tzinfo=timezone.utc).timestamp()
+                    ),
+                    hidden=bool(hidden),
+                )
+                .returning(conversations)
+            ).fetchone()
 
             previous_id = 0
             for row in message_rows:
-                values = {key: _jsonb(value) if key in ('agent_steps', 'usage') else value
-                          for key, value in row.items() if key != 'alternatives'}
-                alternatives = row.get('alternatives') or []
+                values = {
+                    key: _jsonb(value) if key in ("agent_steps", "usage") else value
+                    for key, value in row.items()
+                    if key != "alternatives"
+                }
+                alternatives = row.get("alternatives") or []
                 if not alternatives:
-                    values.pop('alternative_position', None)
-                message_id = max(values.pop('id'), previous_id + 1)
+                    values.pop("alternative_position", None)
+                message_id = max(values.pop("id"), previous_id + 1)
                 while True:
-                    stmt = pg_insert(messages).values(
-                        **values,
-                        id=message_id,
-                        conversationId=conversation_id,
-                        time=message_id // 1000,
-                        version=1,
-                        lastModified=message_id // 1000,
-                    ).on_conflict_do_nothing(index_elements=['id'])
+                    stmt = (
+                        pg_insert(messages)
+                        .values(
+                            **values,
+                            id=message_id,
+                            conversationId=conversation_id,
+                            time=message_id // 1000,
+                            version=1,
+                            lastModified=message_id // 1000,
+                        )
+                        .on_conflict_do_nothing(index_elements=["id"])
+                    )
                     if conn.execute(stmt).rowcount:
                         break
                     message_id += 1
                 previous_id = message_id
                 for alternative in alternatives:
-                    conn.execute(insert(message_alternatives).values(
-                        message_id=message_id, conversation_id=conversation_id, position=alternative['position'],
-                        tool_record=null(), **_version_values({column: alternative.get(column)
-                                                               for column in ANSWER_VERSION_COLUMNS})))
+                    conn.execute(
+                        insert(message_alternatives).values(
+                            message_id=message_id,
+                            conversation_id=conversation_id,
+                            position=alternative["position"],
+                            tool_record=null(),
+                            **_version_values(
+                                {
+                                    column: alternative.get(column)
+                                    for column in ANSWER_VERSION_COLUMNS
+                                }
+                            ),
+                        )
+                    )
                 # Attachments in no conversation yet (the file's first conversation keeps it)
-                _link_message_files(conn, conversation_id, message_id, values.get('content') or '')
+                _link_message_files(
+                    conn, conversation_id, message_id, values.get("content") or ""
+                )
 
             if previous_id:
                 _note_new_message(conn, conversation_id, previous_id)
-                result = conn.execute(select(conversations).where(conversations.c.id == conversation_id)).fetchone()
+                result = conn.execute(
+                    select(conversations).where(conversations.c.id == conversation_id)
+                ).fetchone()
 
-            log.info(f"Imported conversation {conversation_id} with {len(message_rows)} messages")
+            log.info(
+                f"Imported conversation {conversation_id} with {len(message_rows)} messages"
+            )
             return self._row_to_dict(result)
 
     # ==================== Side chats (docs/side_chats.md) ====================
@@ -1120,9 +1320,14 @@ class Database:
     def get_side_chats(self, parent_id: str) -> list[dict]:
         """The side chats of a conversation (not the ones made conversations of their own), oldest first."""
         with self.connection() as conn:
-            rows = conn.execute(select(conversations).where(
-                conversations.c.parent_id == parent_id, conversations.c.side_chat.is_(True)
-            ).order_by(conversations.c.createdAt, conversations.c.id)).fetchall()
+            rows = conn.execute(
+                select(conversations)
+                .where(
+                    conversations.c.parent_id == parent_id,
+                    conversations.c.side_chat.is_(True),
+                )
+                .order_by(conversations.c.createdAt, conversations.c.id)
+            ).fetchall()
             return [self._row_to_dict(row) for row in rows]
 
     def get_fork(self, conversation_id: str) -> Optional[dict]:
@@ -1131,24 +1336,41 @@ class Database:
         that isn't a side chat (any more), or whose conversation is gone.
         """
         with self.connection() as conn:
-            row = conn.execute(select(conversations.c.parent_id, conversations.c.fork_message_id).where(
-                conversations.c.id == conversation_id, conversations.c.side_chat.is_(True),
-                conversations.c.parent_id.is_not(None), conversations.c.fork_message_id.is_not(None)
-            )).fetchone()
-            return {'parent_id': row.parent_id, 'fork_message_id': row.fork_message_id} if row else None
+            row = conn.execute(
+                select(
+                    conversations.c.parent_id, conversations.c.fork_message_id
+                ).where(
+                    conversations.c.id == conversation_id,
+                    conversations.c.side_chat.is_(True),
+                    conversations.c.parent_id.is_not(None),
+                    conversations.c.fork_message_id.is_not(None),
+                )
+            ).fetchone()
+            return (
+                {"parent_id": row.parent_id, "fork_message_id": row.fork_message_id}
+                if row
+                else None
+            )
 
-    def get_files_until(self, conversation_id: str, user_id: int, until_id: int) -> list[dict]:
+    def get_files_until(
+        self, conversation_id: str, user_id: int, until_id: int
+    ) -> list[dict]:
         """A conversation's files that came with its messages up to until_id (a side chat's fork), oldest first."""
         with self.connection() as conn:
             stmt = (
                 select(uploaded_files)
-                .where(uploaded_files.c.conversation_id == conversation_id, uploaded_files.c.user_id == user_id,
-                       uploaded_files.c.message_id <= until_id)
+                .where(
+                    uploaded_files.c.conversation_id == conversation_id,
+                    uploaded_files.c.user_id == user_id,
+                    uploaded_files.c.message_id <= until_id,
+                )
                 .order_by(uploaded_files.c.created_at, uploaded_files.c.file_id)
             )
             return [self._row_to_dict(row) for row in conn.execute(stmt)]
 
-    def promote_side_chat(self, conversation_id: str, file_ids: Optional[dict] = None) -> Optional[dict]:
+    def promote_side_chat(
+        self, conversation_id: str, file_ids: Optional[dict] = None
+    ) -> Optional[dict]:
         """
         Make a side chat a conversation of its own: copy the messages of its parent up to the one
         it was forked from into it, with their tool records and the other versions of answers, and
@@ -1164,69 +1386,132 @@ class Database:
             chat is returned unchanged.
         """
         from sqlalchemy.dialects.postgresql import insert as pg_insert
+
         file_ids = file_ids or {}
         with self.connection() as conn:
-            conv = conn.execute(select(conversations).where(
-                conversations.c.id == conversation_id).with_for_update()).fetchone()
+            conv = conn.execute(
+                select(conversations)
+                .where(conversations.c.id == conversation_id)
+                .with_for_update()
+            ).fetchone()
             if conv is None or not conv.side_chat:
                 return self._row_to_dict(conv)
             parent_id, fork = conv.parent_id, conv.fork_message_id
             copied = {}  # The parent's message id: the copy's
             if parent_id is not None and fork is not None:
-                rows = conn.execute(select(messages).where(
-                    messages.c.conversationId == parent_id, messages.c.id <= fork).order_by(messages.c.id)).fetchall()
-                records = {row.message_id: row.record for row in conn.execute(
-                    select(message_tool_records).where(message_tool_records.c.conversation_id == parent_id,
-                                                       message_tool_records.c.message_id <= fork))}
+                rows = conn.execute(
+                    select(messages)
+                    .where(
+                        messages.c.conversationId == parent_id, messages.c.id <= fork
+                    )
+                    .order_by(messages.c.id)
+                ).fetchall()
+                records = {
+                    row.message_id: row.record
+                    for row in conn.execute(
+                        select(message_tool_records).where(
+                            message_tool_records.c.conversation_id == parent_id,
+                            message_tool_records.c.message_id <= fork,
+                        )
+                    )
+                }
                 versions: dict = {}
-                for row in conn.execute(select(message_alternatives).where(
-                        message_alternatives.c.conversation_id == parent_id, message_alternatives.c.message_id <= fork
-                ).order_by(message_alternatives.c.message_id, message_alternatives.c.position)):
-                    versions.setdefault(row.message_id, []).append(self._row_to_dict(row))
+                for row in conn.execute(
+                    select(message_alternatives)
+                    .where(
+                        message_alternatives.c.conversation_id == parent_id,
+                        message_alternatives.c.message_id <= fork,
+                    )
+                    .order_by(
+                        message_alternatives.c.message_id,
+                        message_alternatives.c.position,
+                    )
+                ):
+                    versions.setdefault(row.message_id, []).append(
+                        self._row_to_dict(row)
+                    )
 
                 previous_id = 0
                 for row in rows:
                     values = self._row_to_dict(row)
-                    original_id = values.pop('id')
-                    for column in ('conversationId', 'updated_at', 'memory_vault'):
+                    original_id = values.pop("id")
+                    for column in ("conversationId", "updated_at", "memory_vault"):
                         values.pop(column, None)
-                    values = {key: _jsonb(_with_file_ids(value, file_ids)) if key in ('agent_steps', 'usage')
-                              else _with_file_ids(value, file_ids) for key, value in values.items()}
+                    values = {
+                        key: _jsonb(_with_file_ids(value, file_ids))
+                        if key in ("agent_steps", "usage")
+                        else _with_file_ids(value, file_ids)
+                        for key, value in values.items()
+                    }
                     message_id = max(original_id, previous_id + 1)
-                    while not conn.execute(pg_insert(messages).values(
-                            **values, id=message_id, conversationId=conversation_id
-                    ).on_conflict_do_nothing(index_elements=['id'])).rowcount:
+                    while not conn.execute(
+                        pg_insert(messages)
+                        .values(**values, id=message_id, conversationId=conversation_id)
+                        .on_conflict_do_nothing(index_elements=["id"])
+                    ).rowcount:
                         message_id += 1
                     previous_id = message_id
                     copied[original_id] = message_id
                     if original_id in records:
-                        conn.execute(insert(message_tool_records).values(
-                            message_id=message_id, conversation_id=conversation_id,
-                            record=_with_file_ids(records[original_id], file_ids)))
+                        conn.execute(
+                            insert(message_tool_records).values(
+                                message_id=message_id,
+                                conversation_id=conversation_id,
+                                record=_with_file_ids(records[original_id], file_ids),
+                            )
+                        )
                     for version in versions.get(original_id, []):
-                        conn.execute(insert(message_alternatives).values(
-                            message_id=message_id, conversation_id=conversation_id, position=version['position'],
-                            tool_record=_jsonb(_with_file_ids(version.get('tool_record'), file_ids)),
-                            **{column: _jsonb(_with_file_ids(value, file_ids)) if column in ('agent_steps', 'usage')
-                               else value for column, value in _version_values(version).items()}))
+                        conn.execute(
+                            insert(message_alternatives).values(
+                                message_id=message_id,
+                                conversation_id=conversation_id,
+                                position=version["position"],
+                                tool_record=_jsonb(
+                                    _with_file_ids(version.get("tool_record"), file_ids)
+                                ),
+                                **{
+                                    column: _jsonb(_with_file_ids(value, file_ids))
+                                    if column in ("agent_steps", "usage")
+                                    else value
+                                    for column, value in _version_values(
+                                        version
+                                    ).items()
+                                },
+                            )
+                        )
 
             # The copies of the files: rows of their own in this conversation, at the copied messages
             for original, copy in file_ids.items():
-                row = conn.execute(select(uploaded_files).where(uploaded_files.c.file_id == original)).fetchone()
+                row = conn.execute(
+                    select(uploaded_files).where(uploaded_files.c.file_id == original)
+                ).fetchone()
                 if row is None:
                     continue
                 values = self._row_to_dict(row)
-                values.update(file_id=copy, conversation_id=conversation_id,
-                              message_id=copied.get(values.get('message_id')))
+                values.update(
+                    file_id=copy,
+                    conversation_id=conversation_id,
+                    message_id=copied.get(values.get("message_id")),
+                )
                 conn.execute(insert(uploaded_files).values(**values))
 
             # fork_message_id now names the copy of the message it was forked from: the chat shows
             # "Forked from" after it (the last copy, if that message was deleted from the parent)
-            result = conn.execute(update(conversations).where(conversations.c.id == conversation_id).values(
-                side_chat=False, fork_message_id=copied.get(fork, max(copied.values(), default=None))
-            ).returning(conversations)).fetchone()
-            log.info(f"Side chat {conversation_id} made a conversation: {len(copied)} messages and "
-                     f"{len(file_ids)} files of {parent_id} copied")
+            result = conn.execute(
+                update(conversations)
+                .where(conversations.c.id == conversation_id)
+                .values(
+                    side_chat=False,
+                    fork_message_id=copied.get(
+                        fork, max(copied.values(), default=None)
+                    ),
+                )
+                .returning(conversations)
+            ).fetchone()
+            log.info(
+                f"Side chat {conversation_id} made a conversation: {len(copied)} messages and "
+                f"{len(file_ids)} files of {parent_id} copied"
+            )
             return self._row_to_dict(result)
 
     def update_conversation(
@@ -1241,7 +1526,7 @@ class Database:
         persona_values=UNSET,
         hidden=UNSET,
         hidden_by=UNSET,
-        system_prompt=UNSET
+        system_prompt=UNSET,
     ) -> Optional[dict]:
         """
         Update a conversation.
@@ -1263,27 +1548,29 @@ class Database:
         Returns:
             Updated conversation dictionary or None if not found.
         """
-        log.debug(f"Updating conversation {conversation_id}: name={name and name[:100]}, version={version}, "
-                  f"model_id={model_id}, persona_id={persona_id}")
+        log.debug(
+            f"Updating conversation {conversation_id}: name={name and name[:100]}, version={version}, "
+            f"model_id={model_id}, persona_id={persona_id}"
+        )
         values = {}
         if name is not None:
-            values['name'] = name
+            values["name"] = name
         if version is not None:
-            values['version'] = version
+            values["version"] = version
         if last_modified is not None:
-            values['lastModified'] = last_modified
+            values["lastModified"] = last_modified
         if model_id is not UNSET:
-            values['model_id'] = model_id
+            values["model_id"] = model_id
         if persona_id is not UNSET:
-            values['persona_id'] = persona_id
+            values["persona_id"] = persona_id
         if persona_values is not UNSET:
-            values['persona_values'] = _jsonb(persona_values)
+            values["persona_values"] = _jsonb(persona_values)
         if hidden is not UNSET:
-            values['hidden'] = bool(hidden)
+            values["hidden"] = bool(hidden)
         if hidden_by is not UNSET:
-            values['hidden_by'] = hidden_by
+            values["hidden_by"] = hidden_by
         if system_prompt is not UNSET:
-            values['system_prompt'] = system_prompt
+            values["system_prompt"] = system_prompt
 
         if not values:
             log.debug("No values to update")
@@ -1333,7 +1620,9 @@ class Database:
         """
         log.debug(f"Getting owner for conversation: {conversation_id}")
         with self.connection() as conn:
-            stmt = select(conversations.c.userId).where(conversations.c.id == conversation_id)
+            stmt = select(conversations.c.userId).where(
+                conversations.c.id == conversation_id
+            )
             result = conn.execute(stmt).fetchone()
             owner_id = result[0] if result else None
             log.debug(f"Conversation {conversation_id} owner: {owner_id}")
@@ -1343,7 +1632,9 @@ class Database:
     # Message CRUD Operations
     # =========================================================================
 
-    def get_message_by_id(self, message_id: int, conversation_id: str) -> Optional[dict]:
+    def get_message_by_id(
+        self, message_id: int, conversation_id: str
+    ) -> Optional[dict]:
         """
         Get a message by its ID.
 
@@ -1357,8 +1648,8 @@ class Database:
         log.debug(f"Getting message: {message_id} from conversation {conversation_id}")
         with self.connection() as conn:
             stmt = select(messages).where(
-                (messages.c.id == message_id) &
-                (messages.c.conversationId == conversation_id)
+                (messages.c.id == message_id)
+                & (messages.c.conversationId == conversation_id)
             )
             result = conn.execute(stmt).fetchone()
             msg = self._row_to_dict(result)
@@ -1373,7 +1664,7 @@ class Database:
         conversation_id: str,
         before_timestamp: int = None,
         after_timestamp: int = None,
-        limit: int = 30
+        limit: int = 30,
     ) -> list[dict]:
         """
         Get messages from a conversation.
@@ -1387,19 +1678,28 @@ class Database:
         Returns:
             List of message dictionaries.
         """
-        log.debug(f"Getting messages for {conversation_id}: before={before_timestamp}, after={after_timestamp}, limit={limit}")
+        log.debug(
+            f"Getting messages for {conversation_id}: before={before_timestamp}, after={after_timestamp}, limit={limit}"
+        )
         with self.connection() as conn:
             if before_timestamp is not None:
                 query = self._load_query("complex.sql", "get_messages_before_timestamp")
                 results = conn.execute(
                     text(query),
-                    {"conversation_id": conversation_id, "before_timestamp": before_timestamp, "limit": limit}
+                    {
+                        "conversation_id": conversation_id,
+                        "before_timestamp": before_timestamp,
+                        "limit": limit,
+                    },
                 ).fetchall()
             elif after_timestamp is not None:
                 query = self._load_query("complex.sql", "get_messages_after_timestamp")
                 results = conn.execute(
                     text(query),
-                    {"conversation_id": conversation_id, "after_timestamp": after_timestamp}
+                    {
+                        "conversation_id": conversation_id,
+                        "after_timestamp": after_timestamp,
+                    },
                 ).fetchall()
             else:
                 stmt = (
@@ -1411,10 +1711,14 @@ class Database:
                 results = conn.execute(stmt).fetchall()
 
             msg_list = [self._row_to_dict(row) for row in results]
-            log.debug(f"Retrieved {len(msg_list)} messages for conversation {conversation_id}")
+            log.debug(
+                f"Retrieved {len(msg_list)} messages for conversation {conversation_id}"
+            )
             return msg_list
 
-    def get_newest_messages(self, conversation_id: str, limit: int = 20, before_id: int = None) -> list[dict]:
+    def get_newest_messages(
+        self, conversation_id: str, limit: int = 20, before_id: int = None
+    ) -> list[dict]:
         """
         A conversation's newest messages, oldest first, for the browsers' sync.
 
@@ -1435,11 +1739,16 @@ class Database:
             if before_id is not None:
                 condition &= messages.c.id < before_id
             results = conn.execute(
-                select(messages).where(condition).order_by(messages.c.id.desc()).limit(limit)
+                select(messages)
+                .where(condition)
+                .order_by(messages.c.id.desc())
+                .limit(limit)
             ).fetchall()
             return [self._row_to_dict(row) for row in reversed(results)]
 
-    def get_system_messages(self, conversation_id: str, before_id: int = None) -> list[dict]:
+    def get_system_messages(
+        self, conversation_id: str, before_id: int = None
+    ) -> list[dict]:
         """
         Get a conversation's system messages, oldest first.
 
@@ -1451,15 +1760,21 @@ class Database:
             List of message dictionaries.
         """
         with self.connection() as conn:
-            condition = (messages.c.conversationId == conversation_id) & (messages.c.roleName == 'system')
+            condition = (messages.c.conversationId == conversation_id) & (
+                messages.c.roleName == "system"
+            )
             if before_id is not None:
                 condition &= messages.c.id < before_id
-            results = conn.execute(select(messages).where(condition).order_by(messages.c.id)).fetchall()
+            results = conn.execute(
+                select(messages).where(condition).order_by(messages.c.id)
+            ).fetchall()
             return [self._row_to_dict(row) for row in results]
 
     # ==================== Memory review ====================
 
-    def get_messages_for_review(self, conversation_id: str, after_id: int, context: int = 4) -> tuple[list[dict], list[dict]]:
+    def get_messages_for_review(
+        self, conversation_id: str, after_id: int, context: int = 4
+    ) -> tuple[list[dict], list[dict]]:
         """
         A conversation's messages for the memory review, oldest first, without system messages.
 
@@ -1472,15 +1787,33 @@ class Database:
             (the last `context` messages up to after_id, the messages after it)
         """
         with self.connection() as conn:
-            base = select(messages).where(messages.c.conversationId == conversation_id,
-                                          messages.c.roleName != 'system')
-            new = conn.execute(base.where(messages.c.id > after_id).order_by(messages.c.id)).fetchall()
-            earlier = conn.execute(base.where(messages.c.id <= after_id)
-                                   .order_by(messages.c.id.desc()).limit(context)).fetchall() if context else []
-        return [self._row_to_dict(row) for row in reversed(earlier)], [self._row_to_dict(row) for row in new]
+            base = select(messages).where(
+                messages.c.conversationId == conversation_id,
+                messages.c.roleName != "system",
+            )
+            new = conn.execute(
+                base.where(messages.c.id > after_id).order_by(messages.c.id)
+            ).fetchall()
+            earlier = (
+                conn.execute(
+                    base.where(messages.c.id <= after_id)
+                    .order_by(messages.c.id.desc())
+                    .limit(context)
+                ).fetchall()
+                if context
+                else []
+            )
+        return [self._row_to_dict(row) for row in reversed(earlier)], [
+            self._row_to_dict(row) for row in new
+        ]
 
-    def get_conversations_for_memory_review(self, idle_before: datetime, active_after: datetime,
-                                            retry_before: datetime, limit: int = 20) -> list[dict]:
+    def get_conversations_for_memory_review(
+        self,
+        idle_before: datetime,
+        active_after: datetime,
+        retry_before: datetime,
+        limit: int = 20,
+    ) -> list[dict]:
         """
         Conversations the memory review should read: of a signed-in user, with an enabled persona
         that selects the knowledge base, a message newer than the last review, no new message since
@@ -1491,7 +1824,8 @@ class Database:
             Rows with id, userId, persona_id, memory_reviewed_until and last_message_id.
         """
         with self.connection() as conn:
-            rows = conn.execute(text('''
+            rows = conn.execute(
+                text("""
                 SELECT c.id, c."userId", c.persona_id, c.memory_reviewed_until, max(m.id) AS last_message_id
                 FROM conversations c
                 JOIN users u ON u.id = c."userId" AND NOT coalesce(u.is_guest, false)
@@ -1504,8 +1838,14 @@ class Database:
                 HAVING max(m.id) > coalesce(c.memory_reviewed_until, 0)
                 ORDER BY max(c."lastMessageAt")
                 LIMIT :limit
-            '''), {"idle_before": idle_before, "active_after": active_after, "retry_before": retry_before,
-                   "limit": limit}).fetchall()
+            """),
+                {
+                    "idle_before": idle_before,
+                    "active_after": active_after,
+                    "retry_before": retry_before,
+                    "limit": limit,
+                },
+            ).fetchall()
         return [dict(row._mapping) for row in rows]
 
     def get_memory_dream_activity(self, after_id: int, until_id: int) -> list[dict]:
@@ -1518,7 +1858,8 @@ class Database:
         first_message_id and last_message_id in that range.
         """
         with self.connection() as conn:
-            rows = conn.execute(text('''
+            rows = conn.execute(
+                text("""
                 SELECT c."userId" AS user_id,
                        CASE WHEN coalesce(p.own_memory, false) THEN p.id ELSE 0 END AS vault,
                        c.id AS conversation_id, c.name, c.persona_id, (c.hidden OR p.hidden) AS hidden,
@@ -1531,7 +1872,9 @@ class Database:
                                    AND m.id > :after_id AND m.id <= :until_id
                 GROUP BY c."userId", p.own_memory, p.id, c.id
                 ORDER BY min(m.id)
-            '''), {"after_id": after_id, "until_id": until_id}).fetchall()
+            """),
+                {"after_id": after_id, "until_id": until_id},
+            ).fetchall()
         return [dict(row._mapping) for row in rows]
 
     def get_memory_dreams(self) -> dict[tuple[int, int], dict]:
@@ -1540,20 +1883,39 @@ class Database:
             rows = conn.execute(select(memory_dreams)).fetchall()
         return {(row.user_id, row.vault): self._row_to_dict(row) for row in rows}
 
-    def set_memory_dream(self, user_id: int, vault: int, dreamed_until: Optional[int] = None,
-                         failed: bool = False) -> None:
+    def set_memory_dream(
+        self,
+        user_id: int,
+        vault: int,
+        dreamed_until: Optional[int] = None,
+        failed: bool = False,
+    ) -> None:
         """Record a run of the nightly consolidation: how far it got (None keeps it) and whether it failed."""
-        values = {"failed_at": datetime.now(timezone.utc).replace(tzinfo=None) if failed else None}
+        values = {
+            "failed_at": datetime.now(timezone.utc).replace(tzinfo=None)
+            if failed
+            else None
+        }
         if dreamed_until is not None:
             values["dreamed_until"] = dreamed_until
-        statement = pg_insert(memory_dreams).values(user_id=user_id, vault=vault, **values)
+        statement = pg_insert(memory_dreams).values(
+            user_id=user_id, vault=vault, **values
+        )
         with self.connection() as conn:
-            conn.execute(statement.on_conflict_do_update(
-                index_elements=[memory_dreams.c.user_id, memory_dreams.c.vault],
-                set_={**values, "updated_at": func.now()}))
+            conn.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[memory_dreams.c.user_id, memory_dreams.c.vault],
+                    set_={**values, "updated_at": func.now()},
+                )
+            )
 
-    def set_memory_review(self, conversation_id: str, reviewed_until: Optional[int] = None,
-                          failed: bool = False, vault: Optional[int] = None) -> None:
+    def set_memory_review(
+        self,
+        conversation_id: str,
+        reviewed_until: Optional[int] = None,
+        failed: bool = False,
+        vault: Optional[int] = None,
+    ) -> None:
         """
         Record a memory review: the newest message id it read (None keeps the stored one), and
         whether it failed (the time, so the next try waits) or not (clears a failure).
@@ -1563,23 +1925,39 @@ class Database:
                 the messages up to there that belong to no memory join this one, so its agents can
                 search them (docs/past_chats.md); messages with a memory keep theirs.
         """
-        values = {"memory_review_failed_at": datetime.now(timezone.utc).replace(tzinfo=None) if failed else None,
-                  "updatedAt": conversations.c.updatedAt}  # No onupdate now(); the trigger skips these columns
+        values = {
+            "memory_review_failed_at": datetime.now(timezone.utc).replace(tzinfo=None)
+            if failed
+            else None,
+            "updatedAt": conversations.c.updatedAt,
+        }  # No onupdate now(); the trigger skips these columns
         if reviewed_until is not None:
             values["memory_reviewed_until"] = reviewed_until
         with self.connection() as conn:
-            conn.execute(update(conversations).where(conversations.c.id == conversation_id).values(**values))
+            conn.execute(
+                update(conversations)
+                .where(conversations.c.id == conversation_id)
+                .values(**values)
+            )
             if vault is not None and reviewed_until is not None and not failed:
-                claimed = conn.execute(update(messages).where(
-                    messages.c.conversationId == conversation_id,
-                    messages.c.id <= reviewed_until,
-                    messages.c.memory_vault.is_(None),
-                ).values(memory_vault=vault, updated_at=messages.c.updated_at)).rowcount  # Not a change of the message
+                claimed = conn.execute(
+                    update(messages)
+                    .where(
+                        messages.c.conversationId == conversation_id,
+                        messages.c.id <= reviewed_until,
+                        messages.c.memory_vault.is_(None),
+                    )
+                    .values(memory_vault=vault, updated_at=messages.c.updated_at)
+                ).rowcount  # Not a change of the message
                 if claimed:
-                    log.info(f"Memory review of conversation {conversation_id}: {claimed} message(s) joined "
-                             f"memory {vault}")
+                    log.info(
+                        f"Memory review of conversation {conversation_id}: {claimed} message(s) joined "
+                        f"memory {vault}"
+                    )
 
-    def join_memory(self, conversation_id: str, vault: int) -> tuple[int, int, Optional[int]]:
+    def join_memory(
+        self, conversation_id: str, vault: int
+    ) -> tuple[int, int, Optional[int]]:
         """
         The memory review of an agent that doesn't save on its own (personas.auto_memory off): the
         conversation's messages that belong to no memory join this one, as after a review, and the
@@ -1590,26 +1968,48 @@ class Database:
             the newest message's id: the mark; None for a conversation without messages)
         """
         with self.connection() as conn:
-            newest = conn.execute(select(func.max(messages.c.id))
-                                  .where(messages.c.conversationId == conversation_id)).scalar()
+            newest = conn.execute(
+                select(func.max(messages.c.id)).where(
+                    messages.c.conversationId == conversation_id
+                )
+            ).scalar()
             if newest is None:
                 return 0, 0, None
-            conn.execute(update(conversations).where(conversations.c.id == conversation_id).values(
-                memory_reviewed_until=newest, memory_review_failed_at=None,
-                updatedAt=conversations.c.updatedAt))  # No change of the conversation, as in set_memory_review()
-            joined = conn.execute(update(messages).where(
-                messages.c.conversationId == conversation_id,
-                messages.c.id <= newest,
-                messages.c.memory_vault.is_(None),
-            ).values(memory_vault=vault, updated_at=messages.c.updated_at)).rowcount  # Not a change of the message
-            elsewhere = conn.execute(select(func.count()).select_from(messages).where(
-                messages.c.conversationId == conversation_id,
-                messages.c.memory_vault.is_not(None),
-                messages.c.memory_vault != vault,
-            )).scalar() or 0
+            conn.execute(
+                update(conversations)
+                .where(conversations.c.id == conversation_id)
+                .values(
+                    memory_reviewed_until=newest,
+                    memory_review_failed_at=None,
+                    updatedAt=conversations.c.updatedAt,
+                )
+            )  # No change of the conversation, as in set_memory_review()
+            joined = conn.execute(
+                update(messages)
+                .where(
+                    messages.c.conversationId == conversation_id,
+                    messages.c.id <= newest,
+                    messages.c.memory_vault.is_(None),
+                )
+                .values(memory_vault=vault, updated_at=messages.c.updated_at)
+            ).rowcount  # Not a change of the message
+            elsewhere = (
+                conn.execute(
+                    select(func.count())
+                    .select_from(messages)
+                    .where(
+                        messages.c.conversationId == conversation_id,
+                        messages.c.memory_vault.is_not(None),
+                        messages.c.memory_vault != vault,
+                    )
+                ).scalar()
+                or 0
+            )
         if joined:
-            log.info(f"Memory of conversation {conversation_id}: {joined} message(s) joined memory {vault}, "
-                     f"nothing saved (the agent doesn't save on its own)")
+            log.info(
+                f"Memory of conversation {conversation_id}: {joined} message(s) joined memory {vault}, "
+                f"nothing saved (the agent doesn't save on its own)"
+            )
         return joined, elsewhere, newest
 
     def get_message_count(self, conversation_id: str) -> int:
@@ -1644,8 +2044,11 @@ class Database:
             model_name, created_at), or None if the conversation has none.
         """
         with self.connection() as conn:
-            row = conn.execute(select(conversation_summaries).where(
-                conversation_summaries.c.conversation_id == conversation_id)).fetchone()
+            row = conn.execute(
+                select(conversation_summaries).where(
+                    conversation_summaries.c.conversation_id == conversation_id
+                )
+            ).fetchone()
             return self._row_to_dict(row)
 
     def save_conversation_summary(
@@ -1654,7 +2057,7 @@ class Database:
         covers_until: int,
         message_count: int,
         content: str,
-        model_name: Optional[str] = None
+        model_name: Optional[str] = None,
     ) -> dict:
         """
         Store a conversation's summary, replacing the one it had.
@@ -1673,17 +2076,23 @@ class Database:
         import time as time_module
 
         values = {
-            'covers_until': covers_until,
-            'message_count': message_count,
-            'content': content,
-            'model_name': model_name,
-            'created_at': int(time_module.time()),
+            "covers_until": covers_until,
+            "message_count": message_count,
+            "content": content,
+            "model_name": model_name,
+            "created_at": int(time_module.time()),
         }
         with self.connection() as conn:
-            stmt = pg_insert(conversation_summaries).values(conversation_id=conversation_id, **values)
-            stmt = stmt.on_conflict_do_update(index_elements=['conversation_id'], set_=values)
+            stmt = pg_insert(conversation_summaries).values(
+                conversation_id=conversation_id, **values
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["conversation_id"], set_=values
+            )
             row = conn.execute(stmt.returning(conversation_summaries)).fetchone()
-            log.info(f"Stored the summary of {conversation_id}: {message_count} messages up to {covers_until}")
+            log.info(
+                f"Stored the summary of {conversation_id}: {message_count} messages up to {covers_until}"
+            )
             return self._row_to_dict(row)
 
     def get_memory_snapshot(self, conversation_id: str) -> Optional[dict]:
@@ -1694,37 +2103,66 @@ class Database:
             The row (conversation_id, vault, family_mode, content, day, taken_at), or None.
         """
         with self.connection() as conn:
-            row = conn.execute(select(conversation_memory_snapshots).where(
-                conversation_memory_snapshots.c.conversation_id == conversation_id)).fetchone()
+            row = conn.execute(
+                select(conversation_memory_snapshots).where(
+                    conversation_memory_snapshots.c.conversation_id == conversation_id
+                )
+            ).fetchone()
             return self._row_to_dict(row)
 
-    def save_memory_snapshot(self, conversation_id: str, vault: int, family_mode: bool, content: str, day) -> None:
+    def save_memory_snapshot(
+        self, conversation_id: str, vault: int, family_mode: bool, content: str, day
+    ) -> None:
         """Store the memory a conversation's system prompt shows from now on, replacing the one it had."""
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        values = {'vault': vault, 'family_mode': family_mode, 'content': content, 'day': day,
-                  'taken_at': datetime.now(timezone.utc).replace(tzinfo=None)}
+        values = {
+            "vault": vault,
+            "family_mode": family_mode,
+            "content": content,
+            "day": day,
+            "taken_at": datetime.now(timezone.utc).replace(tzinfo=None),
+        }
         with self.connection() as conn:
-            stmt = pg_insert(conversation_memory_snapshots).values(conversation_id=conversation_id, **values)
-            conn.execute(stmt.on_conflict_do_update(index_elements=['conversation_id'], set_=values))
+            stmt = pg_insert(conversation_memory_snapshots).values(
+                conversation_id=conversation_id, **values
+            )
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["conversation_id"], set_=values
+                )
+            )
 
     def get_memory_notes(self, message_ids: List[int]) -> Dict[int, dict]:
         """The memory notes the model got with these user messages (memory_snapshot.py), by message id."""
         if not message_ids:
             return {}
         with self.connection() as conn:
-            rows = conn.execute(select(message_memory_notes).where(
-                message_memory_notes.c.message_id.in_(list(message_ids)))).fetchall()
+            rows = conn.execute(
+                select(message_memory_notes).where(
+                    message_memory_notes.c.message_id.in_(list(message_ids))
+                )
+            ).fetchall()
             return {row.message_id: self._row_to_dict(row) for row in rows}
 
-    def save_memory_note(self, message_id: int, conversation_id: str, note: str, memory: str, day) -> None:
+    def save_memory_note(
+        self, message_id: int, conversation_id: str, note: str, memory: str, day
+    ) -> None:
         """Keep the memory note the model got with a user message; a message keeps its first one."""
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         with self.connection() as conn:
-            conn.execute(pg_insert(message_memory_notes).values(
-                message_id=message_id, conversation_id=conversation_id, note=note, memory=memory, day=day,
-            ).on_conflict_do_nothing(index_elements=['message_id']))
+            conn.execute(
+                pg_insert(message_memory_notes)
+                .values(
+                    message_id=message_id,
+                    conversation_id=conversation_id,
+                    note=note,
+                    memory=memory,
+                    day=day,
+                )
+                .on_conflict_do_nothing(index_elements=["message_id"])
+            )
 
     def last_answer_time(self, conversation_id: str) -> Optional[int]:
         """
@@ -1733,8 +2171,12 @@ class Database:
         Its time, not its id: a new version of an answer keeps the answer's id (docs/answer_versions.md).
         """
         with self.connection() as conn:
-            newest = conn.execute(select(func.max(messages.c.time)).where(
-                (messages.c.conversationId == conversation_id) & (messages.c.type == 'agent'))).scalar()
+            newest = conn.execute(
+                select(func.max(messages.c.time)).where(
+                    (messages.c.conversationId == conversation_id)
+                    & (messages.c.type == "agent")
+                )
+            ).scalar()
             return newest * 1000 if newest is not None else None
 
     @staticmethod
@@ -1744,12 +2186,16 @@ class Database:
 
         Not for system messages: they go into the system prompt, never into the summary.
         """
-        dropped = conn.execute(delete(conversation_summaries).where(
-            (conversation_summaries.c.conversation_id == conversation_id) &
-            (conversation_summaries.c.covers_until >= message_id)
-        )).rowcount
+        dropped = conn.execute(
+            delete(conversation_summaries).where(
+                (conversation_summaries.c.conversation_id == conversation_id)
+                & (conversation_summaries.c.covers_until >= message_id)
+            )
+        ).rowcount
         if dropped:
-            log.info(f"Dropped the summary of {conversation_id}: message {message_id} it covers changed")
+            log.info(
+                f"Dropped the summary of {conversation_id}: message {message_id} it covers changed"
+            )
 
     def create_message(
         self,
@@ -1758,9 +2204,9 @@ class Database:
         role_name: str,
         content: str,
         time: int,
-        msg_type: str = 'text',
+        msg_type: str = "text",
         version: int = 1,
-        last_modified: int = None
+        last_modified: int = None,
     ) -> dict:
         """
         Create a new message.
@@ -1779,20 +2225,26 @@ class Database:
             The created message dictionary.
         """
         with self.connection() as conn:
-            stmt = insert(messages).values(
-                id=message_id,
-                conversationId=conversation_id,
-                roleName=role_name,
-                content=content,
-                time=time,
-                type=msg_type,
-                version=version,
-                lastModified=last_modified,
-            ).returning(messages)
+            stmt = (
+                insert(messages)
+                .values(
+                    id=message_id,
+                    conversationId=conversation_id,
+                    roleName=role_name,
+                    content=content,
+                    time=time,
+                    type=msg_type,
+                    version=version,
+                    lastModified=last_modified,
+                )
+                .returning(messages)
+            )
             result = conn.execute(stmt).fetchone()
             _note_new_message(conn, conversation_id, message_id)
             _link_message_files(conn, conversation_id, message_id, content)
-            log.debug(f"Created message: {message_id} in conversation {conversation_id}")
+            log.debug(
+                f"Created message: {message_id} in conversation {conversation_id}"
+            )
             return self._row_to_dict(result)
 
     def update_message(
@@ -1803,7 +2255,7 @@ class Database:
         version: int,
         last_modified: int = None,
         delete_following: bool = False,
-        tool_record: list = None
+        tool_record: list = None,
     ) -> Optional[dict]:
         """
         Update a message's content with optimistic locking.
@@ -1825,18 +2277,18 @@ class Database:
         log.debug(f"Updating message {message_id}: version={version}")
         with self.connection() as conn:
             values = {
-                'content': content,
-                'version': version + 1,
+                "content": content,
+                "version": version + 1,
             }
             if last_modified is not None:
-                values['lastModified'] = last_modified
+                values["lastModified"] = last_modified
 
             stmt = (
                 update(messages)
                 .where(
-                    (messages.c.id == message_id) &
-                    (messages.c.conversationId == conversation_id) &
-                    (messages.c.version == version)
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
+                    & (messages.c.version == version)
                 )
                 .values(**values)
                 .returning(messages)
@@ -1844,22 +2296,37 @@ class Database:
             result = conn.execute(stmt).fetchone()
             if result:
                 log.debug(f"Updated message: {message_id}")
-                if result.roleName != 'system':
+                if result.roleName != "system":
                     self._drop_summary_covering(conn, conversation_id, message_id)
                 if tool_record:
-                    conn.execute(update(message_tool_records).where(
-                        message_tool_records.c.message_id == message_id).values(record=tool_record))
+                    conn.execute(
+                        update(message_tool_records)
+                        .where(message_tool_records.c.message_id == message_id)
+                        .values(record=tool_record)
+                    )
                 else:
-                    conn.execute(delete(message_tool_records).where(
-                        message_tool_records.c.message_id == message_id))
+                    conn.execute(
+                        delete(message_tool_records).where(
+                            message_tool_records.c.message_id == message_id
+                        )
+                    )
                 if delete_following:
-                    deleted = conn.execute(delete(messages).where(
-                        (messages.c.conversationId == conversation_id) & (messages.c.id > message_id)
-                    )).rowcount
-                    _unlink_message_files(conn, conversation_id, uploaded_files.c.message_id > message_id)
-                    log.info(f"Deleted {deleted} message(s) after edited message {message_id}")
+                    deleted = conn.execute(
+                        delete(messages).where(
+                            (messages.c.conversationId == conversation_id)
+                            & (messages.c.id > message_id)
+                        )
+                    ).rowcount
+                    _unlink_message_files(
+                        conn, conversation_id, uploaded_files.c.message_id > message_id
+                    )
+                    log.info(
+                        f"Deleted {deleted} message(s) after edited message {message_id}"
+                    )
             else:
-                log.warning(f"Message update failed (version mismatch or not found): {message_id}")
+                log.warning(
+                    f"Message update failed (version mismatch or not found): {message_id}"
+                )
             return self._row_to_dict(result)
 
     def insert_message_next_to(
@@ -1868,7 +2335,7 @@ class Database:
         message_id: int,
         before: bool,
         role_name: str,
-        content: str
+        content: str,
     ) -> Optional[dict]:
         """
         Insert a text message right before or after another message of the conversation.
@@ -1897,14 +2364,20 @@ class Database:
             same_conversation = messages.c.conversationId == conversation_id
             if before:
                 upper = message_id
-                lower = conn.execute(select(func.max(messages.c.id)).where(
-                    same_conversation & (messages.c.id < message_id))).scalar()
+                lower = conn.execute(
+                    select(func.max(messages.c.id)).where(
+                        same_conversation & (messages.c.id < message_id)
+                    )
+                ).scalar()
                 if lower is None:
                     lower = upper - 2000
             else:
                 lower = message_id
-                upper = conn.execute(select(func.min(messages.c.id)).where(
-                    same_conversation & (messages.c.id > message_id))).scalar()
+                upper = conn.execute(
+                    select(func.min(messages.c.id)).where(
+                        same_conversation & (messages.c.id > message_id)
+                    )
+                ).scalar()
 
             if upper is None:
                 # After the last message: now, or later ids if they are taken
@@ -1912,36 +2385,44 @@ class Database:
             else:
                 # Ids are unique across conversations: from the middle up, then down
                 middle = (lower + upper) // 2
-                candidates = [*range(middle, upper), *range(middle - 1, lower, -1)][:100]
+                candidates = [*range(middle, upper), *range(middle - 1, lower, -1)][
+                    :100
+                ]
 
             for candidate in candidates:
-                stmt = pg_insert(messages).values(
-                    id=candidate,
-                    conversationId=conversation_id,
-                    roleName=role_name,
-                    content=content,
-                    time=candidate // 1000,
-                    type='text',
-                    version=1,
-                    lastModified=now_ms // 1000,
-                ).on_conflict_do_nothing(index_elements=['id']).returning(messages)
+                stmt = (
+                    pg_insert(messages)
+                    .values(
+                        id=candidate,
+                        conversationId=conversation_id,
+                        roleName=role_name,
+                        content=content,
+                        time=candidate // 1000,
+                        type="text",
+                        version=1,
+                        lastModified=now_ms // 1000,
+                    )
+                    .on_conflict_do_nothing(index_elements=["id"])
+                    .returning(messages)
+                )
                 result = conn.execute(stmt).fetchone()
                 if result:
-                    log.info(f"Inserted message {candidate} {'before' if before else 'after'} {message_id} "
-                             f"in conversation {conversation_id}")
-                    if role_name != 'system':
+                    log.info(
+                        f"Inserted message {candidate} {'before' if before else 'after'} {message_id} "
+                        f"in conversation {conversation_id}"
+                    )
+                    if role_name != "system":
                         self._drop_summary_covering(conn, conversation_id, candidate)
                     return self._row_to_dict(result)
 
-            log.warning(f"No free id {'before' if before else 'after'} message {message_id} "
-                        f"in conversation {conversation_id}")
+            log.warning(
+                f"No free id {'before' if before else 'after'} message {message_id} "
+                f"in conversation {conversation_id}"
+            )
             return None
 
     def update_message_rating(
-        self,
-        message_id: int,
-        conversation_id: str,
-        rating: Optional[int]
+        self, message_id: int, conversation_id: str, rating: Optional[int]
     ) -> Optional[dict]:
         """
         Update a message's rating.
@@ -1959,8 +2440,8 @@ class Database:
             stmt = (
                 update(messages)
                 .where(
-                    (messages.c.id == message_id) &
-                    (messages.c.conversationId == conversation_id)
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
                 )
                 .values(rating=rating)
                 .returning(messages)
@@ -1983,16 +2464,22 @@ class Database:
         """
         log.debug(f"Deleting message: {message_id}")
         with self.connection() as conn:
-            stmt = delete(messages).where(
-                (messages.c.id == message_id) &
-                (messages.c.conversationId == conversation_id)
-            ).returning(messages.c.roleName)
+            stmt = (
+                delete(messages)
+                .where(
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
+                )
+                .returning(messages.c.roleName)
+            )
             role_name = conn.execute(stmt).scalar()
             deleted = role_name is not None
             if deleted:
                 log.info(f"Deleted message: {message_id}")
-                _unlink_message_files(conn, conversation_id, uploaded_files.c.message_id == message_id)
-                if role_name != 'system':
+                _unlink_message_files(
+                    conn, conversation_id, uploaded_files.c.message_id == message_id
+                )
+                if role_name != "system":
                     self._drop_summary_covering(conn, conversation_id, message_id)
             else:
                 log.debug(f"Message not found for deletion: {message_id}")
@@ -2013,14 +2500,21 @@ class Database:
             stmt = delete(messages).where(messages.c.conversationId == conversation_id)
             result = conn.execute(stmt)
             count = result.rowcount
-            conn.execute(delete(conversation_summaries).where(
-                conversation_summaries.c.conversation_id == conversation_id))
+            conn.execute(
+                delete(conversation_summaries).where(
+                    conversation_summaries.c.conversation_id == conversation_id
+                )
+            )
             _unlink_message_files(conn, conversation_id)
             if count > 0:
-                log.info(f"Deleted {count} messages from conversation {conversation_id}")
+                log.info(
+                    f"Deleted {count} messages from conversation {conversation_id}"
+                )
             return count
 
-    def get_message_version(self, message_id: int, conversation_id: str) -> Optional[int]:
+    def get_message_version(
+        self, message_id: int, conversation_id: str
+    ) -> Optional[int]:
         """
         Get the current version of a message.
 
@@ -2034,8 +2528,8 @@ class Database:
         log.debug(f"Getting version for message: {message_id}")
         with self.connection() as conn:
             stmt = select(messages.c.version).where(
-                (messages.c.id == message_id) &
-                (messages.c.conversationId == conversation_id)
+                (messages.c.id == message_id)
+                & (messages.c.conversationId == conversation_id)
             )
             result = conn.execute(stmt).fetchone()
             version = result[0] if result else None
@@ -2043,9 +2537,7 @@ class Database:
             return version
 
     def get_recent_messages_for_context(
-        self,
-        conversation_id: str,
-        limit: int = 20
+        self, conversation_id: str, limit: int = 20
     ) -> list[dict]:
         """
         Get recent messages for LLM context building.
@@ -2057,12 +2549,13 @@ class Database:
         Returns:
             List of message dictionaries (id, roleName, content, time, type).
         """
-        log.debug(f"Getting recent messages for context: {conversation_id}, limit={limit}")
+        log.debug(
+            f"Getting recent messages for context: {conversation_id}, limit={limit}"
+        )
         with self.connection() as conn:
             query = self._load_query("complex.sql", "get_recent_messages_for_context")
             results = conn.execute(
-                text(query),
-                {"conversation_id": conversation_id, "limit": limit}
+                text(query), {"conversation_id": conversation_id, "limit": limit}
             ).fetchall()
             msg_list = [self._row_to_dict(row) for row in results]
             log.debug(f"Retrieved {len(msg_list)} messages for LLM context")
@@ -2079,13 +2572,13 @@ class Database:
         role_name: str,
         time: int,
         content: str,
-        status: str = 'complete',
+        status: str = "complete",
         error: str = None,
         steps: list = None,
         model_id: int = None,
         model_name: str = None,
         usage: dict = None,
-        tool_record: list = None
+        tool_record: list = None,
     ) -> dict:
         """
         Create an agent message with steps stored as JSONB.
@@ -2109,28 +2602,39 @@ class Database:
             The created message dictionary.
         """
         with self.connection() as conn:
-            stmt = insert(messages).values(
-                id=message_id,
-                conversationId=conversation_id,
-                roleName=role_name,
-                content=content,  # Response text (unified with text messages)
-                time=time,
-                type='agent',
-                version=1,
-                lastModified=time,
-                agent_status=status,
-                agent_steps=steps,  # Stored directly as JSONB
-                agent_error=error,
-                model_id=model_id,
-                model_name=model_name,
-                usage=_jsonb(usage)
-            ).returning(messages)
+            stmt = (
+                insert(messages)
+                .values(
+                    id=message_id,
+                    conversationId=conversation_id,
+                    roleName=role_name,
+                    content=content,  # Response text (unified with text messages)
+                    time=time,
+                    type="agent",
+                    version=1,
+                    lastModified=time,
+                    agent_status=status,
+                    agent_steps=steps,  # Stored directly as JSONB
+                    agent_error=error,
+                    model_id=model_id,
+                    model_name=model_name,
+                    usage=_jsonb(usage),
+                )
+                .returning(messages)
+            )
             result = conn.execute(stmt).fetchone()
             if tool_record:
-                conn.execute(insert(message_tool_records).values(
-                    message_id=message_id, conversation_id=conversation_id, record=tool_record))
+                conn.execute(
+                    insert(message_tool_records).values(
+                        message_id=message_id,
+                        conversation_id=conversation_id,
+                        record=tool_record,
+                    )
+                )
             _note_new_message(conn, conversation_id, message_id)
-            log.debug(f"Created agent message: {message_id} in conversation {conversation_id}")
+            log.debug(
+                f"Created agent message: {message_id} in conversation {conversation_id}"
+            )
             return self._row_to_dict(result)
 
     def get_tool_records(self, conversation_id: str) -> dict:
@@ -2144,15 +2648,21 @@ class Database:
             {message id: record} for the answers that called tools.
         """
         with self.connection() as conn:
-            rows = conn.execute(select(message_tool_records.c.message_id, message_tool_records.c.record).where(
-                message_tool_records.c.conversation_id == conversation_id)).fetchall()
+            rows = conn.execute(
+                select(
+                    message_tool_records.c.message_id, message_tool_records.c.record
+                ).where(message_tool_records.c.conversation_id == conversation_id)
+            ).fetchall()
             return {row.message_id: row.record for row in rows}
 
     def get_tool_record(self, message_id: int) -> Optional[list]:
         """The tool record of one answer, or None if it called no tools."""
         with self.connection() as conn:
-            row = conn.execute(select(message_tool_records.c.record).where(
-                message_tool_records.c.message_id == message_id)).fetchone()
+            row = conn.execute(
+                select(message_tool_records.c.record).where(
+                    message_tool_records.c.message_id == message_id
+                )
+            ).fetchone()
             return row.record if row else None
 
     # ==================== The versions of an answer (docs/answer_versions.md) ====================
@@ -2163,13 +2673,13 @@ class Database:
         conversation_id: str,
         time: int,
         content: str,
-        status: str = 'complete',
+        status: str = "complete",
         error: str = None,
         steps: list = None,
         model_id: int = None,
         model_name: str = None,
         usage: dict = None,
-        tool_record: list = None
+        tool_record: list = None,
     ) -> Optional[dict]:
         """
         Store a new version of an answer (Regenerate): it becomes the version shown, the one shown
@@ -2191,50 +2701,94 @@ class Database:
             The stored message, None if the conversation has no such message.
         """
         with self.connection() as conn:
-            row = conn.execute(select(messages).where(
-                (messages.c.id == message_id) & (messages.c.conversationId == conversation_id)
-            ).with_for_update()).fetchone()
+            row = conn.execute(
+                select(messages)
+                .where(
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
+                )
+                .with_for_update()
+            ).fetchone()
             if row is None:
                 return None
             row = row._mapping
-            shown = row['alternative_position'] or 1
+            shown = row["alternative_position"] or 1
             if not _failed_without_text(row):
-                record = conn.execute(select(message_tool_records.c.record).where(
-                    message_tool_records.c.message_id == message_id)).scalar()
-                conn.execute(insert(message_alternatives).values(
-                    message_id=message_id, position=shown, conversation_id=conversation_id,
-                    tool_record=_jsonb(record), **_version_values(row)))
+                record = conn.execute(
+                    select(message_tool_records.c.record).where(
+                        message_tool_records.c.message_id == message_id
+                    )
+                ).scalar()
+                conn.execute(
+                    insert(message_alternatives).values(
+                        message_id=message_id,
+                        position=shown,
+                        conversation_id=conversation_id,
+                        tool_record=_jsonb(record),
+                        **_version_values(row),
+                    )
+                )
             others = len(_renumber_alternatives(conn, message_id))
 
-            result = conn.execute(update(messages).where(messages.c.id == message_id).values(
-                type='agent',
-                content=content,
-                time=time,
-                rating=None,
-                agent_status=status,
-                agent_steps=_jsonb(steps),
-                agent_error=error,
-                model_id=model_id,
-                model_name=model_name,
-                usage=_jsonb(usage),
-                version=messages.c.version + 1,
-                lastModified=int(datetime.now(timezone.utc).timestamp()),
-                alternative_position=others + 1 if others else None,
-            ).returning(messages)).fetchone()
-            conn.execute(delete(message_tool_records).where(message_tool_records.c.message_id == message_id))
+            result = conn.execute(
+                update(messages)
+                .where(messages.c.id == message_id)
+                .values(
+                    type="agent",
+                    content=content,
+                    time=time,
+                    rating=None,
+                    agent_status=status,
+                    agent_steps=_jsonb(steps),
+                    agent_error=error,
+                    model_id=model_id,
+                    model_name=model_name,
+                    usage=_jsonb(usage),
+                    version=messages.c.version + 1,
+                    lastModified=int(datetime.now(timezone.utc).timestamp()),
+                    alternative_position=others + 1 if others else None,
+                )
+                .returning(messages)
+            ).fetchone()
+            conn.execute(
+                delete(message_tool_records).where(
+                    message_tool_records.c.message_id == message_id
+                )
+            )
             if tool_record:
-                conn.execute(insert(message_tool_records).values(
-                    message_id=message_id, conversation_id=conversation_id, record=tool_record))
-            _note_new_message(conn, conversation_id, int(datetime.now(timezone.utc).timestamp() * 1000))
+                conn.execute(
+                    insert(message_tool_records).values(
+                        message_id=message_id,
+                        conversation_id=conversation_id,
+                        record=tool_record,
+                    )
+                )
+            _note_new_message(
+                conn,
+                conversation_id,
+                int(datetime.now(timezone.utc).timestamp() * 1000),
+            )
             self._drop_summary_covering(conn, conversation_id, message_id)
             # The review has read the old text: it reads the new one too
-            conn.execute(update(conversations).where(
-                (conversations.c.id == conversation_id) & (conversations.c.memory_reviewed_until >= message_id)
-            ).values(memory_reviewed_until=message_id - 1, updatedAt=conversations.c.updatedAt))
-            log.info(f"Stored version {others + 1} of answer {message_id} in conversation {conversation_id}")
+            conn.execute(
+                update(conversations)
+                .where(
+                    (conversations.c.id == conversation_id)
+                    & (conversations.c.memory_reviewed_until >= message_id)
+                )
+                .values(
+                    memory_reviewed_until=message_id - 1,
+                    updatedAt=conversations.c.updatedAt,
+                )
+            )
+            log.info(
+                f"Stored version {others + 1} of answer {message_id} in conversation {conversation_id}"
+            )
             return self._row_to_dict(result)
 
-    def switch_answer_alternative(self, message_id: int, conversation_id: str, position: int) -> Optional[dict]:
+    def switch_answer_alternative(
+        self, message_id: int, conversation_id: str, position: int
+    ) -> Optional[dict]:
         """
         Show another version of an answer: it takes the place of the one shown, which is kept
         as another version. The answer's version counter goes up (an edit of the text shown
@@ -2249,27 +2803,56 @@ class Database:
             The stored message, None if there is no such message or version.
         """
         with self.connection() as conn:
-            row = conn.execute(select(messages).where(
-                (messages.c.id == message_id) & (messages.c.conversationId == conversation_id)
-            ).with_for_update()).fetchone()
-            chosen = conn.execute(select(message_alternatives).where(
-                (message_alternatives.c.message_id == message_id) & (message_alternatives.c.position == position)
-            )).fetchone() if row is not None else None
+            row = conn.execute(
+                select(messages)
+                .where(
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
+                )
+                .with_for_update()
+            ).fetchone()
+            chosen = (
+                conn.execute(
+                    select(message_alternatives).where(
+                        (message_alternatives.c.message_id == message_id)
+                        & (message_alternatives.c.position == position)
+                    )
+                ).fetchone()
+                if row is not None
+                else None
+            )
             if chosen is None:
                 return None
             row, chosen = row._mapping, chosen._mapping
-            record = conn.execute(select(message_tool_records.c.record).where(
-                message_tool_records.c.message_id == message_id)).scalar()
-            conn.execute(delete(message_alternatives).where(
-                (message_alternatives.c.message_id == message_id) & (message_alternatives.c.position == position)))
-            conn.execute(insert(message_alternatives).values(
-                message_id=message_id, position=row['alternative_position'] or 1, conversation_id=conversation_id,
-                tool_record=_jsonb(record), **_version_values(row)))
-            result = self._show_version(conn, message_id, conversation_id, chosen, position)
+            record = conn.execute(
+                select(message_tool_records.c.record).where(
+                    message_tool_records.c.message_id == message_id
+                )
+            ).scalar()
+            conn.execute(
+                delete(message_alternatives).where(
+                    (message_alternatives.c.message_id == message_id)
+                    & (message_alternatives.c.position == position)
+                )
+            )
+            conn.execute(
+                insert(message_alternatives).values(
+                    message_id=message_id,
+                    position=row["alternative_position"] or 1,
+                    conversation_id=conversation_id,
+                    tool_record=_jsonb(record),
+                    **_version_values(row),
+                )
+            )
+            result = self._show_version(
+                conn, message_id, conversation_id, chosen, position
+            )
             log.info(f"Answer {message_id} shows its version {position}")
             return result
 
-    def delete_answer_alternative(self, message_id: int, conversation_id: str) -> Optional[dict]:
+    def delete_answer_alternative(
+        self, message_id: int, conversation_id: str
+    ) -> Optional[dict]:
         """
         Delete the version of an answer that is shown: the next one is shown in its place (the
         previous one, if it was the last), and the others close the gap. Files its tools made stay
@@ -2283,42 +2866,76 @@ class Database:
             The stored message, None if there is no such message or it has no other version.
         """
         with self.connection() as conn:
-            row = conn.execute(select(messages).where(
-                (messages.c.id == message_id) & (messages.c.conversationId == conversation_id)
-            ).with_for_update()).fetchone()
+            row = conn.execute(
+                select(messages)
+                .where(
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
+                )
+                .with_for_update()
+            ).fetchone()
             if row is None:
                 return None
-            shown = row._mapping['alternative_position'] or 1
-            others = conn.execute(select(message_alternatives).where(
-                message_alternatives.c.message_id == message_id).order_by(message_alternatives.c.position)).fetchall()
+            shown = row._mapping["alternative_position"] or 1
+            others = conn.execute(
+                select(message_alternatives)
+                .where(message_alternatives.c.message_id == message_id)
+                .order_by(message_alternatives.c.position)
+            ).fetchall()
             if not others:
                 return None
             later = [other for other in others if other.position > shown]
             chosen = (later[0] if later else others[-1])._mapping
-            conn.execute(delete(message_alternatives).where(
-                (message_alternatives.c.message_id == message_id)
-                & (message_alternatives.c.position == chosen['position'])))
+            conn.execute(
+                delete(message_alternatives).where(
+                    (message_alternatives.c.message_id == message_id)
+                    & (message_alternatives.c.position == chosen["position"])
+                )
+            )
             old_positions = _renumber_alternatives(conn, message_id)
             # Its place among the others, now that the deleted one is gone
-            position = 1 + sum(1 for old in old_positions if old < chosen['position'])
-            result = self._show_version(conn, message_id, conversation_id, chosen, position)
-            log.info(f"Deleted the version shown of answer {message_id}; it shows another one now")
+            position = 1 + sum(1 for old in old_positions if old < chosen["position"])
+            result = self._show_version(
+                conn, message_id, conversation_id, chosen, position
+            )
+            log.info(
+                f"Deleted the version shown of answer {message_id}; it shows another one now"
+            )
             return result
 
-    def _show_version(self, conn, message_id: int, conversation_id: str, version, position: int) -> dict:
+    def _show_version(
+        self, conn, message_id: int, conversation_id: str, version, position: int
+    ) -> dict:
         """Write a version (a message_alternatives row) into its answer's messages row, at this position."""
-        others = conn.execute(select(func.count()).select_from(message_alternatives).where(
-            message_alternatives.c.message_id == message_id)).scalar()
-        result = conn.execute(update(messages).where(messages.c.id == message_id).values(
-            version=messages.c.version + 1,
-            lastModified=int(datetime.now(timezone.utc).timestamp()),
-            alternative_position=position if others else None,
-            **_version_values(version),
-        ).returning(messages)).fetchone()
-        conn.execute(delete(message_tool_records).where(message_tool_records.c.message_id == message_id))
-        if version['tool_record']:
-            conn.execute(insert(message_tool_records).values(
-                message_id=message_id, conversation_id=conversation_id, record=version['tool_record']))
+        others = conn.execute(
+            select(func.count())
+            .select_from(message_alternatives)
+            .where(message_alternatives.c.message_id == message_id)
+        ).scalar()
+        result = conn.execute(
+            update(messages)
+            .where(messages.c.id == message_id)
+            .values(
+                version=messages.c.version + 1,
+                lastModified=int(datetime.now(timezone.utc).timestamp()),
+                alternative_position=position if others else None,
+                **_version_values(version),
+            )
+            .returning(messages)
+        ).fetchone()
+        conn.execute(
+            delete(message_tool_records).where(
+                message_tool_records.c.message_id == message_id
+            )
+        )
+        if version["tool_record"]:
+            conn.execute(
+                insert(message_tool_records).values(
+                    message_id=message_id,
+                    conversation_id=conversation_id,
+                    record=version["tool_record"],
+                )
+            )
         self._drop_summary_covering(conn, conversation_id, message_id)
         return self._row_to_dict(result)
 
@@ -2348,9 +2965,13 @@ class Database:
             {message id: [message_alternatives rows as dicts, in the order of their positions]}.
         """
         with self.connection() as conn:
-            rows = conn.execute(select(message_alternatives).where(
-                message_alternatives.c.conversation_id == conversation_id
-            ).order_by(message_alternatives.c.message_id, message_alternatives.c.position)).fetchall()
+            rows = conn.execute(
+                select(message_alternatives)
+                .where(message_alternatives.c.conversation_id == conversation_id)
+                .order_by(
+                    message_alternatives.c.message_id, message_alternatives.c.position
+                )
+            ).fetchall()
         result: dict = {}
         for row in rows:
             result.setdefault(row.message_id, []).append(self._row_to_dict(row))
@@ -2366,7 +2987,7 @@ class Database:
         steps: list = None,
         model_id: int = None,
         model_name: str = None,
-        usage: dict = None
+        usage: dict = None,
     ) -> Optional[dict]:
         """
         Update an existing agent message.
@@ -2387,6 +3008,7 @@ class Database:
         """
         log.debug(f"Updating agent message {message_id}: status={status}")
         import time as time_module
+
         values = {"lastModified": int(time_module.time())}
         if content is not None:
             values["content"] = content
@@ -2407,8 +3029,8 @@ class Database:
             stmt = (
                 update(messages)
                 .where(
-                    (messages.c.id == message_id) &
-                    (messages.c.conversationId == conversation_id)
+                    (messages.c.id == message_id)
+                    & (messages.c.conversationId == conversation_id)
                 )
                 .values(**values)
                 .returning(messages)
@@ -2435,8 +3057,8 @@ class Database:
         log.debug(f"Getting session: {session_key[:8]}...")
         with self.connection() as conn:
             stmt = select(sessions).where(
-                (sessions.c.session_key == session_key) &
-                (sessions.c.expires_at > datetime.utcnow())
+                (sessions.c.session_key == session_key)
+                & (sessions.c.expires_at > datetime.utcnow())
             )
             result = conn.execute(stmt).fetchone()
             session = self._row_to_dict(result)
@@ -2456,7 +3078,7 @@ class Database:
         csrf_token: str = None,
         auth_method: str = None,
         is_admin: bool = False,
-        id_token: str = None
+        id_token: str = None,
     ) -> dict:
         """
         Create a new session.
@@ -2476,17 +3098,21 @@ class Database:
             The created session dictionary.
         """
         with self.connection() as conn:
-            stmt = insert(sessions).values(
-                session_key=session_key,
-                user_id=user_id,
-                email=email,
-                expires_at=expires_at,
-                is_guest=is_guest,
-                csrf_token=csrf_token,
-                auth_method=auth_method,
-                is_admin=is_admin,
-                id_token=id_token,
-            ).returning(sessions)
+            stmt = (
+                insert(sessions)
+                .values(
+                    session_key=session_key,
+                    user_id=user_id,
+                    email=email,
+                    expires_at=expires_at,
+                    is_guest=is_guest,
+                    csrf_token=csrf_token,
+                    auth_method=auth_method,
+                    is_admin=is_admin,
+                    id_token=id_token,
+                )
+                .returning(sessions)
+            )
             result = conn.execute(stmt).fetchone()
             log.debug(f"Created session for user {user_id}")
             return self._row_to_dict(result)
@@ -2567,31 +3193,56 @@ class Database:
             Number of guest users deleted.
         """
         with self.connection() as conn:
-            active = select(sessions.c.user_id).where(sessions.c.expires_at >= datetime.utcnow())
+            active = select(sessions.c.user_id).where(
+                sessions.c.expires_at >= datetime.utcnow()
+            )
             stale = select(users.c.id).where(
                 users.c.is_guest.is_(True),
                 users.c.created_at < created_before,
-                users.c.id.not_in(active)
+                users.c.id.not_in(active),
             )
             stale_ids = [row[0] for row in conn.execute(stale)]
             if not stale_ids:
                 return 0
-            file_ids = [row[0] for row in conn.execute(
-                select(uploaded_files.c.file_id).where(uploaded_files.c.user_id.in_(stale_ids)))]
-            conversation_ids = [row[0] for row in conn.execute(
-                select(conversations.c.id).where(conversations.c.userId.in_(stale_ids)))]
+            file_ids = [
+                row[0]
+                for row in conn.execute(
+                    select(uploaded_files.c.file_id).where(
+                        uploaded_files.c.user_id.in_(stale_ids)
+                    )
+                )
+            ]
+            conversation_ids = [
+                row[0]
+                for row in conn.execute(
+                    select(conversations.c.id).where(
+                        conversations.c.userId.in_(stale_ids)
+                    )
+                )
+            ]
             # Messages go with their conversations (ON DELETE CASCADE)
-            conn.execute(delete(conversations).where(conversations.c.userId.in_(stale_ids)))
-            conn.execute(delete(user_settings).where(user_settings.c.user_id.in_(stale_ids)))
+            conn.execute(
+                delete(conversations).where(conversations.c.userId.in_(stale_ids))
+            )
+            conn.execute(
+                delete(user_settings).where(user_settings.c.user_id.in_(stale_ids))
+            )
             conn.execute(delete(sessions).where(sessions.c.user_id.in_(stale_ids)))
             if file_ids:
-                conn.execute(delete(file_description_cache).where(file_description_cache.c.file_id.in_(file_ids)))
-            conn.execute(delete(uploaded_files).where(uploaded_files.c.user_id.in_(stale_ids)))
+                conn.execute(
+                    delete(file_description_cache).where(
+                        file_description_cache.c.file_id.in_(file_ids)
+                    )
+                )
+            conn.execute(
+                delete(uploaded_files).where(uploaded_files.c.user_id.in_(stale_ids))
+            )
             conn.execute(delete(users).where(users.c.id.in_(stale_ids)))
 
         # The files go once the rows are committed, so a failed transaction keeps them
         from backend.services.file_utils import delete_stored_file
         from backend.services.tts_handler import delete_conversation_tts_cache
+
         for file_id in file_ids:
             try:
                 delete_stored_file(file_id)
@@ -2599,8 +3250,10 @@ class Database:
                 log.warning(f"Could not delete file {file_id} of an expired guest: {e}")
         for conversation_id in conversation_ids:
             delete_conversation_tts_cache(conversation_id)
-        log.info(f"Deleted {len(stale_ids)} expired guest users with their conversations "
-                 f"and {len(file_ids)} uploaded files")
+        log.info(
+            f"Deleted {len(stale_ids)} expired guest users with their conversations "
+            f"and {len(file_ids)} uploaded files"
+        )
         return len(stale_ids)
 
     def delete_sessions_by_user(self, user_id: int) -> int:
@@ -2640,7 +3293,9 @@ class Database:
             stmt = select(guest_usage).where(guest_usage.c.ip_address == key)
             return self._row_to_dict(conn.execute(stmt).fetchone())
 
-    def count_guest_usage(self, key: str, amount: int, limit: int, window: timedelta) -> Optional[datetime]:
+    def count_guest_usage(
+        self, key: str, amount: int, limit: int, window: timedelta
+    ) -> Optional[datetime]:
         """
         Count requests against one of the guests' limits.
 
@@ -2667,17 +3322,25 @@ class Database:
                     .on_conflict_do_update(
                         index_elements=[guest_usage.c.ip_address],
                         set_={
-                            "request_count": case((expired, amount), else_=guest_usage.c.request_count + amount),
+                            "request_count": case(
+                                (expired, amount),
+                                else_=guest_usage.c.request_count + amount,
+                            ),
                             "last_request_at": now,
                         },
-                        where=or_(expired, guest_usage.c.request_count + amount <= limit),
+                        where=or_(
+                            expired, guest_usage.c.request_count + amount <= limit
+                        ),
                     )
                     .returning(guest_usage.c.request_count)
                 )
                 if conn.execute(stmt).fetchone() is not None:
                     return None
             last = conn.execute(
-                select(guest_usage.c.last_request_at).where(guest_usage.c.ip_address == key)).scalar()
+                select(guest_usage.c.last_request_at).where(
+                    guest_usage.c.ip_address == key
+                )
+            ).scalar()
         return (last or now) + window
 
     def delete_stale_guest_usage(self, last_request_before: datetime) -> int:
@@ -2691,7 +3354,9 @@ class Database:
             Number of counters deleted.
         """
         with self.connection() as conn:
-            stmt = delete(guest_usage).where(guest_usage.c.last_request_at < last_request_before)
+            stmt = delete(guest_usage).where(
+                guest_usage.c.last_request_at < last_request_before
+            )
             return conn.execute(stmt).rowcount
 
     def get_guest_file_ids(self) -> list[str]:
@@ -2699,7 +3364,9 @@ class Database:
         with self.connection() as conn:
             stmt = (
                 select(uploaded_files.c.file_id)
-                .select_from(uploaded_files.join(users, uploaded_files.c.user_id == users.c.id))
+                .select_from(
+                    uploaded_files.join(users, uploaded_files.c.user_id == users.c.id)
+                )
                 .where(users.c.is_guest.is_(True))
             )
             return [row[0] for row in conn.execute(stmt)]
@@ -2724,7 +3391,9 @@ class Database:
             result = conn.execute(stmt).fetchone()
             settings = self._row_to_dict(result)
             if settings:
-                log.debug(f"Found settings: theme={settings.get('theme')}, language={settings.get('language')}")
+                log.debug(
+                    f"Found settings: theme={settings.get('theme')}, language={settings.get('language')}"
+                )
             else:
                 log.debug(f"No settings found for user {user_id}")
             return settings
@@ -2741,7 +3410,7 @@ class Database:
         editing_mode=UNSET,
         memory_model_id=UNSET,
         auto_hide_prompt=UNSET,
-        default_persona_id=UNSET
+        default_persona_id=UNSET,
     ) -> dict:
         """
         Create or update user settings.
@@ -2766,8 +3435,10 @@ class Database:
         Returns:
             The user settings dictionary.
         """
-        log.debug(f"Upserting settings for user {user_id}: theme={theme}, language={language}, "
-                  f"default_model_id={default_model_id}, background={background}")
+        log.debug(
+            f"Upserting settings for user {user_id}: theme={theme}, language={language}, "
+            f"default_model_id={default_model_id}, background={background}"
+        )
         values = {"theme": theme, "language": language}
         for column, value in (
             ("default_model_id", default_model_id),
@@ -2795,10 +3466,14 @@ class Database:
             if result is None:
                 # Insert if not exists
                 log.debug(f"Creating new settings for user {user_id}")
-                stmt = insert(user_settings).values(
-                    user_id=user_id,
-                    **values,
-                ).returning(user_settings)
+                stmt = (
+                    insert(user_settings)
+                    .values(
+                        user_id=user_id,
+                        **values,
+                    )
+                    .returning(user_settings)
+                )
                 result = conn.execute(stmt).fetchone()
                 log.info(f"Created settings for user {user_id}")
             else:
@@ -2835,7 +3510,7 @@ class Database:
         cache_key: str,
         file_id: str,
         description: str,
-        query: Optional[str] = None
+        query: Optional[str] = None,
     ) -> None:
         """
         Store a file description in the cache.
@@ -2850,14 +3525,18 @@ class Database:
         with self.connection() as conn:
             # Use upsert pattern (ON CONFLICT DO UPDATE)
             from sqlalchemy.dialects.postgresql import insert as pg_insert
-            stmt = pg_insert(file_description_cache).values(
-                cache_key=cache_key,
-                file_id=file_id,
-                query=query,
-                description=description,
-            ).on_conflict_do_update(
-                index_elements=['cache_key'],
-                set_={'description': description}
+
+            stmt = (
+                pg_insert(file_description_cache)
+                .values(
+                    cache_key=cache_key,
+                    file_id=file_id,
+                    query=query,
+                    description=description,
+                )
+                .on_conflict_do_update(
+                    index_elements=["cache_key"], set_={"description": description}
+                )
             )
             conn.execute(stmt)
             log.debug(f"Cached description for file {file_id}")
@@ -2899,13 +3578,19 @@ class Database:
                 upload gets its conversation when its message is stored (_link_message_files()).
         """
         with self.connection() as conn:
-            conn.execute(insert(uploaded_files).values(file_id=file_id, user_id=user_id, **values))
+            conn.execute(
+                insert(uploaded_files).values(
+                    file_id=file_id, user_id=user_id, **values
+                )
+            )
             log.debug(f"Registered file {file_id} for user {user_id}")
 
     def get_file(self, file_id: str) -> Optional[dict]:
         """A stored file's row (uploaded_files), or None."""
         with self.connection() as conn:
-            row = conn.execute(select(uploaded_files).where(uploaded_files.c.file_id == file_id)).fetchone()
+            row = conn.execute(
+                select(uploaded_files).where(uploaded_files.c.file_id == file_id)
+            ).fetchone()
             return self._row_to_dict(row)
 
     def get_conversation_files(self, conversation_id: str, user_id: int) -> list[dict]:
@@ -2921,8 +3606,11 @@ class Database:
         fork = self.get_fork(conversation_id)
         condition = uploaded_files.c.conversation_id == conversation_id
         if fork:
-            condition = or_(condition, (uploaded_files.c.conversation_id == fork['parent_id'])
-                            & (uploaded_files.c.message_id <= fork['fork_message_id']))
+            condition = or_(
+                condition,
+                (uploaded_files.c.conversation_id == fork["parent_id"])
+                & (uploaded_files.c.message_id <= fork["fork_message_id"]),
+            )
         with self.connection() as conn:
             stmt = (
                 select(uploaded_files)
@@ -2943,7 +3631,9 @@ class Database:
             before uploads had an owner and referenced by no message).
         """
         with self.connection() as conn:
-            stmt = select(uploaded_files.c.user_id).where(uploaded_files.c.file_id == file_id)
+            stmt = select(uploaded_files.c.user_id).where(
+                uploaded_files.c.file_id == file_id
+            )
             result = conn.execute(stmt).fetchone()
             return result[0] if result else None
 
@@ -2963,8 +3653,8 @@ class Database:
             return set()
         with self.connection() as conn:
             stmt = select(uploaded_files.c.file_id).where(
-                (uploaded_files.c.user_id == user_id) &
-                (uploaded_files.c.file_id.in_(file_ids))
+                (uploaded_files.c.user_id == user_id)
+                & (uploaded_files.c.file_id.in_(file_ids))
             )
             return {row[0] for row in conn.execute(stmt)}
 
@@ -2979,7 +3669,9 @@ class Database:
             True if deleted, False if the file had no record.
         """
         with self.connection() as conn:
-            result = conn.execute(delete(uploaded_files).where(uploaded_files.c.file_id == file_id))
+            result = conn.execute(
+                delete(uploaded_files).where(uploaded_files.c.file_id == file_id)
+            )
             return result.rowcount > 0
 
     # =========================================================================
@@ -3006,7 +3698,9 @@ class Database:
         writable = set(table.c.keys()) - _CATALOG_READ_ONLY_COLUMNS
         unknown = set(values) - writable
         if unknown:
-            raise ValueError(f"Unknown column(s) for {table.name}: {', '.join(sorted(unknown))}")
+            raise ValueError(
+                f"Unknown column(s) for {table.name}: {', '.join(sorted(unknown))}"
+            )
         return {
             key: _jsonb(value) if isinstance(table.c[key].type, JSONB) else value
             for key, value in values.items()
@@ -3023,7 +3717,9 @@ class Database:
         """
         log.debug("Getting all LLM providers")
         with self.connection() as conn:
-            query = self._load_query("complex.sql", "get_llm_providers_with_model_count")
+            query = self._load_query(
+                "complex.sql", "get_llm_providers_with_model_count"
+            )
             results = conn.execute(text(query)).fetchall()
             provider_list = [self._row_to_dict(row) for row in results]
             log.debug(f"Found {len(provider_list)} LLM providers")
@@ -3079,9 +3775,11 @@ class Database:
             sqlalchemy.exc.IntegrityError: If the name is already taken.
         """
         with self.connection() as conn:
-            stmt = insert(llm_providers).values(
-                **self._catalog_values(llm_providers, values)
-            ).returning(llm_providers)
+            stmt = (
+                insert(llm_providers)
+                .values(**self._catalog_values(llm_providers, values))
+                .returning(llm_providers)
+            )
             result = conn.execute(stmt).fetchone()
             provider = self._row_to_dict(result)
             log.info(f"Created LLM provider: {provider['id']} ({provider['name']})")
@@ -3143,7 +3841,7 @@ class Database:
         enabled_only: bool = False,
         guests_only: bool = False,
         auxiliary_only: bool = False,
-        provider_id: int = None
+        provider_id: int = None,
     ) -> list[dict]:
         """
         Get catalog models with their provider's name, kind, currency and tier.
@@ -3161,16 +3859,21 @@ class Database:
         Returns:
             List of model dictionaries.
         """
-        log.debug(f"Getting LLM models: enabled_only={enabled_only}, guests_only={guests_only}, "
-                  f"auxiliary_only={auxiliary_only}, provider_id={provider_id}")
+        log.debug(
+            f"Getting LLM models: enabled_only={enabled_only}, guests_only={guests_only}, "
+            f"auxiliary_only={auxiliary_only}, provider_id={provider_id}"
+        )
         with self.connection() as conn:
             query = self._load_query("complex.sql", "get_llm_models_with_provider")
-            results = conn.execute(text(query), {
-                "enabled_only": enabled_only,
-                "guests_only": guests_only,
-                "auxiliary_only": auxiliary_only,
-                "provider_id": provider_id,
-            }).fetchall()
+            results = conn.execute(
+                text(query),
+                {
+                    "enabled_only": enabled_only,
+                    "guests_only": guests_only,
+                    "auxiliary_only": auxiliary_only,
+                    "provider_id": provider_id,
+                },
+            ).fetchall()
             model_list = [self._row_to_dict(row) for row in results]
             log.debug(f"Found {len(model_list)} LLM models")
             return model_list
@@ -3195,7 +3898,9 @@ class Database:
                 log.debug(f"LLM model not found: {model_id}")
             return model
 
-    def get_llm_model_by_name(self, provider_id: int, display_name: str) -> Optional[dict]:
+    def get_llm_model_by_name(
+        self, provider_id: int, display_name: str
+    ) -> Optional[dict]:
         """
         Get a catalog model by its natural key (provider and display name).
 
@@ -3206,11 +3911,13 @@ class Database:
         Returns:
             Model dictionary (llm_models columns only) or None if not found.
         """
-        log.debug(f"Getting LLM model by name: provider={provider_id}, name={display_name}")
+        log.debug(
+            f"Getting LLM model by name: provider={provider_id}, name={display_name}"
+        )
         with self.connection() as conn:
             stmt = select(llm_models).where(
-                (llm_models.c.provider_id == provider_id) &
-                (llm_models.c.display_name == display_name)
+                (llm_models.c.provider_id == provider_id)
+                & (llm_models.c.display_name == display_name)
             )
             result = conn.execute(stmt).fetchone()
             return self._row_to_dict(result)
@@ -3231,9 +3938,11 @@ class Database:
                 with this display name, or the provider does not exist.
         """
         with self.connection() as conn:
-            stmt = insert(llm_models).values(
-                **self._catalog_values(llm_models, values)
-            ).returning(llm_models)
+            stmt = (
+                insert(llm_models)
+                .values(**self._catalog_values(llm_models, values))
+                .returning(llm_models)
+            )
             result = conn.execute(stmt).fetchone()
             model = self._row_to_dict(result)
             log.info(f"Created LLM model: {model['id']} ({model['display_name']})")
@@ -3294,7 +4003,9 @@ class Database:
 
     # ----- Personas -----
 
-    def get_personas(self, enabled_only: bool = False, guests_only: bool = False) -> list[dict]:
+    def get_personas(
+        self, enabled_only: bool = False, guests_only: bool = False
+    ) -> list[dict]:
         """
         Get personas, higher sort_order first, then name.
 
@@ -3305,14 +4016,20 @@ class Database:
         Returns:
             List of persona dictionaries.
         """
-        log.debug(f"Getting personas: enabled_only={enabled_only}, guests_only={guests_only}")
+        log.debug(
+            f"Getting personas: enabled_only={enabled_only}, guests_only={guests_only}"
+        )
         with self.connection() as conn:
             stmt = select(personas)
             if enabled_only:
                 stmt = stmt.where(personas.c.enabled.is_not(False))
             if guests_only:
                 stmt = stmt.where(personas.c.available_to_guests.is_(True))
-            stmt = stmt.order_by(func.coalesce(personas.c.sort_order, 0).desc(), personas.c.name, personas.c.id)
+            stmt = stmt.order_by(
+                func.coalesce(personas.c.sort_order, 0).desc(),
+                personas.c.name,
+                personas.c.id,
+            )
             results = conn.execute(stmt).fetchall()
             persona_list = [self._row_to_dict(row) for row in results]
             log.debug(f"Found {len(persona_list)} personas")
@@ -3365,9 +4082,11 @@ class Database:
             sqlalchemy.exc.IntegrityError: If the name is already taken.
         """
         with self.connection() as conn:
-            stmt = insert(personas).values(
-                **self._catalog_values(personas, values)
-            ).returning(personas)
+            stmt = (
+                insert(personas)
+                .values(**self._catalog_values(personas, values))
+                .returning(personas)
+            )
             result = conn.execute(stmt).fetchone()
             persona = self._row_to_dict(result)
             log.info(f"Created persona: {persona['id']} ({persona['name']})")

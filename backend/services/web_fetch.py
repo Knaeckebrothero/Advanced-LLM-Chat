@@ -14,6 +14,7 @@ planted instruction), so:
   a page or text is cut at MAX_TEXT_BYTES, a file (image, audio, PDF) may be as large as the
   file store takes, video and anything else is not read at all.
 """
+
 import asyncio
 import contextvars
 import io
@@ -42,29 +43,55 @@ ACCEPT = "text/html,application/xhtml+xml,image/*,application/pdf,*/*;q=0.8"
 
 MAX_URL_CHARS = 2000
 MAX_REDIRECTS = 5
-MAX_ADDRESSES = 3               # Addresses of a host that are tried
+MAX_ADDRESSES = 3  # Addresses of a host that are tried
 CONNECT_TIMEOUT = 10.0
-READ_TIMEOUT = 20.0             # Between two pieces of the answer
-TOTAL_TIMEOUT = 60.0            # One fetch, with its redirects
-MAX_TEXT_BYTES = 2 * 1024 * 1024    # Of a page or text; the rest is not read
+READ_TIMEOUT = 20.0  # Between two pieces of the answer
+TOTAL_TIMEOUT = 60.0  # One fetch, with its redirects
+MAX_TEXT_BYTES = 2 * 1024 * 1024  # Of a page or text; the rest is not read
 
 # What an address holds, for the tool: a page (HTML), other text, or a file to keep
 PAGE, TEXT, FILE = "page", "text", "file"
 
 _HTML_TYPES = ("text/html", "application/xhtml+xml")
-_TEXT_TYPES = ("application/json", "application/xml", "application/javascript", "application/x-javascript",
-               "application/x-ndjson", "application/yaml", "application/x-yaml", "application/toml",
-               "application/rss+xml", "application/atom+xml", "image/svg+xml")
-_TEXT_EXTENSIONS = (".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".svg", ".log", ".rst", ".toml")
+_TEXT_TYPES = (
+    "application/json",
+    "application/xml",
+    "application/javascript",
+    "application/x-javascript",
+    "application/x-ndjson",
+    "application/yaml",
+    "application/x-yaml",
+    "application/toml",
+    "application/rss+xml",
+    "application/atom+xml",
+    "image/svg+xml",
+)
+_TEXT_EXTENSIONS = (
+    ".txt",
+    ".md",
+    ".csv",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".svg",
+    ".log",
+    ".rst",
+    ".toml",
+)
 _REDIRECTS = (301, 302, 303, 307, 308)
 # Image services name an original that is too large next to smaller versions of it
-SMALLER_HINT = ("If the site has a smaller version of it (a preview's address, or a width in the address), "
-                "fetch that one.")
+SMALLER_HINT = (
+    "If the site has a smaller version of it (a preview's address, or a width in the address), "
+    "fetch that one."
+)
 
 
 # The HTTP library logs every request with its whole address. Not for these: an address a user's
 # agent opens can carry a signature or a search, and the log line of the tool names the host
-_fetching: contextvars.ContextVar[bool] = contextvars.ContextVar("web_fetch", default=False)
+_fetching: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "web_fetch", default=False
+)
 logging.getLogger("httpx2").addFilter(lambda record: not _fetching.get())
 
 
@@ -75,13 +102,18 @@ class WebFetchError(Exception):
 @dataclass
 class Fetched:
     """What an address returned."""
-    url: str                    # The address that answered, after redirects
-    kind: str                   # PAGE, TEXT or FILE
-    mime_type: str              # For a file its real type (an image's by its content), else the one named
+
+    url: str  # The address that answered, after redirects
+    kind: str  # PAGE, TEXT or FILE
+    mime_type: (
+        str  # For a file its real type (an image's by its content), else the one named
+    )
     data: bytes
-    charset: Optional[str] = None   # The one the server names, for text
-    complete: bool = True       # False: text that was cut at MAX_TEXT_BYTES
-    requested: str = ""         # The address that was asked for, checked (url, unless it redirected)
+    charset: Optional[str] = None  # The one the server names, for text
+    complete: bool = True  # False: text that was cut at MAX_TEXT_BYTES
+    requested: str = (
+        ""  # The address that was asked for, checked (url, unless it redirected)
+    )
 
     def as_text(self) -> str:
         """The data as text (pages and text)."""
@@ -91,6 +123,7 @@ class Fetched:
 # =========================================================================
 # Addresses
 # =========================================================================
+
 
 def clean_url(url: str) -> str:
     """
@@ -102,7 +135,9 @@ def clean_url(url: str) -> str:
     url = (url or "").strip().strip("<>\"'`").strip()
     if not url or len(url) > MAX_URL_CHARS or re.search(r"\s", url):
         raise WebFetchError("That is not a web address")
-    if "://" not in url and re.match(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/|$|:|\?)", url):
+    if "://" not in url and re.match(
+        r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/|$|:|\?)", url
+    ):
         url = "https://" + url
     try:
         parts = urlsplit(url)
@@ -137,7 +172,9 @@ async def _addresses(host: str, port: int) -> list[str]:
         found = [literal]
     except ValueError:
         try:
-            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            infos = await asyncio.get_running_loop().getaddrinfo(
+                host, port, type=socket.SOCK_STREAM
+            )
         except (socket.gaierror, UnicodeError):
             raise WebFetchError(f"{host} can't be found")
         found = list(dict.fromkeys(info[4][0].split("%")[0] for info in infos))
@@ -152,11 +189,16 @@ async def _addresses(host: str, port: int) -> list[str]:
 # Fetching
 # =========================================================================
 
+
 def _kind(mime_type: str, path: str) -> Optional[str]:
     """What the type a server names holds (PAGE, TEXT, FILE); None for one this tool doesn't read."""
     if mime_type in _HTML_TYPES:
         return PAGE
-    if mime_type.startswith("text/") or mime_type in _TEXT_TYPES or mime_type.endswith(("+json", "+xml")):
+    if (
+        mime_type.startswith("text/")
+        or mime_type in _TEXT_TYPES
+        or mime_type.endswith(("+json", "+xml"))
+    ):
         return TEXT
     if mime_type.startswith(("image/", "audio/")) or mime_type == "application/pdf":
         return FILE
@@ -176,6 +218,7 @@ def image_type(data: bytes) -> Optional[str]:
     """The type of an image by its content ('image/webp'), or None for what is no image Pillow reads."""
     try:
         from PIL import Image
+
         with Image.open(io.BytesIO(data)) as image:
             return Image.MIME.get(image.format)
     except Exception:
@@ -198,26 +241,42 @@ def _file_type(mime_type: str, data: bytes, path: str) -> str:
     by_name = file_store.TYPES_BY_EXTENSION.get(PurePosixPath(path).suffix.lower(), "")
     if mime_type.startswith("audio/"):
         return mime_type
-    if by_name.startswith("audio/") and not mime_type.startswith("image/") and mime_type != "application/pdf":
+    if (
+        by_name.startswith("audio/")
+        and not mime_type.startswith("image/")
+        and mime_type != "application/pdf"
+    ):
         return by_name
     if mime_type == "application/pdf" or by_name == "application/pdf":
-        raise WebFetchError("The address says it is a PDF, but what it returned is none")
-    raise WebFetchError("The address returned no image that can be read"
-                        + (" (a web page: the site may want a sign-in)" if data.lstrip()[:1] == b"<" else ""))
+        raise WebFetchError(
+            "The address says it is a PDF, but what it returned is none"
+        )
+    raise WebFetchError(
+        "The address returned no image that can be read"
+        + (
+            " (a web page: the site may want a sign-in)"
+            if data.lstrip()[:1] == b"<"
+            else ""
+        )
+    )
 
 
 async def _read(response, limit: int, cut: bool) -> tuple[bytes, bool]:
     """A response's body up to a limit: (data, complete). Past it, text is cut and a file is refused."""
     declared = response.headers.get("content-length", "")
     if not cut and declared.isdigit() and int(declared) > limit:
-        raise WebFetchError(f"The file is larger than {file_store.format_size(limit)} "
-                            f"({file_store.format_size(int(declared))}). {SMALLER_HINT}")
+        raise WebFetchError(
+            f"The file is larger than {file_store.format_size(limit)} "
+            f"({file_store.format_size(int(declared))}). {SMALLER_HINT}"
+        )
     chunks, size = [], 0
     async for chunk in response.aiter_bytes():
         if size + len(chunk) > limit:
             if not cut:
-                raise WebFetchError(f"The file is larger than {file_store.format_size(limit)}. {SMALLER_HINT}")
-            chunks.append(chunk[:limit - size])
+                raise WebFetchError(
+                    f"The file is larger than {file_store.format_size(limit)}. {SMALLER_HINT}"
+                )
+            chunks.append(chunk[: limit - size])
             return b"".join(chunks), False
         size += len(chunk)
         chunks.append(chunk)
@@ -226,8 +285,10 @@ async def _read(response, limit: int, cut: bool) -> tuple[bytes, bool]:
 
 def _status_error(status: int, host: str) -> WebFetchError:
     if status in (401, 403):
-        return WebFetchError(f"{host} refused the request ({status}): the address needs a sign-in, or the site "
-                             f"blocks automated requests")
+        return WebFetchError(
+            f"{host} refused the request ({status}): the address needs a sign-in, or the site "
+            f"blocks automated requests"
+        )
     if status == 404:
         return WebFetchError(f"Nothing at this address ({host} answered 404)")
     if status == 429:
@@ -246,8 +307,12 @@ async def _get(client: httpx2.AsyncClient, url: str) -> Union[Fetched, str]:
     for address in await _addresses(host, port):
         try:
             # To the checked address, as the host: its name in the Host header and the certificate check
-            async with client.stream("GET", parts.copy_with(host=address), headers=headers,
-                                     extensions=extensions) as response:
+            async with client.stream(
+                "GET",
+                parts.copy_with(host=address),
+                headers=headers,
+                extensions=extensions,
+            ) as response:
                 status = response.status_code
                 if status in _REDIRECTS and response.headers.get("location"):
                     return urljoin(url, response.headers["location"])
@@ -256,13 +321,25 @@ async def _get(client: httpx2.AsyncClient, url: str) -> Union[Fetched, str]:
                 mime_type = file_store.base_type(response.headers.get("content-type"))
                 kind = _kind(mime_type, parts.path)
                 if kind is None:
-                    what = "a video" if mime_type.startswith("video/") else f"a file of the type {mime_type or 'unknown'}"
-                    raise WebFetchError(f"The address is {what}, which can't be fetched")
+                    what = (
+                        "a video"
+                        if mime_type.startswith("video/")
+                        else f"a file of the type {mime_type or 'unknown'}"
+                    )
+                    raise WebFetchError(
+                        f"The address is {what}, which can't be fetched"
+                    )
                 if kind == FILE:
-                    data, _ = await _read(response, file_store.MAX_TOOL_FILE_SIZE, cut=False)
-                    return Fetched(url, FILE, _file_type(mime_type, data, parts.path), data)
+                    data, _ = await _read(
+                        response, file_store.MAX_TOOL_FILE_SIZE, cut=False
+                    )
+                    return Fetched(
+                        url, FILE, _file_type(mime_type, data, parts.path), data
+                    )
                 data, complete = await _read(response, MAX_TEXT_BYTES, cut=True)
-                return Fetched(url, kind, mime_type, data, response.charset_encoding, complete)
+                return Fetched(
+                    url, kind, mime_type, data, response.charset_encoding, complete
+                )
         except (httpx2.ConnectError, httpx2.ConnectTimeout) as e:
             last_error = e  # The host's next address
     log.info(f"Could not connect to {host}: {type(last_error).__name__}: {last_error}")
@@ -272,8 +349,9 @@ async def _get(client: httpx2.AsyncClient, url: str) -> Union[Fetched, str]:
 async def _fetch(url: str) -> Fetched:
     timeout = httpx2.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT)
     headers = {"User-Agent": USER_AGENT, "Accept": ACCEPT}
-    async with httpx2.AsyncClient(timeout=timeout, headers=headers, follow_redirects=False,
-                                  trust_env=False) as client:
+    async with httpx2.AsyncClient(
+        timeout=timeout, headers=headers, follow_redirects=False, trust_env=False
+    ) as client:
         for _ in range(MAX_REDIRECTS + 1):
             found = await _get(client, url)
             if isinstance(found, Fetched):
@@ -316,7 +394,9 @@ async def fetch(url: str) -> Fetched:
 # Text
 # =========================================================================
 
-_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.I)
+_META_CHARSET = re.compile(
+    rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.I
+)
 
 
 def decode_text(data: bytes, charset: Optional[str] = None, html: bool = False) -> str:
@@ -338,19 +418,72 @@ def decode_text(data: bytes, charset: Optional[str] = None, html: bool = False) 
 def file_stem(url: str) -> str:
     """The start of the name a fetched file is saved under: the last part of its address, without the ending."""
     name = PurePosixPath(unquote(urlsplit(url).path)).name
-    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", PurePosixPath(name).stem).strip("-")[:48].strip("-")
+    stem = (
+        re.sub(r"[^A-Za-z0-9_-]+", "-", PurePosixPath(name).stem)
+        .strip("-")[:48]
+        .strip("-")
+    )
     return stem if re.search(r"[A-Za-z0-9]", stem) else "web"
 
 
 # What a page says is not in these
-_SKIPPED = frozenset({"script", "style", "noscript", "template", "svg", "iframe", "canvas", "object", "select",
-                      "nav", "footer"})
-_BLOCKS = frozenset({"p", "div", "section", "article", "main", "header", "aside", "figure", "figcaption", "form",
-                     "blockquote", "ul", "ol", "dl", "table", "details", "summary", "address", "fieldset"})
+_SKIPPED = frozenset(
+    {
+        "script",
+        "style",
+        "noscript",
+        "template",
+        "svg",
+        "iframe",
+        "canvas",
+        "object",
+        "select",
+        "nav",
+        "footer",
+    }
+)
+_BLOCKS = frozenset(
+    {
+        "p",
+        "div",
+        "section",
+        "article",
+        "main",
+        "header",
+        "aside",
+        "figure",
+        "figcaption",
+        "form",
+        "blockquote",
+        "ul",
+        "ol",
+        "dl",
+        "table",
+        "details",
+        "summary",
+        "address",
+        "fieldset",
+    }
+)
 _LINES = frozenset({"tr", "dt", "dd", "caption", "option"})
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
-_VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
-                   "wbr"})
+_VOID = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
+)
 _IMAGE_SOURCES = ("src", "data-src", "data-lazy-src", "data-original")
 _NO_ADDRESS = ("#", "data:", "javascript:", "mailto:", "tel:", "blob:", "about:")
 # A <main> or the <article>s with less text than this are not taken for the page
@@ -380,22 +513,34 @@ class _PageReader(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.url = url
         self.origin = _origin(url)
-        self.short_links = False               # Some links are written as paths
+        self.short_links = False  # Some links are written as paths
         self.title = ""
         self.meta: dict[str, str] = {}
         self._out: list[str] = []
-        self._skipped: list[str] = []          # Open elements whose content is left out
+        self._skipped: list[str] = []  # Open elements whose content is left out
         self._in_title = False
-        self._pre = 0                          # Inside <pre>: its text is kept as it is
+        self._pre = 0  # Inside <pre>: its text is kept as it is
         self._pre_text: list[str] = []
-        self._pres: list[str] = []             # The finished <pre> blocks, put back after the cleanup
+        self._pres: list[
+            str
+        ] = []  # The finished <pre> blocks, put back after the cleanup
         self._lists = 0
-        self._items: dict[int, int] = {}       # Per list depth: where its open item starts in _out
-        self._links: list[tuple[str, int, bool]] = []   # (address, where its text starts in _out, hreflang)
-        self._language_links: set[str] = set()     # Links to other languages, as they were written
+        self._items: dict[
+            int, int
+        ] = {}  # Per list depth: where its open item starts in _out
+        self._links: list[
+            tuple[str, int, bool]
+        ] = []  # (address, where its text starts in _out, hreflang)
+        self._language_links: set[str] = (
+            set()
+        )  # Links to other languages, as they were written
         self._images: set[str] = set()
-        self._main: Optional[list[int]] = None     # Where the first <main> starts and ends in _out
-        self._articles: Optional[list[int]] = None  # From the first <article> to the end of the last
+        self._main: Optional[list[int]] = (
+            None  # Where the first <main> starts and ends in _out
+        )
+        self._articles: Optional[list[int]] = (
+            None  # From the first <article> to the end of the last
+        )
 
     def _break(self, lines: int = 2) -> None:
         """End the line; with lines=2, the paragraph."""
@@ -410,7 +555,12 @@ class _PageReader(HTMLParser):
             address = urljoin(self.url, value)
         except ValueError:
             return None
-        return address if address.startswith(("http://", "https://")) and len(address) <= MAX_URL_CHARS else None
+        return (
+            address
+            if address.startswith(("http://", "https://"))
+            and len(address) <= MAX_URL_CHARS
+            else None
+        )
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         values = {name: value or "" for name, value in attrs}
@@ -459,7 +609,9 @@ class _PageReader(HTMLParser):
         elif tag == "a":
             address = self.address(values.get("href"))
             if address:
-                self._links.append((address, len(self._out), bool(values.get("hreflang"))))
+                self._links.append(
+                    (address, len(self._out), bool(values.get("hreflang")))
+                )
         elif tag in _BLOCKS:
             if tag in ("ul", "ol"):
                 self._lists += 1
@@ -485,7 +637,9 @@ class _PageReader(HTMLParser):
         if self._skipped:
             # Up to the element that started it; an end tag that fits none is ignored
             if tag in self._skipped:
-                del self._skipped[len(self._skipped) - 1 - self._skipped[::-1].index(tag):]
+                del self._skipped[
+                    len(self._skipped) - 1 - self._skipped[::-1].index(tag) :
+                ]
             return
         if tag == "main" and self._main and self._main[1] < 0:
             self._main[1] = len(self._out)
@@ -497,7 +651,9 @@ class _PageReader(HTMLParser):
             if tag == "pre":
                 self._pre -= 1
                 if not self._pre:
-                    self._pres.append("```\n" + "".join(self._pre_text).strip("\n") + "\n```")
+                    self._pres.append(
+                        "```\n" + "".join(self._pre_text).strip("\n") + "\n```"
+                    )
                     self._pre_text = []
                     self._out.append(f"\n\n\x00{len(self._pres) - 1}\x00\n\n")
         elif tag in _HEADINGS:
@@ -524,19 +680,35 @@ class _PageReader(HTMLParser):
             self._out.append(re.sub(r"\s+", " ", data).replace("\x00", ""))
 
     def _image(self, values: dict) -> None:
-        if values.get("width", "").strip() in ("0", "1") or values.get("height", "").strip() in ("0", "1"):
+        if values.get("width", "").strip() in ("0", "1") or values.get(
+            "height", ""
+        ).strip() in ("0", "1"):
             return  # A tracking pixel
-        source = next((values[name] for name in _IMAGE_SOURCES
-                       if values.get(name) and not values[name].startswith("data:")), "")
+        source = next(
+            (
+                values[name]
+                for name in _IMAGE_SOURCES
+                if values.get(name) and not values[name].startswith("data:")
+            ),
+            "",
+        )
         if not source:
             # Of a set, the last candidate is the largest ("a.jpg 480w, b.jpg 1200w")
-            candidates = [candidate.split() for candidate in values.get("srcset", "").split(",")]
-            source = next((candidate[0] for candidate in reversed(candidates) if candidate), "")
+            candidates = [
+                candidate.split() for candidate in values.get("srcset", "").split(",")
+            ]
+            source = next(
+                (candidate[0] for candidate in reversed(candidates) if candidate), ""
+            )
         address = self.address(source)
         if not address or address in self._images:
             return
         self._images.add(address)
-        alt = " ".join(values.get("alt", "").split())[:120].replace("[", "(").replace("]", ")")
+        alt = (
+            " ".join(values.get("alt", "").split())[:120]
+            .replace("[", "(")
+            .replace("]", ")")
+        )
         self._out.append(f" ![{alt}]({address}) ")
 
     def _link(self, address: str, start: int, language: bool = False) -> None:
@@ -551,13 +723,15 @@ class _PageReader(HTMLParser):
             link = f"[{text}]({self._short(address)})"
             if language:
                 self._language_links.add(link)
-            self._out[start:] = [f"{' ' if inner[:1].isspace() else ''}{link}{' ' if inner[-1:].isspace() else ''}"]
+            self._out[start:] = [
+                f"{' ' if inner[:1].isspace() else ''}{link}{' ' if inner[-1:].isspace() else ''}"
+            ]
 
     def _short(self, address: str) -> str:
         """A link's address as it is written: its path for a link to the page's own site."""
         if self.origin and address.startswith(self.origin + "/"):
             self.short_links = True
-            return address[len(self.origin):]
+            return address[len(self.origin) :]
         return address
 
     def text(self) -> str:
@@ -565,24 +739,29 @@ class _PageReader(HTMLParser):
         out = self._out
         for scope in (self._main, self._articles):
             if scope:
-                inside = out[scope[0]:scope[1] if scope[1] >= 0 else None]
+                inside = out[scope[0] : scope[1] if scope[1] >= 0 else None]
                 if sum(map(len, inside)) >= MIN_MAIN_CHARS:
                     out = inside
                     break
         text = re.sub(r"[ \t\r\f\v]+", " ", "".join(out))
         text = re.sub(r" ?\n ?", "\n", text)
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
-        return re.sub(r"\x00(\d+)\x00", lambda found: self._pres[int(found.group(1))], text)
+        return re.sub(
+            r"\x00(\d+)\x00", lambda found: self._pres[int(found.group(1))], text
+        )
 
 
 @dataclass
 class Page:
     """A web page as text."""
+
     title: str
     description: str
-    image: Optional[str]    # The preview image the page names for itself (og:image)
+    image: Optional[str]  # The preview image the page names for itself (og:image)
     text: str
-    origin: Optional[str] = None    # Set if links to the page's own site are written as paths: the site
+    origin: Optional[str] = (
+        None  # Set if links to the page's own site are written as paths: the site
+    )
 
 
 def page_text(html: str, url: str) -> Page:
@@ -599,11 +778,28 @@ def page_text(html: str, url: str) -> Page:
     try:
         reader.feed(html)
         reader.close()
-    except Exception as e:  # Whatever a broken page does to the parser: what was read so far counts
-        log.info(f"The page at {urlsplit(url).netloc} could not be read to its end: {type(e).__name__}: {e}")
+    except (
+        Exception
+    ) as e:  # Whatever a broken page does to the parser: what was read so far counts
+        log.info(
+            f"The page at {urlsplit(url).netloc} could not be read to its end: {type(e).__name__}: {e}"
+        )
     meta = reader.meta
-    title = " ".join((reader.title or meta.get("og:title") or meta.get("twitter:title") or "").split())
-    description = meta.get("description") or meta.get("og:description") or meta.get("twitter:description") or ""
-    image = reader.address(meta.get("og:image") or meta.get("og:image:url") or meta.get("twitter:image"))
+    title = " ".join(
+        (
+            reader.title or meta.get("og:title") or meta.get("twitter:title") or ""
+        ).split()
+    )
+    description = (
+        meta.get("description")
+        or meta.get("og:description")
+        or meta.get("twitter:description")
+        or ""
+    )
+    image = reader.address(
+        meta.get("og:image") or meta.get("og:image:url") or meta.get("twitter:image")
+    )
     text = reader.text()
-    return Page(title, description, image, text, reader.origin if reader.short_links else None)
+    return Page(
+        title, description, image, text, reader.origin if reader.short_links else None
+    )

@@ -6,6 +6,7 @@ that devices in family mode hide it, or takes its own mark back. A mark the user
 backend/llm/tools.py binds the conversation, so the model can't mark another one. A changed mark
 comes back with {"hiddenChat": true|false}, so the chat can tell the user at once and offer Undo.
 """
+
 from backend.llm.tools import ToolText
 from backend.services import hidden_content as hidden_content
 

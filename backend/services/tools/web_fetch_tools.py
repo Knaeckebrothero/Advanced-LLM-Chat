@@ -12,6 +12,7 @@ The schema the model sees is in backend/llm/tools.py, which binds the user, the 
 and the answer (not arguments the model sees). backend/services/web_fetch.py does the fetching,
 with its limits: public addresses only, nothing of the user sent along.
 """
+
 import asyncio
 import logging
 from typing import Optional
@@ -40,13 +41,19 @@ def _part(text: str, start: int = 0, read_on: bool = True) -> str:
     """
     start = max(start, 0)
     if start and start >= len(text):
-        return f"[Nothing from character {start} on: the text has {len(text)} characters.]"
+        return (
+            f"[Nothing from character {start} on: the text has {len(text)} characters.]"
+        )
     end = start + MAX_TEXT_CHARS
     part = text[start:end]
     if start:
         part = f"[From character {start} of {len(text)}]\n\n{part}"
     if end < len(text):
-        how = f" To read on, call web_fetch with the same address and start={end}." if read_on else ""
+        how = (
+            f" To read on, call web_fetch with the same address and start={end}."
+            if read_on
+            else ""
+        )
         part += f"\n\n[... cut off at character {end} of {len(text)}.{how}]"
     return part
 
@@ -65,58 +72,94 @@ def _page(found: web.Fetched, start: int = 0) -> str:
         lines.append(f"Links that start with / are on {page.origin}")
     notes = []
     if not found.complete:
-        notes.append(f"[Only the first {file_store.format_size(web.MAX_TEXT_BYTES)} of the page were read.]")
+        notes.append(
+            f"[Only the first {file_store.format_size(web.MAX_TEXT_BYTES)} of the page were read.]"
+        )
     if len(page.text) < LITTLE_TEXT_CHARS:
-        notes.append("[The page has little text of its own: it is probably built in the browser by scripts, "
-                     "which are not run here.]")
-    return "\n\n".join(part for part in ("\n".join(lines), _part(page.text, start), *notes) if part)
+        notes.append(
+            "[The page has little text of its own: it is probably built in the browser by scripts, "
+            "which are not run here.]"
+        )
+    return "\n\n".join(
+        part for part in ("\n".join(lines), _part(page.text, start), *notes) if part
+    )
 
 
 def _text(found: web.Fetched, start: int = 0) -> str:
-    note = ("" if found.complete
-            else f"\n\n[Only the first {file_store.format_size(web.MAX_TEXT_BYTES)} were read.]")
+    note = (
+        ""
+        if found.complete
+        else f"\n\n[Only the first {file_store.format_size(web.MAX_TEXT_BYTES)} were read.]"
+    )
     return f"{found.mime_type or 'Text'} at {found.url}:\n\n{_part(found.as_text(), start)}{note}"
 
 
 def _saved_note(row: dict) -> str:
     """What the model is told about a fetched file: where the user sees it, and how to show it."""
     name = file_store.file_name(row)
-    shows = "what it shows" if file_store.file_type(row).startswith("image/") else "what it is"
-    return (f"[Saved to this conversation as \"{name}\". The user sees only a small preview of it so far. To show "
-            f"it in your answer, write ![{shows}]({name}) on a line of its own where you talk about it.]")
+    shows = (
+        "what it shows"
+        if file_store.file_type(row).startswith("image/")
+        else "what it is"
+    )
+    return (
+        f'[Saved to this conversation as "{name}". The user sees only a small preview of it so far. To show '
+        f"it in your answer, write ![{shows}]({name}) on a line of its own where you talk about it.]"
+    )
 
 
 async def _described(row: dict) -> str:
     """What the vision helper says an image shows, for a model that can't see it (cached, as read_file's)."""
     from backend.services.file_retrieval_service import get_file_retrieval_service
-    result = await get_file_retrieval_service().get_content(file_id=row["file_id"], model_receives_images=False)
+
+    result = await get_file_retrieval_service().get_content(
+        file_id=row["file_id"], model_receives_images=False
+    )
     described = result.text or result.description
     if result.error or not described:
         return f"[The image could not be described: {result.error or 'no description'}]"
     return f"What a vision model says it shows:\n{described}"
 
 
-def _save(found: web.Fetched, user_id: int, conversation_id: str, answer_id: Optional[int]) -> dict:
+def _save(
+    found: web.Fetched, user_id: int, conversation_id: str, answer_id: Optional[int]
+) -> dict:
     """
     A fetched file as a file of the conversation: saved, unless the conversation has this very
     file from the web already. An agent that opens an address again, to look once more in a
     later turn, gets the same file, not a copy.
     """
     for row in file_store.conversation_files(conversation_id, user_id):
-        if (row.get("source") == file_store.SOURCE_TOOL and (row.get("origin") or "").startswith(ORIGIN)
-                and row.get("size_bytes") == len(found.data)):
+        if (
+            row.get("source") == file_store.SOURCE_TOOL
+            and (row.get("origin") or "").startswith(ORIGIN)
+            and row.get("size_bytes") == len(found.data)
+        ):
             path = get_file_path(row["file_id"])
             if path and path.read_bytes() == found.data:
                 return row
     host = urlsplit(found.requested or found.url).hostname or "the web"
     return file_store.save_tool_file(
-        found.data, user_id=user_id, conversation_id=conversation_id, mime_type=found.mime_type,
-        stem=web.file_stem(found.url), origin=f"{ORIGIN}{host}", message_id=answer_id,
-        arguments={"url": found.requested or found.url}, numbered=False)
+        found.data,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        mime_type=found.mime_type,
+        stem=web.file_stem(found.url),
+        origin=f"{ORIGIN}{host}",
+        message_id=answer_id,
+        arguments={"url": found.requested or found.url},
+        numbered=False,
+    )
 
 
-async def _file(found: web.Fetched, *, user_id: int, conversation_id: str, answer_id: Optional[int],
-                vision: bool) -> ToolText:
+async def _file(
+    found: web.Fetched,
+    *,
+    user_id: int,
+    conversation_id: str,
+    answer_id: Optional[int],
+    vision: bool,
+) -> ToolText:
     """Save a fetched file to the conversation and give the model what it holds."""
     try:
         # In a thread: storing reads the database, and a PDF is processed before this returns
@@ -128,7 +171,7 @@ async def _file(found: web.Fetched, *, user_id: int, conversation_id: str, answe
     if row.get("width") and row.get("height"):
         facts.append(f"{row['width']}×{row['height']} px")
     facts.append(file_store.format_size(file_store.file_size(row)))
-    head = f"Fetched {found.requested or found.url}: \"{name}\" ({', '.join(facts)})."
+    head = f'Fetched {found.requested or found.url}: "{name}" ({", ".join(facts)}).'
     images: list[dict] = []
 
     if mime_type.startswith("image/"):
@@ -140,11 +183,20 @@ async def _file(found: web.Fetched, *, user_id: int, conversation_id: str, answe
             body = await _described(row)
     elif mime_type == "application/pdf":
         from backend.services.document_handler import get_extracted_text
+
         text = await asyncio.to_thread(get_extracted_text, row["file_id"])
-        body = _part(text, read_on=False) if text and text.strip() else "[No text could be read from the PDF.]"
+        body = (
+            _part(text, read_on=False)
+            if text and text.strip()
+            else "[No text could be read from the PDF.]"
+        )
     else:
         body = "[Audio: it is saved, not transcribed.]"
-    return ToolText(f"{head}\n\n{body}\n\n{_saved_note(row)}", {"files": [file_store.file_ref(row)]}, images)
+    return ToolText(
+        f"{head}\n\n{body}\n\n{_saved_note(row)}",
+        {"files": [file_store.file_ref(row)]},
+        images,
+    )
 
 
 async def web_fetch(
@@ -154,7 +206,7 @@ async def web_fetch(
     user_id: Optional[int] = None,
     conversation_id: Optional[str] = None,
     answer_id: Optional[int] = None,
-    vision: bool = False
+    vision: bool = False,
 ) -> str:
     """
     What is at a web address.
@@ -179,12 +231,22 @@ async def web_fetch(
     except web.WebFetchError as e:
         logger.info(f"web_fetch failed: {e}")
         raise ToolError(str(e))
-    logger.info(f"web_fetch: {found.kind} ({found.mime_type}, {len(found.data)} bytes) from "
-                f"{urlsplit(found.url).hostname}")
+    logger.info(
+        f"web_fetch: {found.kind} ({found.mime_type}, {len(found.data)} bytes) from "
+        f"{urlsplit(found.url).hostname}"
+    )
     if found.kind == web.PAGE:
         return await asyncio.to_thread(_page, found, start)
     if found.kind == web.TEXT:
         return _text(found, start)
     if user_id is None or not conversation_id:
-        raise ToolError("The address is a file, and there is no conversation to save it in")
-    return await _file(found, user_id=user_id, conversation_id=conversation_id, answer_id=answer_id, vision=vision)
+        raise ToolError(
+            "The address is a file, and there is no conversation to save it in"
+        )
+    return await _file(
+        found,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        answer_id=answer_id,
+        vision=vision,
+    )

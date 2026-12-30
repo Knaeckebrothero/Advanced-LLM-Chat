@@ -5,6 +5,7 @@ The key comes from ENCRYPTION_KEY, any long random string: Fernet (AES-128-CBC w
 HMAC) with a key derived from it by SHA-256. Without ENCRYPTION_KEY nothing can be
 encrypted, and the features that need it say so (encryption_available()).
 """
+
 import base64
 import hashlib
 import json
@@ -54,7 +55,9 @@ def decrypt(token: str) -> str:
     try:
         return _FERNET.decrypt(token.encode()).decode()
     except InvalidToken:
-        raise SecretUnavailable("A stored secret can't be decrypted (ENCRYPTION_KEY changed?)")
+        raise SecretUnavailable(
+            "A stored secret can't be decrypted (ENCRYPTION_KEY changed?)"
+        )
 
 
 def encrypt_json(value: Any) -> str:

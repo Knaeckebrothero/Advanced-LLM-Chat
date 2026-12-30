@@ -29,6 +29,7 @@ def _get_client():
     global _client
     if _client is None:
         from tavily import AsyncTavilyClient
+
         _client = AsyncTavilyClient(api_key=TAVILY_API_KEY)
         log.info("Tavily web search client initialized")
     return _client

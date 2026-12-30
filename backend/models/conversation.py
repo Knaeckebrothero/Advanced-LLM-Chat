@@ -1,6 +1,7 @@
 """
 Conversation-related models.
 """
+
 from typing import Dict, List, Optional
 from datetime import datetime
 from pydantic import BaseModel, Field
@@ -25,6 +26,7 @@ class ConversationState(BaseModel):
     :ivar hashsum: Hash value used for validation or state integrity checks.
     :type hashsum: int
     """
+
     id: str  # Now using UUID
     hashsum: int
 
@@ -40,15 +42,16 @@ class ApiConversationsCheck(BaseModel):
     :ivar conversations: A list containing the state of multiple conversations.
     :type conversations: List[ConversationState]
     """
+
     conversations: List[ConversationState]
 
 
 def side_chat_fields(row: dict) -> dict:
     """The side chat fields of the API (docs/side_chats.md) from a conversations row."""
     return {
-        'parentId': row.get('parent_id'),
-        'forkMessageId': row.get('fork_message_id'),
-        'sideChat': bool(row.get('side_chat') and row.get('parent_id')),
+        "parentId": row.get("parent_id"),
+        "forkMessageId": row.get("fork_message_id"),
+        "sideChat": bool(row.get("side_chat") and row.get("parent_id")),
     }
 
 
@@ -91,6 +94,7 @@ class ConversationResponse(BaseModel):
     :ivar hidden: Hidden; a chat is also hidden if its agent is.
     :type hidden: bool
     """
+
     id: str  # Now using UUID
     userId: int
     name: str
@@ -106,7 +110,9 @@ class ConversationResponse(BaseModel):
     personaId: Optional[int] = None
     personaValues: Optional[Dict[str, str]] = None
     hidden: bool = False
-    hiddenBy: Optional[str] = None  # Who set hidden: "user" or "agent" (agents leave the user's decision alone)
+    hiddenBy: Optional[str] = (
+        None  # Who set hidden: "user" or "agent" (agents leave the user's decision alone)
+    )
     # Side chats (docs/side_chats.md): the conversation it was forked from, and the message
     parentId: Optional[str] = None
     forkMessageId: Optional[int] = None
@@ -147,6 +153,7 @@ class Conversation(BaseModel):
     :ivar hidden: Hidden; a chat is also hidden if its agent is.
     :type hidden: bool
     """
+
     id: str
     userId: int
     name: str
@@ -159,7 +166,9 @@ class Conversation(BaseModel):
     personaId: Optional[int] = None
     personaValues: Optional[Dict[str, str]] = None
     hidden: bool = False
-    hiddenBy: Optional[str] = None  # Who set hidden: "user" or "agent" (agents leave the user's decision alone)
+    hiddenBy: Optional[str] = (
+        None  # Who set hidden: "user" or "agent" (agents leave the user's decision alone)
+    )
     # Side chats (docs/side_chats.md): the conversation it was forked from, and the message
     parentId: Optional[str] = None
     forkMessageId: Optional[int] = None
@@ -176,18 +185,18 @@ class Conversation(BaseModel):
         :rtype: Conversation
         """
         return cls(
-            id=row['id'],
-            userId=row['userId'],
-            name=row['name'],
-            participants=row.get('participants'),
-            createdAt=row['createdAt'],
-            updatedAt=row['updatedAt'],
-            lastMessageAt=row.get('lastMessageAt'),
-            modelId=row.get('model_id'),
-            personaId=row.get('persona_id'),
-            personaValues=row.get('persona_values'),
-            hidden=bool(row.get('hidden')),
-            hiddenBy=row.get('hidden_by'),
+            id=row["id"],
+            userId=row["userId"],
+            name=row["name"],
+            participants=row.get("participants"),
+            createdAt=row["createdAt"],
+            updatedAt=row["updatedAt"],
+            lastMessageAt=row.get("lastMessageAt"),
+            modelId=row.get("model_id"),
+            personaId=row.get("persona_id"),
+            personaValues=row.get("persona_values"),
+            hidden=bool(row.get("hidden")),
+            hiddenBy=row.get("hidden_by"),
             **side_chat_fields(row),
         )
 
@@ -217,6 +226,7 @@ class ConversationCreateRequest(BaseModel):
     :ivar forkMessageId: A side chat: the message of that conversation it is forked from.
     :type forkMessageId: Optional[int]
     """
+
     name: str = Field(max_length=MAX_NAME_LENGTH)
     participants: List[str]
     modelId: Optional[int] = None
@@ -246,6 +256,7 @@ class ConversationUpdateRequest(BaseModel):
     :ivar hidden: Hide the conversation, or unhide it.
     :type hidden: Optional[bool]
     """
+
     name: Optional[str] = Field(default=None, max_length=MAX_NAME_LENGTH)
     modelId: Optional[int] = None
     personaId: Optional[int] = None
@@ -269,6 +280,7 @@ class ConversationWithDetails(Conversation):
     :ivar syncHash: A hash value used for synchronization or data integrity checking.
     :type syncHash: Optional[str]
     """
+
     lastModified: Optional[UtcDatetime] = None
     messageCount: Optional[int] = None
     syncHash: Optional[str] = None

@@ -12,6 +12,7 @@ response contains. Models, personas (the "agents" of the UI) and their skills
 
 The contract is in docs/model_catalog_api.md.
 """
+
 import logging
 import time
 from typing import Any, Dict, List
@@ -22,7 +23,11 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from backend.catalog import catalog_file, service
 from backend.catalog.fetch import fetch_provider_models
-from backend.catalog.resolver import ModelNotAvailable, get_model_config, persona_of_another
+from backend.catalog.resolver import (
+    ModelNotAvailable,
+    get_model_config,
+    persona_of_another,
+)
 from backend.catalog.service import CatalogError
 from backend.llm import complete
 from backend.models.catalog import (
@@ -70,11 +75,14 @@ def _http_error(error: CatalogError | SkillError) -> HTTPException:
 # Pickers (every user, guests filtered)
 # =========================================================================
 
-@router.get("/models",
-            response_model=List[PublicModel],
-            summary="List Models",
-            description="Enabled catalog models of enabled providers that the current user may use",
-            operation_id="listModels")
+
+@router.get(
+    "/models",
+    response_model=List[PublicModel],
+    summary="List Models",
+    description="Enabled catalog models of enabled providers that the current user may use",
+    operation_id="listModels",
+)
 async def list_models(current_user: dict = Depends(get_current_user)):
     """
     Lists the models for the model picker, higher sort order first, then name.
@@ -88,15 +96,19 @@ async def list_models(current_user: dict = Depends(get_current_user)):
     :rtype: List[PublicModel]
     """
     models = service.public_models(current_user)
-    logger.debug(f"Returning {len(models)} models for user_id {current_user['user_id']}")
+    logger.debug(
+        f"Returning {len(models)} models for user_id {current_user['user_id']}"
+    )
     return models
 
 
-@router.get("/personas",
-            response_model=List[PublicPersona],
-            summary="List Personas",
-            description="Enabled personas that the current user may use",
-            operation_id="listPersonas")
+@router.get(
+    "/personas",
+    response_model=List[PublicPersona],
+    summary="List Personas",
+    description="Enabled personas that the current user may use",
+    operation_id="listPersonas",
+)
 async def list_personas(current_user: dict = Depends(get_current_user)):
     """
     Lists the personas for the persona picker, higher sort order first, then name.
@@ -109,7 +121,9 @@ async def list_personas(current_user: dict = Depends(get_current_user)):
     :rtype: List[PublicPersona]
     """
     personas = service.public_personas(current_user)
-    logger.debug(f"Returning {len(personas)} personas for user_id {current_user['user_id']}")
+    logger.debug(
+        f"Returning {len(personas)} personas for user_id {current_user['user_id']}"
+    )
     return personas
 
 
@@ -117,11 +131,14 @@ async def list_personas(current_user: dict = Depends(get_current_user)):
 # Admin: providers
 # =========================================================================
 
-@router.get("/admin/providers",
-            response_model=List[ProviderOut],
-            responses=ADMIN_ERRORS,
-            summary="List Providers",
-            operation_id="adminListProviders")
+
+@router.get(
+    "/admin/providers",
+    response_model=List[ProviderOut],
+    responses=ADMIN_ERRORS,
+    summary="List Providers",
+    operation_id="adminListProviders",
+)
 async def admin_list_providers(admin: dict = Depends(require_admin)):
     """
     Lists all providers (API accounts) with their model counts, by name.
@@ -135,12 +152,19 @@ async def admin_list_providers(admin: dict = Depends(require_admin)):
     return service.list_providers()
 
 
-@router.post("/admin/providers/{provider_id}/fetch-models",
-             response_model=FetchModelsResponse,
-             responses={**ADMIN_ERRORS, status.HTTP_502_BAD_GATEWAY: {"description": "The provider's API call failed"}},
-             summary="Fetch Provider Models",
-             operation_id="adminFetchProviderModels")
-async def admin_fetch_provider_models(provider_id: int, admin: dict = Depends(require_admin)):
+@router.post(
+    "/admin/providers/{provider_id}/fetch-models",
+    response_model=FetchModelsResponse,
+    responses={
+        **ADMIN_ERRORS,
+        status.HTTP_502_BAD_GATEWAY: {"description": "The provider's API call failed"},
+    },
+    summary="Fetch Provider Models",
+    operation_id="adminFetchProviderModels",
+)
+async def admin_fetch_provider_models(
+    provider_id: int, admin: dict = Depends(require_admin)
+):
     """
     Lists the models the provider offers (its GET /models), marking those
     already in the catalog.
@@ -161,11 +185,14 @@ async def admin_fetch_provider_models(provider_id: int, admin: dict = Depends(re
 # Admin: models
 # =========================================================================
 
-@router.get("/admin/models",
-            response_model=List[ModelOut],
-            responses=ADMIN_ERRORS,
-            summary="List Catalog Models",
-            operation_id="adminListModels")
+
+@router.get(
+    "/admin/models",
+    response_model=List[ModelOut],
+    responses=ADMIN_ERRORS,
+    summary="List Catalog Models",
+    operation_id="adminListModels",
+)
 async def admin_list_models(admin: dict = Depends(require_admin)):
     """
     Lists all catalog models, including disabled ones, higher sort order first, then name.
@@ -176,12 +203,14 @@ async def admin_list_models(admin: dict = Depends(require_admin)):
     return service.list_models()
 
 
-@router.post("/admin/models",
-             response_model=ModelOut,
-             status_code=status.HTTP_201_CREATED,
-             responses=ADMIN_ERRORS,
-             summary="Create Catalog Model",
-             operation_id="adminCreateModel")
+@router.post(
+    "/admin/models",
+    response_model=ModelOut,
+    status_code=status.HTTP_201_CREATED,
+    responses=ADMIN_ERRORS,
+    summary="Create Catalog Model",
+    operation_id="adminCreateModel",
+)
 async def admin_create_model(req: ModelCreate, admin: dict = Depends(require_admin)):
     """
     Creates a catalog model.
@@ -197,17 +226,23 @@ async def admin_create_model(req: ModelCreate, admin: dict = Depends(require_adm
         model = service.create_model(req)
     except CatalogError as e:
         raise _http_error(e)
-    crud_logger.info(f"Model created - id: {model.id}, name: {model.displayName}, "
-                     f"provider: {model.providerName}, by user {admin['user_id']}")
+    crud_logger.info(
+        f"Model created - id: {model.id}, name: {model.displayName}, "
+        f"provider: {model.providerName}, by user {admin['user_id']}"
+    )
     return model
 
 
-@router.put("/admin/models/{model_id}",
-            response_model=ModelOut,
-            responses=ADMIN_ERRORS,
-            summary="Update Catalog Model",
-            operation_id="adminUpdateModel")
-async def admin_update_model(model_id: int, req: ModelUpdate, admin: dict = Depends(require_admin)):
+@router.put(
+    "/admin/models/{model_id}",
+    response_model=ModelOut,
+    responses=ADMIN_ERRORS,
+    summary="Update Catalog Model",
+    operation_id="adminUpdateModel",
+)
+async def admin_update_model(
+    model_id: int, req: ModelUpdate, admin: dict = Depends(require_admin)
+):
     """
     Updates the fields of a model that are sent; null clears optional fields.
 
@@ -223,16 +258,20 @@ async def admin_update_model(model_id: int, req: ModelUpdate, admin: dict = Depe
         model = service.update_model(model_id, req)
     except CatalogError as e:
         raise _http_error(e)
-    crud_logger.info(f"Model updated - id: {model_id}, fields: {sorted(req.model_fields_set)}, "
-                     f"by user {admin['user_id']}")
+    crud_logger.info(
+        f"Model updated - id: {model_id}, fields: {sorted(req.model_fields_set)}, "
+        f"by user {admin['user_id']}"
+    )
     return model
 
 
-@router.delete("/admin/models/{model_id}",
-               status_code=status.HTTP_204_NO_CONTENT,
-               responses=ADMIN_ERRORS,
-               summary="Delete Catalog Model",
-               operation_id="adminDeleteModel")
+@router.delete(
+    "/admin/models/{model_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=ADMIN_ERRORS,
+    summary="Delete Catalog Model",
+    operation_id="adminDeleteModel",
+)
 async def admin_delete_model(model_id: int, admin: dict = Depends(require_admin)):
     """
     Deletes a catalog model. Conversations that used it fall back to the default model.
@@ -254,11 +293,13 @@ MODEL_TEST_PROMPT = "Reply with one short sentence that says which model you are
 MODEL_TEST_MAX_OUTPUT_TOKENS = 4096
 
 
-@router.post("/admin/models/{model_id}/test",
-             response_model=ModelTestResult,
-             responses=ADMIN_ERRORS,
-             summary="Test Catalog Model",
-             operation_id="adminTestModel")
+@router.post(
+    "/admin/models/{model_id}/test",
+    response_model=ModelTestResult,
+    responses=ADMIN_ERRORS,
+    summary="Test Catalog Model",
+    operation_id="adminTestModel",
+)
 async def admin_test_model(model_id: int, admin: dict = Depends(require_admin)):
     """
     Sends one short request to a catalog model, also when it or its provider is disabled.
@@ -282,15 +323,19 @@ async def admin_test_model(model_id: int, admin: dict = Depends(require_admin)):
         reply, _ = await complete(
             config,
             [{"role": "user", "content": MODEL_TEST_PROMPT}],
-            max_output_tokens=MODEL_TEST_MAX_OUTPUT_TOKENS
+            max_output_tokens=MODEL_TEST_MAX_OUTPUT_TOKENS,
         )
     except Exception as e:
         latency_ms = int((time.monotonic() - started) * 1000)
-        crud_logger.info(f"Model test failed - id: {model_id}, by user {admin['user_id']}: {e}")
+        crud_logger.info(
+            f"Model test failed - id: {model_id}, by user {admin['user_id']}: {e}"
+        )
         return ModelTestResult(ok=False, latencyMs=latency_ms, error=str(e)[:500])
 
     latency_ms = int((time.monotonic() - started) * 1000)
-    crud_logger.info(f"Model test ok - id: {model_id}, {latency_ms} ms, by user {admin['user_id']}")
+    crud_logger.info(
+        f"Model test ok - id: {model_id}, {latency_ms} ms, by user {admin['user_id']}"
+    )
     return ModelTestResult(ok=True, latencyMs=latency_ms, reply=reply.strip()[:500])
 
 
@@ -298,11 +343,14 @@ async def admin_test_model(model_id: int, admin: dict = Depends(require_admin)):
 # Admin: personas
 # =========================================================================
 
-@router.get("/admin/personas",
-            response_model=List[PersonaOut],
-            responses=ADMIN_ERRORS,
-            summary="List Catalog Personas",
-            operation_id="adminListPersonas")
+
+@router.get(
+    "/admin/personas",
+    response_model=List[PersonaOut],
+    responses=ADMIN_ERRORS,
+    summary="List Catalog Personas",
+    operation_id="adminListPersonas",
+)
 async def admin_list_personas(admin: dict = Depends(require_admin)):
     """
     Lists all personas, including disabled ones, higher sort order first, then name; without
@@ -314,13 +362,17 @@ async def admin_list_personas(admin: dict = Depends(require_admin)):
     return service.list_personas(admin)
 
 
-@router.post("/admin/personas",
-             response_model=PersonaOut,
-             status_code=status.HTTP_201_CREATED,
-             responses=ADMIN_ERRORS,
-             summary="Create Persona",
-             operation_id="adminCreatePersona")
-async def admin_create_persona(req: PersonaCreate, admin: dict = Depends(require_admin)):
+@router.post(
+    "/admin/personas",
+    response_model=PersonaOut,
+    status_code=status.HTTP_201_CREATED,
+    responses=ADMIN_ERRORS,
+    summary="Create Persona",
+    operation_id="adminCreatePersona",
+)
+async def admin_create_persona(
+    req: PersonaCreate, admin: dict = Depends(require_admin)
+):
     """
     Creates a persona.
 
@@ -334,16 +386,22 @@ async def admin_create_persona(req: PersonaCreate, admin: dict = Depends(require
         persona = service.create_persona(req, admin)
     except CatalogError as e:
         raise _http_error(e)
-    crud_logger.info(f"Persona created - id: {persona.id}, name: {persona.name}, by user {admin['user_id']}")
+    crud_logger.info(
+        f"Persona created - id: {persona.id}, name: {persona.name}, by user {admin['user_id']}"
+    )
     return persona
 
 
-@router.put("/admin/personas/{persona_id}",
-            response_model=PersonaOut,
-            responses=ADMIN_ERRORS,
-            summary="Update Persona",
-            operation_id="adminUpdatePersona")
-async def admin_update_persona(persona_id: int, req: PersonaUpdate, admin: dict = Depends(require_admin)):
+@router.put(
+    "/admin/personas/{persona_id}",
+    response_model=PersonaOut,
+    responses=ADMIN_ERRORS,
+    summary="Update Persona",
+    operation_id="adminUpdatePersona",
+)
+async def admin_update_persona(
+    persona_id: int, req: PersonaUpdate, admin: dict = Depends(require_admin)
+):
     """
     Updates the fields of a persona that are sent. tools: null selects every
     enabled tool, [] none.
@@ -360,16 +418,20 @@ async def admin_update_persona(persona_id: int, req: PersonaUpdate, admin: dict 
         persona = service.update_persona(persona_id, req, admin)
     except CatalogError as e:
         raise _http_error(e)
-    crud_logger.info(f"Persona updated - id: {persona_id}, fields: {sorted(req.model_fields_set)}, "
-                     f"by user {admin['user_id']}")
+    crud_logger.info(
+        f"Persona updated - id: {persona_id}, fields: {sorted(req.model_fields_set)}, "
+        f"by user {admin['user_id']}"
+    )
     return persona
 
 
-@router.delete("/admin/personas/{persona_id}",
-               status_code=status.HTTP_204_NO_CONTENT,
-               responses=ADMIN_ERRORS,
-               summary="Delete Persona",
-               operation_id="adminDeletePersona")
+@router.delete(
+    "/admin/personas/{persona_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=ADMIN_ERRORS,
+    summary="Delete Persona",
+    operation_id="adminDeletePersona",
+)
 async def admin_delete_persona(persona_id: int, admin: dict = Depends(require_admin)):
     """
     Deletes a persona. Conversations that used it continue without it.
@@ -390,20 +452,28 @@ async def admin_delete_persona(persona_id: int, admin: dict = Depends(require_ad
 # Admin: skills (docs/skills.md)
 # =========================================================================
 
+
 def _shown_agents(skill_list: list[dict], admin: dict) -> list[dict]:
     """The skills without the agents of other creators that aren't public in their agents."""
     others = {row["id"] for row in db.get_personas() if persona_of_another(row, admin)}
     if not others:
         return skill_list
-    return [{**skill, "agents": [agent for agent in skill["agents"] if agent["id"] not in others]}
-            for skill in skill_list]
+    return [
+        {
+            **skill,
+            "agents": [agent for agent in skill["agents"] if agent["id"] not in others],
+        }
+        for skill in skill_list
+    ]
 
 
-@router.get("/admin/skills",
-            response_model=List[SkillOut],
-            responses=ADMIN_ERRORS,
-            summary="List Skills",
-            operation_id="adminListSkills")
+@router.get(
+    "/admin/skills",
+    response_model=List[SkillOut],
+    responses=ADMIN_ERRORS,
+    summary="List Skills",
+    operation_id="adminListSkills",
+)
 async def admin_list_skills(admin: dict = Depends(require_admin)):
     """
     Lists every skill, disabled ones too, by name, each with the agents that have it.
@@ -414,12 +484,14 @@ async def admin_list_skills(admin: dict = Depends(require_admin)):
     return _shown_agents(skills.list_skills(), admin)
 
 
-@router.post("/admin/skills",
-             response_model=SkillOut,
-             status_code=status.HTTP_201_CREATED,
-             responses=ADMIN_ERRORS,
-             summary="Create Skill",
-             operation_id="adminCreateSkill")
+@router.post(
+    "/admin/skills",
+    response_model=SkillOut,
+    status_code=status.HTTP_201_CREATED,
+    responses=ADMIN_ERRORS,
+    summary="Create Skill",
+    operation_id="adminCreateSkill",
+)
 async def admin_create_skill(req: SkillCreate, admin: dict = Depends(require_admin)):
     """
     Creates a skill.
@@ -434,16 +506,20 @@ async def admin_create_skill(req: SkillCreate, admin: dict = Depends(require_adm
         skill = skills.create_skill(req)
     except SkillError as e:
         raise _http_error(e)
-    crud_logger.info(f"Skill created - id: {skill['id']}, name: {skill['name']}, by user {admin['user_id']}")
+    crud_logger.info(
+        f"Skill created - id: {skill['id']}, name: {skill['name']}, by user {admin['user_id']}"
+    )
     return _shown_agents([skill], admin)[0]
 
 
-@router.post("/admin/skills/import",
-             response_model=SkillImportResult,
-             responses=ADMIN_ERRORS,
-             summary="Import Skill",
-             description="Creates a skill from a SKILL.md file, or with replace changes the one of that name",
-             operation_id="adminImportSkill")
+@router.post(
+    "/admin/skills/import",
+    response_model=SkillImportResult,
+    responses=ADMIN_ERRORS,
+    summary="Import Skill",
+    description="Creates a skill from a SKILL.md file, or with replace changes the one of that name",
+    operation_id="adminImportSkill",
+)
 async def admin_import_skill(req: SkillImport, admin: dict = Depends(require_admin)):
     """
     Imports one SKILL.md file: its frontmatter's name and description, and its text. Other
@@ -459,17 +535,25 @@ async def admin_import_skill(req: SkillImport, admin: dict = Depends(require_adm
         skill, created, ignored = skills.import_skill_md(req.text, req.replace)
     except SkillError as e:
         raise _http_error(e)
-    crud_logger.info(f"Skill imported - id: {skill['id']}, name: {skill['name']}, created: {created}, "
-                     f"by user {admin['user_id']}")
-    return SkillImportResult(skill=_shown_agents([skill], admin)[0], created=created, ignored=ignored)
+    crud_logger.info(
+        f"Skill imported - id: {skill['id']}, name: {skill['name']}, created: {created}, "
+        f"by user {admin['user_id']}"
+    )
+    return SkillImportResult(
+        skill=_shown_agents([skill], admin)[0], created=created, ignored=ignored
+    )
 
 
-@router.put("/admin/skills/{skill_id}",
-            response_model=SkillOut,
-            responses=ADMIN_ERRORS,
-            summary="Update Skill",
-            operation_id="adminUpdateSkill")
-async def admin_update_skill(skill_id: int, req: SkillUpdate, admin: dict = Depends(require_admin)):
+@router.put(
+    "/admin/skills/{skill_id}",
+    response_model=SkillOut,
+    responses=ADMIN_ERRORS,
+    summary="Update Skill",
+    operation_id="adminUpdateSkill",
+)
+async def admin_update_skill(
+    skill_id: int, req: SkillUpdate, admin: dict = Depends(require_admin)
+):
     """
     Updates the fields of a skill that are sent. A new name is also changed in the agents that have it.
 
@@ -485,16 +569,20 @@ async def admin_update_skill(skill_id: int, req: SkillUpdate, admin: dict = Depe
         skill = skills.update_skill(skill_id, req)
     except SkillError as e:
         raise _http_error(e)
-    crud_logger.info(f"Skill updated - id: {skill_id}, fields: {sorted(req.model_fields_set)}, "
-                     f"by user {admin['user_id']}")
+    crud_logger.info(
+        f"Skill updated - id: {skill_id}, fields: {sorted(req.model_fields_set)}, "
+        f"by user {admin['user_id']}"
+    )
     return _shown_agents([skill], admin)[0]
 
 
-@router.delete("/admin/skills/{skill_id}",
-               status_code=status.HTTP_204_NO_CONTENT,
-               responses=ADMIN_ERRORS,
-               summary="Delete Skill",
-               operation_id="adminDeleteSkill")
+@router.delete(
+    "/admin/skills/{skill_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=ADMIN_ERRORS,
+    summary="Delete Skill",
+    operation_id="adminDeleteSkill",
+)
 async def admin_delete_skill(skill_id: int, admin: dict = Depends(require_admin)):
     """
     Deletes a skill and takes it off the agents that have it.
@@ -511,12 +599,14 @@ async def admin_delete_skill(skill_id: int, admin: dict = Depends(require_admin)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/admin/skills/{skill_id}/export",
-            response_class=PlainTextResponse,
-            responses=ADMIN_ERRORS,
-            summary="Export Skill",
-            description="The skill as a SKILL.md file",
-            operation_id="adminExportSkill")
+@router.get(
+    "/admin/skills/{skill_id}/export",
+    response_class=PlainTextResponse,
+    responses=ADMIN_ERRORS,
+    summary="Export Skill",
+    description="The skill as a SKILL.md file",
+    operation_id="adminExportSkill",
+)
 async def admin_export_skill(skill_id: int, admin: dict = Depends(require_admin)):
     """
     Exports a skill as a SKILL.md file (frontmatter with name and description, then the text),
@@ -534,20 +624,26 @@ async def admin_export_skill(skill_id: int, admin: dict = Depends(require_admin)
         raise _http_error(e)
     # A skill's name is lowercase letters, digits and hyphens, safe in the header
     headers = {"Content-Disposition": f'attachment; filename="{skill["name"]}.md"'}
-    return PlainTextResponse(skills.format_skill_md(skill), media_type="text/markdown; charset=utf-8",
-                             headers=headers)
+    return PlainTextResponse(
+        skills.format_skill_md(skill),
+        media_type="text/markdown; charset=utf-8",
+        headers=headers,
+    )
 
 
 # =========================================================================
 # Admin: tools
 # =========================================================================
 
-@router.get("/admin/tools",
-            response_model=List[ToolGroupStatus],
-            responses=ADMIN_ERRORS,
-            summary="List Tool Groups",
-            description="The tool groups a persona can select, with whether the server enables them",
-            operation_id="adminListToolGroups")
+
+@router.get(
+    "/admin/tools",
+    response_model=List[ToolGroupStatus],
+    responses=ADMIN_ERRORS,
+    summary="List Tool Groups",
+    description="The tool groups a persona can select, with whether the server enables them",
+    operation_id="adminListToolGroups",
+)
 async def admin_list_tool_groups(admin: dict = Depends(require_admin)):
     """
     Lists every tool group (files, web_search, web_fetch, knowledge_graph,
@@ -566,11 +662,14 @@ async def admin_list_tool_groups(admin: dict = Depends(require_admin)):
 # Admin: catalog file
 # =========================================================================
 
-@router.get("/admin/catalog/export",
-            responses=ADMIN_ERRORS,
-            summary="Export Catalog",
-            description="The whole catalog in the catalog file format (docs/model_catalog_api.md)",
-            operation_id="adminExportCatalog")
+
+@router.get(
+    "/admin/catalog/export",
+    responses=ADMIN_ERRORS,
+    summary="Export Catalog",
+    description="The whole catalog in the catalog file format (docs/model_catalog_api.md)",
+    operation_id="adminExportCatalog",
+)
 async def admin_export_catalog(admin: dict = Depends(require_admin)):
     """
     Exports providers, models and personas as a catalog file, usable as
@@ -585,16 +684,20 @@ async def admin_export_catalog(admin: dict = Depends(require_admin)):
     return JSONResponse(content=jsonable_encoder(content), headers=headers)
 
 
-@router.post("/admin/catalog/import",
-             response_model=ImportResult,
-             responses=ADMIN_ERRORS,
-             summary="Import Catalog",
-             description="Upserts the models and personas of a catalog file by natural key; "
-                         "ignores providers and never deletes",
-             operation_id="adminImportCatalog")
+@router.post(
+    "/admin/catalog/import",
+    response_model=ImportResult,
+    responses=ADMIN_ERRORS,
+    summary="Import Catalog",
+    description="Upserts the models and personas of a catalog file by natural key; "
+    "ignores providers and never deletes",
+    operation_id="adminImportCatalog",
+)
 async def admin_import_catalog(
-        data: Dict[str, Any] = Body(..., description="A catalog file (docs/model_catalog_api.md)"),
-        admin: dict = Depends(require_admin)
+    data: Dict[str, Any] = Body(
+        ..., description="A catalog file (docs/model_catalog_api.md)"
+    ),
+    admin: dict = Depends(require_admin),
 ):
     """
     Imports a catalog file: models by provider and display name, personas by

@@ -28,6 +28,7 @@ PNGs that claim millions of pixels in a few hundred KB, JPEGs made with Pillow. 
 
 Exit code 0 if every check passed.
 """
+
 import asyncio
 import io
 import json
@@ -61,8 +62,13 @@ from PIL import Image  # noqa: E402
 
 from backend import config  # noqa: E402
 from backend.services import audio_handler, document_handler, file_store  # noqa: E402
-from backend.services.document_handler import (MAX_PDF_PAGES, MAX_PDF_WAITING, MAX_PDF_WORKERS,  # noqa: E402
-                                               PDF_PAGE_EDGE, process_pdf_safely)
+from backend.services.document_handler import (
+    MAX_PDF_PAGES,
+    MAX_PDF_WAITING,
+    MAX_PDF_WORKERS,  # noqa: E402
+    PDF_PAGE_EDGE,
+    process_pdf_safely,
+)
 
 MB = 1024 * 1024
 A4 = (595, 842)
@@ -72,20 +78,30 @@ A4 = (595, 842)
 # Test files
 # =========================================================================
 
+
 def make_pdf(pages: list[tuple[float, float, str]]) -> bytes:
     """A PDF with one page per (width, height, content stream), sizes in points; streams are compressed."""
-    objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
-               3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"}
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    }
     kids = []
     for index, (width, height, content) in enumerate(pages):
         number = 4 + 2 * index  # The page, then its content
         data = zlib.compress(content.encode("latin-1"))
         kids.append(number)
-        objects[number] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
-                           f"/Resources << /Font << /F1 3 0 R >> >> /Contents {number + 1} 0 R >>").encode()
-        objects[number + 1] = (f"<< /Length {len(data)} /Filter /FlateDecode >>\nstream\n".encode()
-                               + data + b"\nendstream")
-    objects[2] = f"<< /Type /Pages /Count {len(kids)} /Kids [{' '.join(f'{kid} 0 R' for kid in kids)}] >>".encode()
+        objects[number] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {number + 1} 0 R >>"
+        ).encode()
+        objects[number + 1] = (
+            f"<< /Length {len(data)} /Filter /FlateDecode >>\nstream\n".encode()
+            + data
+            + b"\nendstream"
+        )
+    objects[2] = (
+        f"<< /Type /Pages /Count {len(kids)} /Kids [{' '.join(f'{kid} 0 R' for kid in kids)}] >>".encode()
+    )
     pdf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for number in sorted(objects):
@@ -98,23 +114,33 @@ def make_pdf(pages: list[tuple[float, float, str]]) -> bytes:
     return bytes(pdf)
 
 
-def text_page(number: int, size: tuple[float, float] = A4, lines: int = 40) -> tuple[float, float, str]:
-    rows = "\n".join(f"(Page {number} line {line}: the quick brown fox jumps over the lazy dog.) Tj T*"
-                     for line in range(1, lines + 1))
+def text_page(
+    number: int, size: tuple[float, float] = A4, lines: int = 40
+) -> tuple[float, float, str]:
+    rows = "\n".join(
+        f"(Page {number} line {line}: the quick brown fox jumps over the lazy dog.) Tj T*"
+        for line in range(1, lines + 1)
+    )
     return (*size, f"BT /F1 11 Tf 14 TL 56 {size[1] - 60} Td\n{rows}\nET")
 
 
 def huge_page(number: int, inches: int) -> tuple[float, float, str]:
     """A page of inches x inches: at 150 dpi, 89 inches are 178 megapixels."""
     side = inches * 72
-    return (side, side, f"0.2 0.4 0.8 rg 0 0 {side} {side} re f\n"
-                        f"BT /F1 {side // 8} Tf {side // 10} {side // 2} Td (Huge page {number}) Tj ET")
+    return (
+        side,
+        side,
+        f"0.2 0.4 0.8 rg 0 0 {side} {side} re f\n"
+        f"BT /F1 {side // 8} Tf {side // 10} {side // 2} Td (Huge page {number}) Tj ET",
+    )
 
 
 def slow_pdf() -> bytes:
     """220 KB that poppler renders for minutes: 20,000 curves on each page."""
-    curves = "\n".join(f"{i % 595} 0 m {i * 7 % 595} 300 {i * 13 % 595} 600 {i * 3 % 595} 842 c S"
-                       for i in range(20000))
+    curves = "\n".join(
+        f"{i % 595} 0 m {i * 7 % 595} 300 {i * 13 % 595} 600 {i * 3 % 595} 842 c S"
+        for i in range(20000)
+    )
     return make_pdf([(*A4, f"0.3 w\n{curves}")] * 3)
 
 
@@ -126,20 +152,36 @@ def hungry_pdf() -> bytes:
 
 def flat_png(width: int, height: int, alpha: bool = True) -> bytes:
     """A PNG of one colour, written without holding its pixels: any size in a few hundred KB."""
+
     def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
     row = b"\x00" * (1 + width * (4 if alpha else 3))
     compressor = zlib.compressobj(6)
-    pixels = b"".join(compressor.compress(row * min(64, height - done)) for done in range(0, height, 64))
+    pixels = b"".join(
+        compressor.compress(row * min(64, height - done))
+        for done in range(0, height, 64)
+    )
     header = struct.pack(">IIBBBBB", width, height, 8, 6 if alpha else 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels + compressor.flush())
-            + chunk(b"IEND", b""))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", pixels + compressor.flush())
+        + chunk(b"IEND", b"")
+    )
 
 
 ORANGE = (200, 120, 40)
 
 
-def picture(width: int, height: int, image_format: str, mode: str = "RGB", **options) -> bytes:
+def picture(
+    width: int, height: int, image_format: str, mode: str = "RGB", **options
+) -> bytes:
     """An image of one colour made with Pillow."""
     output = io.BytesIO()
     colour = {"RGB": ORANGE, "RGBA": (*ORANGE, 128), "L": 128}[mode]
@@ -149,7 +191,10 @@ def picture(width: int, height: int, image_format: str, mode: str = "RGB", **opt
 
 def is_orange(image, position: tuple[int, int]) -> bool:
     """Whether a pixel still has the colour of picture(), give or take what lossy formats change."""
-    return all(abs(got - want) <= 6 for got, want in zip(image.convert("RGB").getpixel(position), ORANGE))
+    return all(
+        abs(got - want) <= 6
+        for got, want in zip(image.convert("RGB").getpixel(position), ORANGE)
+    )
 
 
 def put(data: bytes, extension: str) -> tuple[str, Path]:
@@ -162,8 +207,11 @@ def put(data: bytes, extension: str) -> tuple[str, Path]:
 
 def derived(file_id: str) -> list[str]:
     """What is in the files directory for a file besides the file itself."""
-    return sorted(path.name[len(file_id):] for path in FILES_DIR.iterdir()
-                  if path.name.startswith(file_id) and path.stem != file_id)
+    return sorted(
+        path.name[len(file_id) :]
+        for path in FILES_DIR.iterdir()
+        if path.name.startswith(file_id) and path.stem != file_id
+    )
 
 
 def page_sizes(result: dict) -> list[tuple[int, int]]:
@@ -178,6 +226,7 @@ def page_sizes(result: dict) -> list[tuple[int, int]]:
 # Measuring
 # =========================================================================
 
+
 class OwnMemory:
     """
     How far this process's memory rose in a block, in MB: `with OwnMemory() as memory: ...`,
@@ -187,7 +236,9 @@ class OwnMemory:
 
     def __enter__(self):
         try:
-            Path("/proc/self/clear_refs").write_text("5")  # Resets the peak (VmHWM) to the current size
+            Path("/proc/self/clear_refs").write_text(
+                "5"
+            )  # Resets the peak (VmHWM) to the current size
             self.start = self._status("VmRSS")
         except OSError:
             self.start = None
@@ -198,7 +249,9 @@ class OwnMemory:
         if self.start is not None:
             self.rise = self._status("VmHWM") - self.start
         else:
-            self.rise = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 - self.before
+            self.rise = (
+                resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 - self.before
+            )
 
     @staticmethod
     def _status(key: str) -> float:
@@ -222,6 +275,7 @@ class Ticker:
     Whether the event loop keeps running: a task that sleeps 10 ms at a time and notes by how
     much it woke up late. `async with Ticker() as ticker: ...`, then ticker.worst (seconds).
     """
+
     STEP = 0.01
 
     async def __aenter__(self):
@@ -247,7 +301,12 @@ def processes_in_files_dir() -> list[str]:
     found = []
     for entry in Path("/proc").glob("[0-9]*"):
         try:
-            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            command = (
+                (entry / "cmdline")
+                .read_bytes()
+                .replace(b"\0", b" ")
+                .decode(errors="replace")
+            )
         except OSError:
             continue
         if str(FILES_DIR) in command and int(entry.name) != os.getpid():
@@ -259,23 +318,32 @@ def processes_in_files_dir() -> list[str]:
 # PDFs
 # =========================================================================
 
+
 async def test_normal_pdf():
     """A normal PDF: text and pages as before, a page at 150 dpi."""
     letter = (612, 792)
-    file_id, path = put(make_pdf([text_page(n) for n in range(1, 5)] + [text_page(5, letter)]), ".pdf")
+    file_id, path = put(
+        make_pdf([text_page(n) for n in range(1, 5)] + [text_page(5, letter)]), ".pdf"
+    )
     started = time.monotonic()
     result = process_pdf_safely(path, file_id)
     elapsed = time.monotonic() - started
     assert result["error"] is None and result["page_count"] == 5, result
-    assert [p.name for p in result["page_paths"]] == [f"{file_id}_page_{n}.png" for n in range(1, 6)], result
+    assert [p.name for p in result["page_paths"]] == [
+        f"{file_id}_page_{n}.png" for n in range(1, 6)
+    ], result
     assert result["text_path"] == FILES_DIR / f"{file_id}_text.txt", result
-    assert derived(file_id) == sorted([f"_page_{n}.png" for n in range(1, 6)] + ["_text.txt"]), derived(file_id)
+    assert derived(file_id) == sorted(
+        [f"_page_{n}.png" for n in range(1, 6)] + ["_text.txt"]
+    ), derived(file_id)
     # A4 at 150 dpi is 1240 x 1754; every page has that longer edge (the last pixel is poppler's rounding)
     sizes = page_sizes(result)
     assert sizes[:4] == [(1240, 1754)] * 4, sizes
     assert sizes[4][1] == 1754 and abs(sizes[4][0] - 1754 * 612 / 792) <= 1, sizes
     text = result["text_path"].read_text(encoding="utf-8")
-    assert text.startswith("--- Page 1 ---\nPage 1 line 1: the quick brown fox"), text[:200]
+    assert text.startswith("--- Page 1 ---\nPage 1 line 1: the quick brown fox"), text[
+        :200
+    ]
     assert "Page 5 line 40:" in text
     assert "[Note" not in text
     # As the rest of the backend finds them
@@ -286,30 +354,48 @@ async def test_normal_pdf():
     # process_pdf() is what the worker runs: the same result, in this process
     other_id, other = put(path.read_bytes(), ".pdf")
     direct = document_handler.process_pdf(other, other_id)
-    assert direct["error"] is None and direct["page_count"] == 5 and page_sizes(direct) == sizes, direct
-    assert direct["text_path"].read_text(encoding="utf-8") == text and derived(other_id) == derived(file_id)
+    assert (
+        direct["error"] is None
+        and direct["page_count"] == 5
+        and page_sizes(direct) == sizes
+    ), direct
+    assert direct["text_path"].read_text(encoding="utf-8") == text and derived(
+        other_id
+    ) == derived(file_id)
     # A path given from the working directory, as FILES_DIR usually is: the outputs are named the same way
     relative_id, absolute = put(make_pdf([text_page(1)]), ".pdf")
     relative = Path(os.path.relpath(absolute))
     result = process_pdf_safely(relative, relative_id)
-    assert result["page_paths"] == [relative.parent / f"{relative_id}_page_1.png"], result
-    assert result["text_path"] == relative.parent / f"{relative_id}_text.txt" and result["text_path"].is_file()
+    assert result["page_paths"] == [relative.parent / f"{relative_id}_page_1.png"], (
+        result
+    )
+    assert (
+        result["text_path"] == relative.parent / f"{relative_id}_text.txt"
+        and result["text_path"].is_file()
+    )
     # No PDF at all: an error, nothing kept, no exception
     file_id, path = put(b"This is not a PDF.", ".pdf")
     result = process_pdf_safely(path, file_id)
-    assert result["error"] and result["page_count"] == 0 and result["text_path"] is None, result
+    assert (
+        result["error"] and result["page_count"] == 0 and result["text_path"] is None
+    ), result
     assert derived(file_id) == []
     return f"5 pages in {elapsed:.1f} s"
 
 
 async def test_page_and_text_limits():
     """At most MAX_PDF_PAGES pages and MAX_PDF_TEXT_CHARS characters, with a note of what is missing."""
-    file_id, path = put(make_pdf([text_page(n, lines=3) for n in range(1, MAX_PDF_PAGES + 6)]), ".pdf")
+    file_id, path = put(
+        make_pdf([text_page(n, lines=3) for n in range(1, MAX_PDF_PAGES + 6)]), ".pdf"
+    )
     result = process_pdf_safely(path, file_id)
     assert result["error"] is None and result["page_count"] == MAX_PDF_PAGES, result
     assert len(derived(file_id)) == MAX_PDF_PAGES + 1
     text = result["text_path"].read_text(encoding="utf-8")
-    assert f"Page {MAX_PDF_PAGES} line 3" in text and f"Page {MAX_PDF_PAGES + 1} line" not in text
+    assert (
+        f"Page {MAX_PDF_PAGES} line 3" in text
+        and f"Page {MAX_PDF_PAGES + 1} line" not in text
+    )
     note = f"[Note: Document truncated. Showing {MAX_PDF_PAGES} of {MAX_PDF_PAGES + 5} pages]"
     assert text.endswith(note), text[-120:]
 
@@ -321,12 +407,21 @@ async def test_page_and_text_limits():
     finally:
         document_handler.MAX_PDF_TEXT_CHARS = saved
     body, note = text.rsplit("\n\n\n", 1)
-    cut = re.fullmatch(r"\[Note: Document truncated\. Showing the first 3000 characters of its text, "
-                       rf"up to page (\d+) of {MAX_PDF_PAGES + 5}\]", note)
+    cut = re.fullmatch(
+        r"\[Note: Document truncated\. Showing the first 3000 characters of its text, "
+        rf"up to page (\d+) of {MAX_PDF_PAGES + 5}\]",
+        note,
+    )
     assert cut, note
     last = int(cut.group(1))
-    assert 1 < last < MAX_PDF_PAGES and f"--- Page {last} ---" in body and f"--- Page {last + 1} ---" not in body
-    assert 2900 < len(body) <= 3000 + 2 * last, len(body)  # The pages' texts, joined by blank lines
+    assert (
+        1 < last < MAX_PDF_PAGES
+        and f"--- Page {last} ---" in body
+        and f"--- Page {last + 1} ---" not in body
+    )
+    assert 2900 < len(body) <= 3000 + 2 * last, len(
+        body
+    )  # The pages' texts, joined by blank lines
 
 
 async def test_pages_take_only_so_much():
@@ -336,32 +431,52 @@ async def test_pages_take_only_so_much():
     sizes = [page.stat().st_size for page in whole["page_paths"]]
     assert len(sizes) == 6, whole
     original = document_handler.MAX_PDF_PAGES_BYTES
-    document_handler.MAX_PDF_PAGES_BYTES = sum(sizes[:3]) + 1  # Room for three pages and a byte
+    document_handler.MAX_PDF_PAGES_BYTES = (
+        sum(sizes[:3]) + 1
+    )  # Room for three pages and a byte
     try:
         other_id, other = put(path.read_bytes(), ".pdf")
         result = process_pdf_safely(other, other_id)
     finally:
         document_handler.MAX_PDF_PAGES_BYTES = original
     assert result["error"] is None and result["page_count"] == 3, result
-    assert derived(other_id) == sorted([f"_page_{n}.png" for n in range(1, 4)] + ["_text.txt"]), derived(other_id)
-    assert "Page 6 line 40:" in result["text_path"].read_text(encoding="utf-8"), "the text is whole"
+    assert derived(other_id) == sorted(
+        [f"_page_{n}.png" for n in range(1, 4)] + ["_text.txt"]
+    ), derived(other_id)
+    assert "Page 6 line 40:" in result["text_path"].read_text(encoding="utf-8"), (
+        "the text is whole"
+    )
 
 
 async def test_worker_gets_no_settings():
     """The process that opens anybody's PDFs gets none of the server's keys and passwords."""
-    secrets_set = {"OPENAI_API_KEY": "sk-test", "POSTGRES_PASSWORD": "pw", "ENCRYPTION_KEY": "key",
-                   "MODEL_ROUTER_KEY": "router"}
+    secrets_set = {
+        "OPENAI_API_KEY": "sk-test",
+        "POSTGRES_PASSWORD": "pw",
+        "ENCRYPTION_KEY": "key",
+        "MODEL_ROUTER_KEY": "router",
+    }
     before = {name: os.environ.get(name) for name in secrets_set}
     os.environ.update(secrets_set)
     try:
         environment = document_handler._worker_environment()
         assert not set(environment) & set(secrets_set), sorted(environment)
-        assert set(environment) <= {*document_handler._WORKER_ENVIRONMENT, "PYTHON_DOTENV_DISABLED"}, sorted(environment)
-        assert environment["PATH"] == os.environ["PATH"] and environment["PYTHON_DOTENV_DISABLED"] == "1"
+        assert set(environment) <= {
+            *document_handler._WORKER_ENVIRONMENT,
+            "PYTHON_DOTENV_DISABLED",
+        }, sorted(environment)
+        assert (
+            environment["PATH"] == os.environ["PATH"]
+            and environment["PYTHON_DOTENV_DISABLED"] == "1"
+        )
         # And it still does its work with only that
         file_id, path = put(make_pdf([text_page(1)]), ".pdf")
         result = process_pdf_safely(path, file_id)
-        assert result["error"] is None and result["page_count"] == 1 and result["text_path"], result
+        assert (
+            result["error"] is None
+            and result["page_count"] == 1
+            and result["text_path"]
+        ), result
     finally:
         for name, value in before.items():
             if value is None:
@@ -383,8 +498,13 @@ async def test_one_step_fails():
         result = process_pdf_safely(path, file_id, memory_limit=64 * MB)
     finally:
         os.environ["PATH"] = saved
-    assert result["error"] == "pages not rendered: RuntimeError: pdftoppm is not installed (poppler-utils)", result
-    assert result["page_count"] == 0 and result["text_path"].read_text(encoding="utf-8").startswith("--- Page 1 ---")
+    assert (
+        result["error"]
+        == "pages not rendered: RuntimeError: pdftoppm is not installed (poppler-utils)"
+    ), result
+    assert result["page_count"] == 0 and result["text_path"].read_text(
+        encoding="utf-8"
+    ).startswith("--- Page 1 ---")
     assert derived(file_id) == ["_text.txt"], derived(file_id)
 
 
@@ -399,7 +519,10 @@ async def test_huge_pages():
         elapsed = time.monotonic() - started
     assert result["error"] is None and result["page_count"] == 15, result
     sizes = page_sizes(result)
-    assert all(max(size) <= PDF_PAGE_EDGE + 1 and min(size) >= PDF_PAGE_EDGE - 1 for size in sizes), sizes
+    assert all(
+        max(size) <= PDF_PAGE_EDGE + 1 and min(size) >= PDF_PAGE_EDGE - 1
+        for size in sizes
+    ), sizes
     assert "Huge page 15" in result["text_path"].read_text(encoding="utf-8")
     assert elapsed < 20, f"{elapsed:.1f} s"
     assert memory.rise < 30, f"this process grew by {memory.rise:.0f} MB"
@@ -409,9 +532,14 @@ async def test_huge_pages():
     # 200 x 200 inches, the largest page a PDF can have: poppler gave up on these at 150 dpi
     file_id, path = put(make_pdf([huge_page(n, 200) for n in range(1, 4)]), ".pdf")
     result = process_pdf_safely(path, file_id)
-    assert result["error"] is None and page_sizes(result) == [(PDF_PAGE_EDGE, PDF_PAGE_EDGE)] * 3, result
-    return (f"15 pages of 89 inches in {elapsed:.1f} s, this process +{memory.rise:.0f} MB, "
-            f"no child above {largest_child():.0f} MB")
+    assert (
+        result["error"] is None
+        and page_sizes(result) == [(PDF_PAGE_EDGE, PDF_PAGE_EDGE)] * 3
+    ), result
+    return (
+        f"15 pages of 89 inches in {elapsed:.1f} s, this process +{memory.rise:.0f} MB, "
+        f"no child above {largest_child():.0f} MB"
+    )
 
 
 async def test_time_limit():
@@ -420,8 +548,12 @@ async def test_time_limit():
     started = time.monotonic()
     result = process_pdf_safely(path, file_id, timeout=1.5)
     elapsed = time.monotonic() - started
-    assert result == {"text_path": None, "page_paths": [], "page_count": 0,
-                      "error": "took longer than 1.5 seconds"}, result
+    assert result == {
+        "text_path": None,
+        "page_paths": [],
+        "page_count": 0,
+        "error": "took longer than 1.5 seconds",
+    }, result
     assert elapsed < 4, f"{elapsed:.1f} s"
     assert derived(file_id) == [], derived(file_id)
     if sys.platform == "linux":
@@ -441,7 +573,10 @@ def out_of_memory(result: dict, megabytes: int) -> bool:
     Whether a result says that the worker ran out of memory. The worker says so itself when it
     can; Python 3.11 sometimes can't go on without memory and aborts, which ends the same way.
     """
-    return result["error"] in (f"needs more than {megabytes} MB of memory", "the worker failed (SIGABRT)")
+    return result["error"] in (
+        f"needs more than {megabytes} MB of memory",
+        "the worker failed (SIGABRT)",
+    )
 
 
 async def test_memory_limit():
@@ -451,8 +586,12 @@ async def test_memory_limit():
         started = time.monotonic()
         result = process_pdf_safely(path, file_id, memory_limit=64 * MB)
         elapsed = time.monotonic() - started
-    assert result == {"text_path": None, "page_paths": [], "page_count": 0,
-                      "error": result["error"]} and out_of_memory(result, 64), result
+    assert result == {
+        "text_path": None,
+        "page_paths": [],
+        "page_count": 0,
+        "error": result["error"],
+    } and out_of_memory(result, 64), result
     assert elapsed < 20, f"{elapsed:.1f} s"
     # Its page was rendered before the text ran out of memory: not kept either
     assert derived(file_id) == [], derived(file_id)
@@ -463,7 +602,11 @@ async def test_memory_limit():
     for megabytes in (40, 100):
         file_id, path = put(hungry_pdf(), ".pdf")
         result = process_pdf_safely(path, file_id, memory_limit=megabytes * MB)
-        assert out_of_memory(result, megabytes) and result["page_count"] == 0 and derived(file_id) == [], result
+        assert (
+            out_of_memory(result, megabytes)
+            and result["page_count"] == 0
+            and derived(file_id) == []
+        ), result
     # pdfplumber hands on what pdfminer raises inside an error of its own
     try:
         try:
@@ -483,16 +626,25 @@ async def test_limits_reach_the_renderer():
     if sys.platform != "linux":
         return "skipped: not Linux"
     # A process that limits itself as the worker does, and asks a child of its own for its limits
-    child = ("import json, resource; print(json.dumps({name: resource.getrlimit(getattr(resource, name)) "
-             "for name in ('RLIMIT_DATA', 'RLIMIT_AS', 'RLIMIT_CPU', 'RLIMIT_CORE')}))")
-    script = ("import subprocess, sys\n"
-              "from backend.services.pdf_worker import limit_resources\n"
-              "limit_resources(100 * 1024 * 1024, 7)\n"
-              f"sys.exit(subprocess.run([sys.executable, '-c', {child!r}]).returncode)\n")
-    done = subprocess.run([sys.executable, "-c", script], cwd=PROJECT_ROOT, capture_output=True, text=True)
+    child = (
+        "import json, resource; print(json.dumps({name: resource.getrlimit(getattr(resource, name)) "
+        "for name in ('RLIMIT_DATA', 'RLIMIT_AS', 'RLIMIT_CPU', 'RLIMIT_CORE')}))"
+    )
+    script = (
+        "import subprocess, sys\n"
+        "from backend.services.pdf_worker import limit_resources\n"
+        "limit_resources(100 * 1024 * 1024, 7)\n"
+        f"sys.exit(subprocess.run([sys.executable, '-c', {child!r}]).returncode)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script], cwd=PROJECT_ROOT, capture_output=True, text=True
+    )
     assert done.returncode == 0, done.stderr
     limits = json.loads(done.stdout)
-    assert limits["RLIMIT_DATA"] == [100 * MB, 100 * MB] and limits["RLIMIT_CPU"] == [7, 7], limits
+    assert limits["RLIMIT_DATA"] == [100 * MB, 100 * MB] and limits["RLIMIT_CPU"] == [
+        7,
+        7,
+    ], limits
     assert limits["RLIMIT_CORE"] == [0, 0], limits
     assert limits["RLIMIT_AS"][0] == limits["RLIMIT_AS"][1] > 100 * MB, limits
 
@@ -505,7 +657,9 @@ async def test_event_loop_stays_free():
         result = await asyncio.to_thread(process_pdf_safely, path, file_id)
         elapsed = time.monotonic() - started
     assert result["page_count"] == 15, result
-    assert ticker.ticks > elapsed / Ticker.STEP / 2, f"{ticker.ticks} ticks in {elapsed:.1f} s"
+    assert ticker.ticks > elapsed / Ticker.STEP / 2, (
+        f"{ticker.ticks} ticks in {elapsed:.1f} s"
+    )
     assert ticker.worst < 0.2, f"the loop stood still for {ticker.worst * 1000:.0f} ms"
     return f"{elapsed:.1f} s of processing, the loop was at most {ticker.worst * 1000:.0f} ms late"
 
@@ -513,7 +667,9 @@ async def test_event_loop_stays_free():
 async def test_queue():
     """At most MAX_PDF_WORKERS PDFs at once; the next wait their turn; beyond MAX_PDF_WAITING they are refused."""
     line = MAX_PDF_WORKERS + MAX_PDF_WAITING
-    files = [put(make_pdf([text_page(1), text_page(2)]), ".pdf") for _ in range(line + 2)]
+    files = [
+        put(make_pdf([text_page(1), text_page(2)]), ".pdf") for _ in range(line + 2)
+    ]
     run_worker = document_handler._run_worker
     gate, lock = threading.Event(), threading.Lock()
     running = most = 0
@@ -533,25 +689,40 @@ async def test_queue():
     document_handler._run_worker = counted
     try:
         with ThreadPoolExecutor(len(files)) as threads:
-            futures = [threads.submit(process_pdf_safely, path, file_id) for file_id, path in files]
+            futures = [
+                threads.submit(process_pdf_safely, path, file_id)
+                for file_id, path in files
+            ]
             deadline = time.monotonic() + 10
-            while sum(future.done() for future in futures) < 2 and time.monotonic() < deadline:
+            while (
+                sum(future.done() for future in futures) < 2
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.01)
             # Two are refused at once, two run, the others wait
             refused = [future.result() for future in futures if future.done()]
-            assert [result["error"] for result in refused] == ["too many PDFs are being processed"] * 2, refused
+            assert [result["error"] for result in refused] == [
+                "too many PDFs are being processed"
+            ] * 2, refused
             time.sleep(0.2)
-            assert (running, most) == (MAX_PDF_WORKERS, MAX_PDF_WORKERS), (running, most)
+            assert (running, most) == (MAX_PDF_WORKERS, MAX_PDF_WORKERS), (
+                running,
+                most,
+            )
             gate.set()
             results = [future.result(timeout=60) for future in futures]
     finally:
         gate.set()
         document_handler._run_worker = run_worker
     processed = [result for result in results if result["error"] is None]
-    assert len(processed) == line and all(result["page_count"] == 2 for result in processed), results
+    assert len(processed) == line and all(
+        result["page_count"] == 2 for result in processed
+    ), results
     assert most == MAX_PDF_WORKERS, f"{most} at once"
     for (file_id, _), result in zip(files, results):
-        assert len(derived(file_id)) == (3 if result["error"] is None else 0), derived(file_id)
+        assert len(derived(file_id)) == (3 if result["error"] is None else 0), derived(
+            file_id
+        )
     return f"{len(files)} at once: {most} ran at a time, {len(processed)} processed, 2 refused"
 
 
@@ -571,8 +742,12 @@ class FakeFiles:
         return dict(self.rows[file_id]) if file_id in self.rows else None
 
     def get_conversation_files(self, conversation_id, user_id):
-        return [dict(row) for row in self.rows.values()
-                if row.get("conversation_id") == conversation_id and row["user_id"] == user_id]
+        return [
+            dict(row)
+            for row in self.rows.values()
+            if row.get("conversation_id") == conversation_id
+            and row["user_id"] == user_id
+        ]
 
 
 async def test_tool_pdf():
@@ -580,12 +755,22 @@ async def test_tool_pdf():
     saved = file_store.db, document_handler.PDF_TIMEOUT_SECONDS
     file_store.db = FakeFiles()
     try:
+
         def save(data: bytes) -> dict:
-            return file_store.save_tool_file(data, user_id=1, conversation_id="chat", mime_type="application/pdf",
-                                             stem="printer", origin="Printer: Print it")
+            return file_store.save_tool_file(
+                data,
+                user_id=1,
+                conversation_id="chat",
+                mime_type="application/pdf",
+                stem="printer",
+                origin="Printer: Print it",
+            )
+
         row = save(make_pdf([text_page(1), text_page(2)]))
         assert row["name"] == "printer-1.pdf" and row["path"].is_file(), row
-        assert derived(row["file_id"]) == ["_page_1.png", "_page_2.png", "_text.txt"], derived(row["file_id"])
+        assert derived(row["file_id"]) == ["_page_1.png", "_page_2.png", "_text.txt"], (
+            derived(row["file_id"])
+        )
         assert "Page 2 line 40" in document_handler.get_extracted_text(row["file_id"])
 
         # As backend/services/mcp/tools.py saves a result's files: in a thread
@@ -594,7 +779,9 @@ async def test_tool_pdf():
             row = await asyncio.to_thread(save, slow_pdf())
         assert row["name"] == "printer-2.pdf" and row["path"].is_file(), row
         assert derived(row["file_id"]) == [], derived(row["file_id"])
-        assert ticker.worst < 0.2, f"the loop stood still for {ticker.worst * 1000:.0f} ms"
+        assert ticker.worst < 0.2, (
+            f"the loop stood still for {ticker.worst * 1000:.0f} ms"
+        )
     finally:
         file_store.db, document_handler.PDF_TIMEOUT_SECONDS = saved
 
@@ -602,6 +789,7 @@ async def test_tool_pdf():
 # =========================================================================
 # Images
 # =========================================================================
+
 
 async def test_image_size_reads_the_header():
     """image_size() decodes nothing: it runs for every image that is stored."""
@@ -612,14 +800,19 @@ async def test_image_size_reads_the_header():
         size = file_store.image_size(bomb)
         elapsed = time.monotonic() - started
     assert size == (13000, 13000), size
-    assert elapsed < 0.2 and memory.rise < 20, f"{elapsed * 1000:.0f} ms, +{memory.rise:.0f} MB"
+    assert elapsed < 0.2 and memory.rise < 20, (
+        f"{elapsed * 1000:.0f} ms, +{memory.rise:.0f} MB"
+    )
     # Storing it (an upload, a tool's file) asks for its size
     saved = file_store.db
     file_store.db = FakeFiles()
     try:
         with OwnMemory() as stored:
             row = file_store.store(bomb, 1, name="bomb.png", mime_type="image/png")
-        assert (row["width"], row["height"]) == (13000, 13000) and stored.rise < 20, (row, stored.rise)
+        assert (row["width"], row["height"]) == (13000, 13000) and stored.rise < 20, (
+            row,
+            stored.rise,
+        )
     finally:
         file_store.db = saved
     # As before: a JPEG turned by its EXIF data has the size it is shown with; no image, no size
@@ -637,24 +830,35 @@ async def test_image_above_the_cap():
     file_id, _ = put(flat_png(6000, 6000), ".png")
     with OwnMemory() as memory:
         started = time.monotonic()
-        preview = file_store.thumbnail(file_id, "small"), file_store.thumbnail(file_id, "large")
+        preview = (
+            file_store.thumbnail(file_id, "small"),
+            file_store.thumbnail(file_id, "large"),
+        )
         for_model = file_store.image_for_model(file_id)
         elapsed = time.monotonic() - started
     assert preview == (None, None) and for_model is None, (preview, for_model)
-    assert elapsed < 0.2 and memory.rise < 20, f"{elapsed * 1000:.0f} ms, +{memory.rise:.0f} MB"
+    assert elapsed < 0.2 and memory.rise < 20, (
+        f"{elapsed * 1000:.0f} ms, +{memory.rise:.0f} MB"
+    )
     assert derived(file_id) == [], derived(file_id)
     # A progressive JPEG is read whole whatever size is asked for: its full size counts
     assert 6000 * 4500 > file_store.MAX_IMAGE_PIXELS
     file_id, path = put(picture(6000, 4500, "JPEG", "L", progressive=True), ".jpg")
     assert not file_store._jpeg_in_one_pass(path)
     with OwnMemory() as progressive:
-        assert file_store.thumbnail(file_id, "large") is None and file_store.image_for_model(file_id) is None
+        assert (
+            file_store.thumbnail(file_id, "large") is None
+            and file_store.image_for_model(file_id) is None
+        )
     assert progressive.rise < 20, f"+{progressive.rise:.0f} MB"
     # At the cap, an image is still decoded
     assert 6250 * 4000 == file_store.MAX_IMAGE_PIXELS
     file_id, _ = put(flat_png(6250, 4000), ".png")
     with Image.open(file_store.thumbnail(file_id, "small")) as image:
-        assert image.size == (256, 164) and image.mode == "RGBA", (image.size, image.mode)
+        assert image.size == (256, 164) and image.mode == "RGBA", (
+            image.size,
+            image.mode,
+        )
     return f"36 megapixels refused in {elapsed * 1000:.0f} ms, +{memory.rise:.0f} MB"
 
 
@@ -663,17 +867,25 @@ async def test_camera_jpeg():
     exif = Image.Exif()
     exif[0x0112] = 6  # Held upright: turned by a quarter
     file_id, path = put(picture(8160, 6120, "JPEG", quality=85, exif=exif), ".jpg")
-    assert 8160 * 6120 > file_store.MAX_IMAGE_PIXELS and file_store._jpeg_in_one_pass(path)
+    assert 8160 * 6120 > file_store.MAX_IMAGE_PIXELS and file_store._jpeg_in_one_pass(
+        path
+    )
     with OwnMemory() as memory:
         started = time.monotonic()
         preview = file_store.thumbnail(file_id, "large")
         data, mime_type = file_store.image_for_model(file_id)
         elapsed = time.monotonic() - started
     with Image.open(preview) as image:
-        assert image.size == (768, 1024) and image.format == "WEBP", (image.size, image.format)
+        assert image.size == (768, 1024) and image.format == "WEBP", (
+            image.size,
+            image.format,
+        )
         assert is_orange(image, (384, 512))
     with Image.open(io.BytesIO(data)) as image:
-        assert image.size == (1176, 1568) and mime_type == "image/jpeg", (image.size, mime_type)
+        assert image.size == (1176, 1568) and mime_type == "image/jpeg", (
+            image.size,
+            mime_type,
+        )
     # At full size it is 200 MB in Pillow
     assert memory.rise < 70 and elapsed < 3, f"+{memory.rise:.0f} MB, {elapsed:.1f} s"
     return f"50 megapixels: preview and model copy in {elapsed * 1000:.0f} ms, +{memory.rise:.0f} MB"
@@ -682,24 +894,46 @@ async def test_camera_jpeg():
 async def test_images_as_before():
     """Normal images: previews as WebP, a model's copy scaled and kept, transparency kept, a small JPEG as it is."""
     file_id, _ = put(picture(2000, 1000, "PNG"), ".png")
-    small, large = file_store.thumbnail(file_id, "small"), file_store.thumbnail(file_id, "large")
-    assert (small.name, large.name) == (f"{file_id}_thumb_small.webp", f"{file_id}_thumb_large.webp")
-    assert small.read_bytes()[:4] == b"RIFF" and file_store.thumbnail(file_id, "small") == small
+    small, large = (
+        file_store.thumbnail(file_id, "small"),
+        file_store.thumbnail(file_id, "large"),
+    )
+    assert (small.name, large.name) == (
+        f"{file_id}_thumb_small.webp",
+        f"{file_id}_thumb_large.webp",
+    )
+    assert (
+        small.read_bytes()[:4] == b"RIFF"
+        and file_store.thumbnail(file_id, "small") == small
+    )
     with Image.open(small) as image:
-        assert image.size == (256, 128) and image.mode == "RGB", (image.size, image.mode)
+        assert image.size == (256, 128) and image.mode == "RGB", (
+            image.size,
+            image.mode,
+        )
     with Image.open(large) as image:
         assert image.size == (1024, 512) and is_orange(image, (500, 250)), image.size
     data, mime_type = file_store.image_for_model(file_id)
     with Image.open(io.BytesIO(data)) as image:
-        assert (image.size, mime_type) == ((1568, 784), "image/jpeg") and is_orange(image, (700, 300))
+        assert (image.size, mime_type) == ((1568, 784), "image/jpeg") and is_orange(
+            image, (700, 300)
+        )
     # The model's copy is kept next to the file (the history sends it in every later turn), the same bytes
-    assert derived(file_id) == ["_model.jpg", "_thumb_large.webp", "_thumb_small.webp"], derived(file_id)
+    assert derived(file_id) == [
+        "_model.jpg",
+        "_thumb_large.webp",
+        "_thumb_small.webp",
+    ], derived(file_id)
     assert file_store.image_for_model(file_id) == (data, mime_type)
 
     # Transparency: an RGBA preview, a PNG for the model; smaller than a preview, it keeps its size
     file_id, _ = put(picture(640, 480, "PNG", "RGBA"), ".png")
     with Image.open(file_store.thumbnail(file_id, "large")) as image:
-        assert image.size == (640, 480) and image.mode == "RGBA" and image.getpixel((9, 9))[3] == 128
+        assert (
+            image.size == (640, 480)
+            and image.mode == "RGBA"
+            and image.getpixel((9, 9))[3] == 128
+        )
     data, mime_type = file_store.image_for_model(file_id)
     assert mime_type == "image/png" and data[:4] == b"\x89PNG"
 
@@ -718,7 +952,10 @@ async def test_images_as_before():
 
     # A file that is no image, and a file that is missing
     file_id, _ = put(b"Some notes", ".txt")
-    assert file_store.thumbnail(file_id, "small") is None and file_store.image_for_model(file_id) is None
+    assert (
+        file_store.thumbnail(file_id, "small") is None
+        and file_store.image_for_model(file_id) is None
+    )
     assert file_store.thumbnail("file_1_00", "small") is None
 
 
@@ -742,11 +979,17 @@ async def test_image_decodes_at_once():
     file_store._scaled = counted
     try:
         async with Ticker() as ticker:
-            previews = await asyncio.gather(*(asyncio.to_thread(file_store.thumbnail, file_id, "large")
-                                              for file_id in files))
+            previews = await asyncio.gather(
+                *(
+                    asyncio.to_thread(file_store.thumbnail, file_id, "large")
+                    for file_id in files
+                )
+            )
     finally:
         file_store._scaled = scaled
-    assert all(preview is not None and preview.is_file() for preview in previews), previews
+    assert all(preview is not None and preview.is_file() for preview in previews), (
+        previews
+    )
     assert 1 <= most <= file_store.MAX_IMAGE_DECODES, f"{most} at once"
     assert ticker.worst < 0.2, f"the loop stood still for {ticker.worst * 1000:.0f} ms"
 
@@ -754,6 +997,7 @@ async def test_image_decodes_at_once():
 # =========================================================================
 # Local Whisper
 # =========================================================================
+
 
 class FakeWhisper(types.ModuleType):
     """Stands in for the whisper package: notes where its model is loaded and run, and transcribes slowly."""
@@ -786,7 +1030,9 @@ class FailingClient:
 
     def __init__(self):
         self.calls = 0
-        self.audio = types.SimpleNamespace(transcriptions=types.SimpleNamespace(create=self._create))
+        self.audio = types.SimpleNamespace(
+            transcriptions=types.SimpleNamespace(create=self._create)
+        )
 
     async def _create(self, **arguments):
         self.calls += 1
@@ -795,7 +1041,13 @@ class FailingClient:
 
 class WhisperSetup:
     """A fake whisper package and chosen settings for a block, the real ones after it."""
-    NAMES = ("USE_LOCAL_WHISPER", "WHISPER_LOCAL_FALLBACK", "_get_openai_client", "_whisper_model")
+
+    NAMES = (
+        "USE_LOCAL_WHISPER",
+        "WHISPER_LOCAL_FALLBACK",
+        "_get_openai_client",
+        "_whisper_model",
+    )
 
     def __init__(self, client=None, **settings):
         self.client, self.settings = client, settings
@@ -821,48 +1073,75 @@ class WhisperSetup:
 
 async def test_whisper_fallback_off():
     """WHISPER_LOCAL_FALLBACK=false: a transcription the API can't do fails, and no model is loaded."""
-    failed = {"transcript_path": None, "transcript": None, "error": "Transcription failed or returned empty text"}
+    failed = {
+        "transcript_path": None,
+        "transcript": None,
+        "error": "Transcription failed or returned empty text",
+    }
     # No API configured
     with WhisperSetup(USE_LOCAL_WHISPER=False, WHISPER_LOCAL_FALLBACK=False) as whisper:
         file_id, path = put(b"RIFF....WAVE", ".wav")
         assert await audio_handler.process_audio(path, file_id) == failed
-        assert whisper.loaded == [] and audio_handler._whisper_model is None and derived(file_id) == []
+        assert (
+            whisper.loaded == []
+            and audio_handler._whisper_model is None
+            and derived(file_id) == []
+        )
     # An API that fails
     client = FailingClient()
-    with WhisperSetup(client, USE_LOCAL_WHISPER=False, WHISPER_LOCAL_FALLBACK=False) as whisper:
+    with WhisperSetup(
+        client, USE_LOCAL_WHISPER=False, WHISPER_LOCAL_FALLBACK=False
+    ) as whisper:
         file_id, path = put(b"RIFF....WAVE", ".wav")
         assert await audio_handler.process_audio(path, file_id) == failed
         assert client.calls == 1 and whisper.loaded == []
     # USE_LOCAL_WHISPER still means the local model, and not the API
     client = FailingClient()
-    with WhisperSetup(client, USE_LOCAL_WHISPER=True, WHISPER_LOCAL_FALLBACK=False) as whisper:
+    with WhisperSetup(
+        client, USE_LOCAL_WHISPER=True, WHISPER_LOCAL_FALLBACK=False
+    ) as whisper:
         file_id, path = put(b"RIFF....WAVE", ".wav")
         result = await audio_handler.process_audio(path, file_id)
-        assert result["transcript"] == f"Transcript of {file_id}.wav" and result["error"] is None, result
+        assert (
+            result["transcript"] == f"Transcript of {file_id}.wav"
+            and result["error"] is None
+        ), result
         assert client.calls == 0 and whisper.loaded == [config.LOCAL_WHISPER_MODEL]
 
 
 async def test_whisper_off_the_event_loop():
     """The local model is loaded and run in a thread of its own, one transcription at a time."""
     client = FailingClient()
-    with WhisperSetup(client, USE_LOCAL_WHISPER=False, WHISPER_LOCAL_FALLBACK=True) as whisper:
+    with WhisperSetup(
+        client, USE_LOCAL_WHISPER=False, WHISPER_LOCAL_FALLBACK=True
+    ) as whisper:
         files = [put(b"RIFF....WAVE", ".wav") for _ in range(3)]
         async with Ticker() as ticker:
             started = time.monotonic()
-            results = await asyncio.gather(*(audio_handler.process_audio(path, file_id) for file_id, path in files))
+            results = await asyncio.gather(
+                *(audio_handler.process_audio(path, file_id) for file_id, path in files)
+            )
             elapsed = time.monotonic() - started
         # As before: the API first, then the local model; the transcript in the result and in its file
         assert client.calls == 3
         for (file_id, path), result in zip(files, results):
-            assert result == {"transcript_path": FILES_DIR / f"{file_id}_transcript.txt",
-                              "transcript": f"Transcript of {path.name}", "error": None}, result
+            assert result == {
+                "transcript_path": FILES_DIR / f"{file_id}_transcript.txt",
+                "transcript": f"Transcript of {path.name}",
+                "error": None,
+            }, result
             assert audio_handler.get_transcript(file_id) == f"Transcript of {path.name}"
         assert whisper.loaded == [config.LOCAL_WHISPER_MODEL], "loaded once"
         assert whisper.most == 1, f"{whisper.most} transcriptions at once"
-        assert threading.main_thread() not in whisper.threads and len(set(whisper.threads)) == 1, whisper.threads
+        assert (
+            threading.main_thread() not in whisper.threads
+            and len(set(whisper.threads)) == 1
+        ), whisper.threads
         # 0.2 s of loading and 3 x 0.3 s of transcribing, none of it on the loop
         assert elapsed >= 1.1 and ticker.ticks > 50, (elapsed, ticker.ticks)
-        assert ticker.worst < 0.2, f"the loop stood still for {ticker.worst * 1000:.0f} ms"
+        assert ticker.worst < 0.2, (
+            f"the loop stood still for {ticker.worst * 1000:.0f} ms"
+        )
     return f"{elapsed:.1f} s of loading and transcribing, the loop was at most {ticker.worst * 1000:.0f} ms late"
 
 
@@ -870,8 +1149,13 @@ async def test_whisper_setting():
     """WHISPER_LOCAL_FALLBACK is read from the environment, and the audio handler uses it."""
     for value, expected in (("false", "False"), ("true", "True"), ("TRUE", "True")):
         show = "from backend import config; print(config.WHISPER_LOCAL_FALLBACK)"
-        done = subprocess.run([sys.executable, "-c", show], cwd=PROJECT_ROOT, capture_output=True, text=True,
-                              env={**os.environ, "WHISPER_LOCAL_FALLBACK": value})
+        done = subprocess.run(
+            [sys.executable, "-c", show],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "WHISPER_LOCAL_FALLBACK": value},
+        )
         assert done.stdout.strip() == expected, (value, done.stdout, done.stderr)
     assert audio_handler.WHISPER_LOCAL_FALLBACK is config.WHISPER_LOCAL_FALLBACK
 
@@ -920,7 +1204,9 @@ async def run() -> int:
 
 def main() -> int:
     logging.basicConfig(level=logging.CRITICAL)
-    warnings.simplefilter("ignore", Image.DecompressionBombWarning)  # The test images are meant to be large
+    warnings.simplefilter(
+        "ignore", Image.DecompressionBombWarning
+    )  # The test images are meant to be large
     try:
         return asyncio.run(run())
     finally:

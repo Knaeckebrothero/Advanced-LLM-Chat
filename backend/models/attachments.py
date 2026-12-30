@@ -11,6 +11,7 @@ from enum import Enum
 
 class AttachmentType(Enum):
     """Types of attachments supported in conversations."""
+
     IMAGE = "image"
     PDF = "pdf"
     DOCUMENT = "document"
@@ -21,18 +22,19 @@ class AttachmentType(Enum):
 class AttachmentPlaceholder:
     """
     Represents a file attachment placeholder for conversation history.
-    
+
     Used to replace full file content with descriptive placeholders
     when building conversation history for the LLM.
     """
+
     file_id: str
     file_name: str
     mime_type: str
     attachment_type: AttachmentType
     size_bytes: int = 0
     # Type-specific metadata
-    page_count: Optional[int] = None      # For PDFs
-    dimensions: Optional[str] = None       # For images (e.g., "1920x1080")
+    page_count: Optional[int] = None  # For PDFs
+    dimensions: Optional[str] = None  # For images (e.g., "1920x1080")
     duration_seconds: Optional[float] = None  # For audio
 
     def to_placeholder_string(self) -> str:
@@ -65,14 +67,14 @@ class AttachmentPlaceholder:
             "sizeBytes": self.size_bytes,
             "pageCount": self.page_count,
             "dimensions": self.dimensions,
-            "durationSeconds": self.duration_seconds
+            "durationSeconds": self.duration_seconds,
         }
 
 
 def get_attachment_type(mime_type: str) -> AttachmentType:
     """Determine AttachmentType from MIME type."""
     mime_lower = mime_type.lower()
-    
+
     if mime_lower.startswith("image/"):
         return AttachmentType.IMAGE
     elif mime_lower == "application/pdf":

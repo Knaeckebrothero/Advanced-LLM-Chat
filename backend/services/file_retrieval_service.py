@@ -29,6 +29,7 @@ FILE_NOT_FOUND = "File '{file_id}' not found or has been deleted"
 @dataclass
 class FileContentResult:
     """Result from file content retrieval."""
+
     text: Optional[str] = None
     images: Optional[List[bytes]] = None
     description: Optional[str] = None
@@ -49,7 +50,7 @@ class FileRetrievalService:
     def __init__(self, description_cache=None):
         """
         Initialize the file retrieval service.
-        
+
         Args:
             description_cache: Optional cache for storing generated descriptions.
         """
@@ -60,7 +61,7 @@ class FileRetrievalService:
         file_id: str,
         query: Optional[str] = None,
         pages: Optional[List[int]] = None,
-        model_receives_images: Optional[bool] = None
+        model_receives_images: Optional[bool] = None,
     ) -> FileContentResult:
         """
         Retrieve file content, adapting output based on model capabilities.
@@ -71,7 +72,7 @@ class FileRetrievalService:
             pages: For PDFs, specific pages to retrieve (1-indexed)
             model_receives_images: Override for model capability check.
                 If None, uses MODEL_RECEIVE_IMAGES config.
-                
+
         Returns:
             FileContentResult with text, images, or description.
         """
@@ -100,30 +101,28 @@ class FileRetrievalService:
                 return await self._handle_generic(file_path)
         except Exception as e:
             logger.error(f"Error retrieving file {file_id}: {e}", exc_info=True)
-            return FileContentResult(
-                error=f"Could not retrieve file content: {str(e)}"
-            )
+            return FileContentResult(error=f"Could not retrieve file content: {str(e)}")
 
     def _get_mime_type(self, file_path: Path) -> str:
         """Determine MIME type from file extension."""
         extension_map = {
-            '.pdf': 'application/pdf',
-            '.png': 'image/png',
-            '.jpg': 'image/jpeg',
-            '.jpeg': 'image/jpeg',
-            '.gif': 'image/gif',
-            '.webp': 'image/webp',
-            '.avif': 'image/avif',
-            '.mp3': 'audio/mpeg',
-            '.wav': 'audio/wav',
-            '.m4a': 'audio/mp4',
-            '.ogg': 'audio/ogg',
-            '.webm': 'audio/webm',
-            '.txt': 'text/plain',
-            '.md': 'text/markdown',
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+            ".avif": "image/avif",
+            ".mp3": "audio/mpeg",
+            ".wav": "audio/wav",
+            ".m4a": "audio/mp4",
+            ".ogg": "audio/ogg",
+            ".webm": "audio/webm",
+            ".txt": "text/plain",
+            ".md": "text/markdown",
         }
         suffix = file_path.suffix.lower()
-        return extension_map.get(suffix, 'application/octet-stream')
+        return extension_map.get(suffix, "application/octet-stream")
 
     async def _handle_image(
         self,
@@ -131,7 +130,7 @@ class FileRetrievalService:
         file_path: Path,
         mime_type: str,
         query: Optional[str],
-        model_receives_images: bool
+        model_receives_images: bool,
     ) -> FileContentResult:
         """Process image file request."""
         if model_receives_images and not query:
@@ -155,7 +154,7 @@ class FileRetrievalService:
         file_path: Path,
         query: Optional[str],
         pages: Optional[List[int]],
-        model_receives_images: bool
+        model_receives_images: bool,
     ) -> FileContentResult:
         """Process PDF file request."""
         # Get pre-extracted text (from document_handler on upload)
@@ -185,7 +184,7 @@ class FileRetrievalService:
         if pages:
             # Filter to requested pages (1-indexed)
             page_paths = [p for i, p in enumerate(page_paths, 1) if i in pages]
-        
+
         images = []
         for page_path in page_paths:
             try:
@@ -195,17 +194,21 @@ class FileRetrievalService:
         return images
 
     async def _get_image_description(
-        self,
-        file_id: str,
-        file_path: Path,
-        mime_type: str,
-        query: Optional[str] = None
+        self, file_id: str, file_path: Path, mime_type: str, query: Optional[str] = None
     ) -> str:
         """Get or generate image description using Vision Helper."""
-        return await self._describe(file_id, query, query, file_path=file_path, mime_type=mime_type)
+        return await self._describe(
+            file_id, query, query, file_path=file_path, mime_type=mime_type
+        )
 
-    async def describe_image_part(self, file_id: str, data: bytes, mime_type: str, part: str,
-                                  query: Optional[str] = None) -> str:
+    async def describe_image_part(
+        self,
+        file_id: str,
+        data: bytes,
+        mime_type: str,
+        part: str,
+        query: Optional[str] = None,
+    ) -> str:
         """
         What the vision helper says about a part of an image (file_store.image_part_for_model()),
         or its answer to a query about it. Cached per part and query.
@@ -217,10 +220,24 @@ class FileRetrievalService:
             part: Names the part, e.g. "50,0,100,50": descriptions of different parts are kept apart.
             query: Optional question about the part.
         """
-        return await self._describe(file_id, query, f"[part {part}] {query or ''}", data=data, mime_type=mime_type)
+        return await self._describe(
+            file_id,
+            query,
+            f"[part {part}] {query or ''}",
+            data=data,
+            mime_type=mime_type,
+        )
 
-    async def _describe(self, file_id: str, query: Optional[str], cached_as: Optional[str], *,
-                        mime_type: str, file_path: Optional[Path] = None, data: Optional[bytes] = None) -> str:
+    async def _describe(
+        self,
+        file_id: str,
+        query: Optional[str],
+        cached_as: Optional[str],
+        *,
+        mime_type: str,
+        file_path: Optional[Path] = None,
+        data: Optional[bytes] = None,
+    ) -> str:
         """
         The vision helper's description of an image (file_path) or of given image data, cached
         under cached_as (the query, or a part's name with it).
@@ -234,17 +251,19 @@ class FileRetrievalService:
         # Use Vision Helper LLM to analyze the image
         try:
             from .vision_helper import get_vision_helper, is_error
+
             vision_helper = get_vision_helper()
             if data is None:
                 # Scaled like the image a vision model of the chat gets: a file can have 30 MB,
                 # which no helper takes. As it is only where it can't be scaled
                 from . import file_store
+
                 prepared = await asyncio.to_thread(file_store.image_for_model, file_id)
-                data, mime_type = prepared if prepared else (file_path.read_bytes(), mime_type)
+                data, mime_type = (
+                    prepared if prepared else (file_path.read_bytes(), mime_type)
+                )
             description = await vision_helper.describe_image(
-                image_data=data,
-                mime_type=mime_type,
-                prompt=query
+                image_data=data, mime_type=mime_type, prompt=query
             )
 
             # Store in cache (not the helper's error message: the next call asks again)
@@ -257,15 +276,12 @@ class FileRetrievalService:
             return f"[Could not analyze image: {str(e)}]"
 
     async def _answer_pdf_query(
-        self,
-        file_id: str,
-        query: str,
-        pages: Optional[List[int]] = None
+        self, file_id: str, query: str, pages: Optional[List[int]] = None
     ) -> str:
         """Answer a specific query about a PDF using Vision Helper."""
         page_images = self._load_pdf_page_images(file_id, pages)
         page_paths = get_pdf_page_paths(file_id)
-        
+
         if pages:
             page_nums = pages
         else:
@@ -280,13 +296,13 @@ class FileRetrievalService:
 
         try:
             from .vision_helper import get_vision_helper
+
             vision_helper = get_vision_helper()
             answers = []
-            
+
             for page_num, page_image in zip(page_nums, page_images):
                 answer = await vision_helper.analyze_document_page(
-                    page_image=page_image,
-                    query=query
+                    page_image=page_image, query=query
                 )
                 answers.append(f"Page {page_num}: {answer}")
 
@@ -296,14 +312,12 @@ class FileRetrievalService:
             return f"[Could not analyze PDF: {str(e)}]"
 
     async def _get_pdf_page_descriptions(
-        self,
-        file_id: str,
-        pages: Optional[List[int]] = None
+        self, file_id: str, pages: Optional[List[int]] = None
     ) -> str:
         """Generate descriptions for PDF pages using Vision Helper."""
         page_images = self._load_pdf_page_images(file_id, pages)
         page_paths = get_pdf_page_paths(file_id)
-        
+
         if pages:
             page_nums = pages
         else:
@@ -314,6 +328,7 @@ class FileRetrievalService:
 
         try:
             from .vision_helper import get_vision_helper, is_error
+
             vision_helper = get_vision_helper()
             descriptions = []
 
@@ -333,7 +348,9 @@ class FileRetrievalService:
 
                 # Store in cache (not the helper's error message)
                 if self.description_cache and not is_error(description):
-                    await self.description_cache.set(file_id, description, cache_key_query)
+                    await self.description_cache.set(
+                        file_id, description, cache_key_query
+                    )
 
                 descriptions.append(f"--- Page {page_num} ---\n{description}")
 
@@ -349,13 +366,13 @@ class FileRetrievalService:
             return FileContentResult(text=transcript)
         return FileContentResult(
             text="[Audio transcription not available]",
-            error="Audio transcription not available"
+            error="Audio transcription not available",
         )
 
     async def _handle_generic(self, file_path: Path) -> FileContentResult:
         """Handle generic text-based files."""
         try:
-            text = file_path.read_text(encoding='utf-8')
+            text = file_path.read_text(encoding="utf-8")
             return FileContentResult(text=text)
         except UnicodeDecodeError:
             return FileContentResult(
@@ -375,6 +392,7 @@ def get_file_retrieval_service() -> FileRetrievalService:
     global _file_retrieval_service
     if _file_retrieval_service is None:
         from .cache.description_cache import get_description_cache
+
         cache = get_description_cache()
         _file_retrieval_service = FileRetrievalService(description_cache=cache)
     return _file_retrieval_service

@@ -1,6 +1,7 @@
 """
 Hash utility functions.
 """
+
 import hashlib
 import logging
 import sqlite3
@@ -30,7 +31,7 @@ def generate_hash(messages: List[sqlite3.Row]) -> int:
     hash_chars = ""
 
     for message in messages:
-        content = message['content']
+        content = message["content"]
         if not content:
             continue
 
@@ -39,7 +40,7 @@ def generate_hash(messages: List[sqlite3.Row]) -> int:
         hash_value *= len(content)
         hash_chars += content[0] + content[-1] + str(len(content))
 
-    hash_value %= (2 ** 32)
+    hash_value %= 2**32
     log.debug(f"Generated hashsum: {hash_value} (string rep: {hash_chars})")
     return hash_value
 
@@ -55,6 +56,8 @@ def generate_sha256_hash(content: str) -> str:
     :return: The SHA-256 hash of the input string in hexadecimal format.
     :rtype: str
     """
-    hash_result = hashlib.sha256(content.encode('utf-8')).hexdigest()
-    log.debug(f"Generated SHA-256 hash: {hash_result[:16]}... (content length: {len(content)})")
+    hash_result = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    log.debug(
+        f"Generated SHA-256 hash: {hash_result[:16]}... (content length: {len(content)})"
+    )
     return hash_result

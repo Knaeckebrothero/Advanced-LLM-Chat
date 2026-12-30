@@ -31,6 +31,7 @@ so its lists keep their order.
 
 Validation is the same as in the admin API (backend/catalog/service.py).
 """
+
 import json
 import os
 import re
@@ -72,40 +73,108 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # File key -> API field, per section. Keys not listed are reported and ignored.
 PROVIDER_KEYS = {column: field for field, column in service.PROVIDER_FIELDS.items()}
-MODEL_KEYS = {column: field for field, column in service.MODEL_FIELDS.items() if column != "provider_id"}
+MODEL_KEYS = {
+    column: field
+    for field, column in service.MODEL_FIELDS.items()
+    if column != "provider_id"
+}
 MODEL_KEYS["provider"] = None  # Natural key, resolved to providerId
 PERSONA_KEYS = {column: field for field, column in service.PERSONA_FIELDS.items()}
 # The admins' MCP servers (docs/mcp.md); natural key slug. Never the encrypted columns.
 MCP_SERVER_KEYS = {
-    "name": "name", "slug": "slug", "description": "description", "transport": "transport", "url": "url",
-    "command": "command", "args": "args", "env": "env", "auth": "auth", "headers": "headers",
-    "oauth_client_id": "oauthClientId", "oauth_client_secret_env": "oauthClientSecretEnv",
-    "oauth_scopes": "oauthScopes", "tools": "tools", "available_to_guests": "availableToGuests",
-    "enabled": "enabled", "sort_order": "sortOrder",
+    "name": "name",
+    "slug": "slug",
+    "description": "description",
+    "transport": "transport",
+    "url": "url",
+    "command": "command",
+    "args": "args",
+    "env": "env",
+    "auth": "auth",
+    "headers": "headers",
+    "oauth_client_id": "oauthClientId",
+    "oauth_client_secret_env": "oauthClientSecretEnv",
+    "oauth_scopes": "oauthScopes",
+    "tools": "tools",
+    "available_to_guests": "availableToGuests",
+    "enabled": "enabled",
+    "sort_order": "sortOrder",
 }
 
 # Column order in exported entries (natural keys first)
 PROVIDER_EXPORT_COLUMNS = [
-    "name", "kind", "base_url", "api_key_env", "privacy_tier", "currency", "reported_cost_unit",
-    "default_headers", "notes", "enabled",
+    "name",
+    "kind",
+    "base_url",
+    "api_key_env",
+    "privacy_tier",
+    "currency",
+    "reported_cost_unit",
+    "default_headers",
+    "notes",
+    "enabled",
 ]
 MODEL_EXPORT_COLUMNS = [
-    "display_name", "model_id", "description", "api", "supports_tools", "supports_vision",
-    "reasoning", "reasoning_passback", "context_window", "max_output_tokens", "max_images", "scale_uploads",
-    "temperature", "top_p", "reasoning_effort", "extra_body", "privacy_tier",
-    "input_price_per_mtok", "output_price_per_mtok", "cached_input_price_per_mtok", "is_auxiliary",
-    "available_to_guests", "enabled", "sort_order", "notes",
+    "display_name",
+    "model_id",
+    "description",
+    "api",
+    "supports_tools",
+    "supports_vision",
+    "reasoning",
+    "reasoning_passback",
+    "context_window",
+    "max_output_tokens",
+    "max_images",
+    "scale_uploads",
+    "temperature",
+    "top_p",
+    "reasoning_effort",
+    "extra_body",
+    "privacy_tier",
+    "input_price_per_mtok",
+    "output_price_per_mtok",
+    "cached_input_price_per_mtok",
+    "is_auxiliary",
+    "available_to_guests",
+    "enabled",
+    "sort_order",
+    "notes",
 ]
 PERSONA_EXPORT_COLUMNS = [
-    "name", "description", "system_prompt", "variables", "tools", "available_to_guests",
-    "enabled", "sort_order", "own_memory", "auto_memory", "mcp_servers", "skills", "hidden", "public", "avatar",
+    "name",
+    "description",
+    "system_prompt",
+    "variables",
+    "tools",
+    "available_to_guests",
+    "enabled",
+    "sort_order",
+    "own_memory",
+    "auto_memory",
+    "mcp_servers",
+    "skills",
+    "hidden",
+    "public",
+    "avatar",
 ]
 MCP_SERVER_EXPORT_COLUMNS = list(MCP_SERVER_KEYS)
 # Skills (docs/skills.md); natural key name
-SKILL_KEYS = {"name": "name", "description": "description", "content": "content", "enabled": "enabled"}
+SKILL_KEYS = {
+    "name": "name",
+    "description": "description",
+    "content": "content",
+    "enabled": "enabled",
+}
 SKILL_EXPORT_COLUMNS = list(SKILL_KEYS)
-NUMERIC_COLUMNS = {"temperature", "top_p", "input_price_per_mtok", "output_price_per_mtok",
-                   "cached_input_price_per_mtok", "reported_cost_unit"}
+NUMERIC_COLUMNS = {
+    "temperature",
+    "top_p",
+    "input_price_per_mtok",
+    "output_price_per_mtok",
+    "cached_input_price_per_mtok",
+    "reported_cost_unit",
+}
 
 # Reported once by an import whose file has provider entries
 PROVIDERS_IGNORED = "providers ignored: providers come from the server's catalog file"
@@ -114,14 +183,18 @@ PROVIDERS_IGNORED = "providers ignored: providers come from the server's catalog
 @dataclass
 class SeedCounts:
     """What seeding did with the entries of one section."""
+
     created: int = 0
-    updated: int = 0  # Providers, and existing models given the cached price they lacked
+    updated: int = (
+        0  # Providers, and existing models given the cached price they lacked
+    )
     kept: int = 0  # Existing models and personas, left unchanged
 
 
 @dataclass
 class SeedResult:
     """Result of seeding from MODEL_CATALOG_FILE (logged by app_init, not part of the API)."""
+
     providers: SeedCounts = field(default_factory=SeedCounts)
     models: SeedCounts = field(default_factory=SeedCounts)
     personas: SeedCounts = field(default_factory=SeedCounts)
@@ -133,6 +206,7 @@ class SeedResult:
 # =========================================================================
 # Export
 # =========================================================================
+
 
 def _export_value(column: str, value):
     """Column value as JSON: NUMERIC/REAL as float."""
@@ -151,12 +225,23 @@ def export_catalog(user: Optional[dict] = None) -> dict:
     """
     providers = db.get_llm_providers()
     provider_names = {row["id"]: row["name"] for row in providers}
-    provider_entries = [{column: row.get(column) for column in PROVIDER_EXPORT_COLUMNS} for row in providers]
+    provider_entries = [
+        {column: row.get(column) for column in PROVIDER_EXPORT_COLUMNS}
+        for row in providers
+    ]
 
-    models = sorted(db.get_llm_models(), key=lambda m: (m["provider_name"], -(m["sort_order"] or 0), m["display_name"]))
+    models = sorted(
+        db.get_llm_models(),
+        key=lambda m: (m["provider_name"], -(m["sort_order"] or 0), m["display_name"]),
+    )
     model_entries = [
-        {"provider": provider_names[row["provider_id"]],
-         **{column: _export_value(column, row.get(column)) for column in MODEL_EXPORT_COLUMNS}}
+        {
+            "provider": provider_names[row["provider_id"]],
+            **{
+                column: _export_value(column, row.get(column))
+                for column in MODEL_EXPORT_COLUMNS
+            },
+        }
         for row in models
     ]
 
@@ -171,12 +256,19 @@ def export_catalog(user: Optional[dict] = None) -> dict:
     mcp_entries = []
     for row in mcp_store.admin_servers():
         entry = {column: row.get(column) for column in MCP_SERVER_EXPORT_COLUMNS}
-        mcp_entries.append({key: value for key, value in entry.items() if value is not None})
+        mcp_entries.append(
+            {key: value for key, value in entry.items() if value is not None}
+        )
 
-    skill_entries = [{column: row[column] for column in SKILL_EXPORT_COLUMNS} for row in skill_store.list_skills()]
+    skill_entries = [
+        {column: row[column] for column in SKILL_EXPORT_COLUMNS}
+        for row in skill_store.list_skills()
+    ]
 
-    log.info(f"Exported catalog: {len(provider_entries)} providers, {len(model_entries)} models, "
-             f"{len(persona_entries)} personas, {len(mcp_entries)} MCP servers, {len(skill_entries)} skills")
+    log.info(
+        f"Exported catalog: {len(provider_entries)} providers, {len(model_entries)} models, "
+        f"{len(persona_entries)} personas, {len(mcp_entries)} MCP servers, {len(skill_entries)} skills"
+    )
     return {
         "version": CATALOG_FILE_VERSION,
         "providers": provider_entries,
@@ -190,6 +282,7 @@ def export_catalog(user: Optional[dict] = None) -> dict:
 # =========================================================================
 # Entries (shared by import and seeding)
 # =========================================================================
+
 
 def _validation_message(error: ValidationError, fields_to_keys: dict) -> str:
     """A Pydantic error with the file's snake_case key names."""
@@ -213,8 +306,17 @@ def _fields(entry: dict, keys: dict, label: str, errors: list) -> dict:
     return fields
 
 
-def _save(existing: Optional[dict], create_model, update_model, create, update, fields: dict,
-          fields_to_keys: dict, *, create_only: bool) -> str:
+def _save(
+    existing: Optional[dict],
+    create_model,
+    update_model,
+    create,
+    update,
+    fields: dict,
+    fields_to_keys: dict,
+    *,
+    create_only: bool,
+) -> str:
     """
     Validate an entry with the API models and create or update it.
 
@@ -246,8 +348,10 @@ def _seed_provider(entry: dict, label: str, errors: list) -> str:
     """Create or replace a provider from a seed file entry."""
     if "api_key" in entry:
         entry = {key: value for key, value in entry.items() if key != "api_key"}
-        errors.append(f"{label}: api_key ignored: keys are only read from the environment variable "
-                      "named in api_key_env")
+        errors.append(
+            f"{label}: api_key ignored: keys are only read from the environment variable "
+            "named in api_key_env"
+        )
     fields = _fields(entry, PROVIDER_KEYS, label, errors)
     name = str(entry.get("name") or "").strip()
     if not name:
@@ -256,7 +360,9 @@ def _seed_provider(entry: dict, label: str, errors: list) -> str:
     try:
         data = ProviderBase(**fields)
     except ValidationError as e:
-        raise CatalogError(_validation_message(e, {v: k for k, v in PROVIDER_KEYS.items()})) from e
+        raise CatalogError(
+            _validation_message(e, {v: k for k, v in PROVIDER_KEYS.items()})
+        ) from e
     return "created" if service.upsert_provider(data) else "updated"
 
 
@@ -275,14 +381,24 @@ def _import_model(entry: dict, label: str, errors: list, *, create_only: bool) -
     existing = db.get_llm_model_by_name(provider["id"], display_name)
     if existing and create_only:
         return _fill_new_columns(existing, fields, label)
-    return _save(existing, ModelCreate, ModelUpdate, service.create_model, service.update_model,
-                 fields, {v: k for k, v in MODEL_KEYS.items() if v}, create_only=create_only)
+    return _save(
+        existing,
+        ModelCreate,
+        ModelUpdate,
+        service.create_model,
+        service.update_model,
+        fields,
+        {v: k for k, v in MODEL_KEYS.items() if v},
+        create_only=create_only,
+    )
 
 
 # Columns a model that exists takes from the catalog file while it has none (_fill_new_columns()):
 # models from before the column would otherwise never get one
-FILLED_COLUMNS = {"cached_input_price_per_mtok": "cachedInputPricePerMtok",  # 2026-11-13
-                  "max_images": "maxImages"}                                # 2026-12-20
+FILLED_COLUMNS = {
+    "cached_input_price_per_mtok": "cachedInputPricePerMtok",  # 2026-11-13
+    "max_images": "maxImages",
+}  # 2026-12-20
 
 
 def _fill_new_columns(existing: dict, fields: dict, label: str) -> str:
@@ -293,20 +409,35 @@ def _fill_new_columns(existing: dict, fields: dict, label: str) -> str:
     Returns:
         "updated" when a value was filled in, else "kept".
     """
-    values = {field: fields[field] for column, field in FILLED_COLUMNS.items()
-              if fields.get(field) is not None and existing.get(column) is None}
+    values = {
+        field: fields[field]
+        for column, field in FILLED_COLUMNS.items()
+        if fields.get(field) is not None and existing.get(column) is None
+    }
     if not values:
         return "kept"
     try:
         service.update_model(existing["id"], ModelUpdate(**values))
     except ValidationError as e:
-        raise CatalogError(_validation_message(e, {field: column for column, field in FILLED_COLUMNS.items()})) from e
-    log.info(f"{label}: {', '.join(f'{field} {value}' for field, value in values.items())} taken from the catalog file")
+        raise CatalogError(
+            _validation_message(
+                e, {field: column for column, field in FILLED_COLUMNS.items()}
+            )
+        ) from e
+    log.info(
+        f"{label}: {', '.join(f'{field} {value}' for field, value in values.items())} taken from the catalog file"
+    )
     return "updated"
 
 
-def _import_persona(entry: dict, label: str, errors: list, *, create_only: bool,
-                    user: Optional[dict] = None) -> str:
+def _import_persona(
+    entry: dict,
+    label: str,
+    errors: list,
+    *,
+    create_only: bool,
+    user: Optional[dict] = None,
+) -> str:
     """
     Create or update (unless create_only) a persona, as user (the importing admin, None when seeding).
     A new one without the key public is public, as every persona was before it had one.
@@ -319,13 +450,21 @@ def _import_persona(entry: dict, label: str, errors: list, *, create_only: bool,
     existing = db.get_persona_by_name(name)
     if not existing:
         fields.setdefault("public", True)
-    return _save(existing, PersonaCreate, PersonaUpdate,
-                 lambda data: service.create_persona(data, user),
-                 lambda persona_id, data: service.update_persona(persona_id, data, user),
-                 fields, {v: k for k, v in PERSONA_KEYS.items()}, create_only=create_only)
+    return _save(
+        existing,
+        PersonaCreate,
+        PersonaUpdate,
+        lambda data: service.create_persona(data, user),
+        lambda persona_id, data: service.update_persona(persona_id, data, user),
+        fields,
+        {v: k for k, v in PERSONA_KEYS.items()},
+        create_only=create_only,
+    )
 
 
-def _import_mcp_server(entry: dict, label: str, errors: list, *, create_only: bool) -> str:
+def _import_mcp_server(
+    entry: dict, label: str, errors: list, *, create_only: bool
+) -> str:
     """Create or update (unless create_only) an admin MCP server, found by its slug."""
     fields = _fields(entry, MCP_SERVER_KEYS, label, errors)
     name = str(entry.get("name") or "").strip()
@@ -390,11 +529,17 @@ def _check_file(data) -> list[str]:
         raise CatalogError("The catalog file must be a JSON object")
     version = data.get("version", CATALOG_FILE_VERSION)
     if version not in (1, CATALOG_FILE_VERSION):
-        raise CatalogError(f"Unsupported catalog file version {version!r} (expected {CATALOG_FILE_VERSION})")
+        raise CatalogError(
+            f"Unsupported catalog file version {version!r} (expected {CATALOG_FILE_VERSION})"
+        )
     for section in SECTIONS:
         if data.get(section) is not None and not isinstance(data[section], list):
             raise CatalogError(f"'{section}' must be a list")
-    return [f"unknown top-level key '{key}' ignored" for key in data if key != "version" and key not in SECTIONS]
+    return [
+        f"unknown top-level key '{key}' ignored"
+        for key in data
+        if key != "version" and key not in SECTIONS
+    ]
 
 
 def _current_version(data: dict) -> dict:
@@ -409,20 +554,26 @@ def _current_version(data: dict) -> dict:
         entries = data.get(section)
         if not entries:
             continue
-        numbers = [entry["sort_order"] for entry in entries
-                   if isinstance(entry, dict) and isinstance(entry.get("sort_order"), int)]
+        numbers = [
+            entry["sort_order"]
+            for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("sort_order"), int)
+        ]
         if not numbers:
             continue
         total = min(numbers) + max(numbers)
         data[section] = [
             {**entry, "sort_order": total - entry["sort_order"]}
-            if isinstance(entry, dict) and isinstance(entry.get("sort_order"), int) else entry
+            if isinstance(entry, dict) and isinstance(entry.get("sort_order"), int)
+            else entry
             for entry in entries
         ]
     return data
 
 
-def _run_section(data: dict, section: str, importer, counts, errors: list, **options) -> None:
+def _run_section(
+    data: dict, section: str, importer, counts, errors: list, **options
+) -> None:
     """
     Save the entries of one section on their own; a bad entry is reported in
     errors and the others are still saved.
@@ -442,6 +593,7 @@ def _run_section(data: dict, section: str, importer, counts, errors: list, **opt
 # Import (admin UI)
 # =========================================================================
 
+
 def import_catalog(data: dict, user: Optional[dict] = None) -> ImportResult:
     """
     Import a catalog file uploaded in the app: upsert models, MCP servers, skills, then personas,
@@ -460,16 +612,40 @@ def import_catalog(data: dict, user: Optional[dict] = None) -> ImportResult:
         CatalogError: If the file itself is malformed (not an object, wrong
             version, sections that are not lists).
     """
-    result = ImportResult(models=ImportCounts(), personas=ImportCounts(), mcpServers=ImportCounts(),
-                          skills=ImportCounts(), errors=_check_file(data))
+    result = ImportResult(
+        models=ImportCounts(),
+        personas=ImportCounts(),
+        mcpServers=ImportCounts(),
+        skills=ImportCounts(),
+        errors=_check_file(data),
+    )
     data = _current_version(data)
     if data.get("providers"):
         result.errors.append(PROVIDERS_IGNORED)
-    _run_section(data, "models", _import_model, result.models, result.errors, create_only=False)
+    _run_section(
+        data, "models", _import_model, result.models, result.errors, create_only=False
+    )
     # Before the personas, which name them
-    _run_section(data, "mcp_servers", _import_mcp_server, result.mcpServers, result.errors, create_only=False)
-    _run_section(data, "skills", _import_skill, result.skills, result.errors, create_only=False)
-    _run_section(data, "personas", _import_persona, result.personas, result.errors, create_only=False, user=user)
+    _run_section(
+        data,
+        "mcp_servers",
+        _import_mcp_server,
+        result.mcpServers,
+        result.errors,
+        create_only=False,
+    )
+    _run_section(
+        data, "skills", _import_skill, result.skills, result.errors, create_only=False
+    )
+    _run_section(
+        data,
+        "personas",
+        _import_persona,
+        result.personas,
+        result.errors,
+        create_only=False,
+        user=user,
+    )
 
     log.info(
         f"Imported catalog: models {result.models.created} created / {result.models.updated} updated, "
@@ -481,6 +657,7 @@ def import_catalog(data: dict, user: Optional[dict] = None) -> ImportResult:
 # =========================================================================
 # Seeding (MODEL_CATALOG_FILE)
 # =========================================================================
+
 
 def resolve_catalog_path(path: str | Path) -> Path:
     """A catalog file path; relative paths are resolved against the repository root."""
@@ -522,23 +699,34 @@ def _apply_environment(data: dict) -> list[str]:
     for entry in data["providers"]:
         base_url = entry.get("base_url") if isinstance(entry, dict) else None
         if isinstance(base_url, str):
-            missing = [name for name in ENV_PLACEHOLDER.findall(base_url) if not os.getenv(name)]
+            missing = [
+                name
+                for name in ENV_PLACEHOLDER.findall(base_url)
+                if not os.getenv(name)
+            ]
             if missing:
                 skipped.add(entry.get("name"))
-                messages.append(f"provider '{entry.get('name')}' skipped: {', '.join(missing)} not set")
+                messages.append(
+                    f"provider '{entry.get('name')}' skipped: {', '.join(missing)} not set"
+                )
                 continue
-            entry["base_url"] = ENV_PLACEHOLDER.sub(lambda match: os.environ[match.group(1)], base_url)
+            entry["base_url"] = ENV_PLACEHOLDER.sub(
+                lambda match: os.environ[match.group(1)], base_url
+            )
         key_env = entry.get("api_key_env") if isinstance(entry, dict) else None
         if key_env and "enabled" not in entry:
             entry["enabled"] = bool(os.getenv(key_env, "").strip())
             if not entry["enabled"]:
-                messages.append(f"provider '{entry.get('name')}' disabled: {key_env} not set")
+                messages.append(
+                    f"provider '{entry.get('name')}' disabled: {key_env} not set"
+                )
         providers.append(entry)
     data["providers"] = providers
 
     if skipped and isinstance(data.get("models"), list):
         data["models"] = [
-            entry for entry in data["models"]
+            entry
+            for entry in data["models"]
             if not (isinstance(entry, dict) and entry.get("provider") in skipped)
         ]
     return messages
@@ -577,7 +765,9 @@ def _read_skill_files(data: dict, base: Path) -> list[str]:
         except (OSError, CatalogError, skill_store.SkillError) as e:
             messages.append(f"skill file '{entry['file']}' skipped: {e}")
             continue
-        entries.append({**fields, **{key: value for key, value in entry.items() if key != "file"}})
+        entries.append(
+            {**fields, **{key: value for key, value in entry.items() if key != "file"}}
+        )
     data["skills"] = entries
     return messages
 
@@ -606,10 +796,28 @@ def seed_catalog(data: dict) -> SeedResult:
     result = SeedResult(errors=_check_file(data))
     data = _current_version(data)
     _run_section(data, "providers", _seed_provider, result.providers, result.errors)
-    _run_section(data, "models", _import_model, result.models, result.errors, create_only=True)
-    _run_section(data, "mcp_servers", _import_mcp_server, result.mcp_servers, result.errors, create_only=True)
-    _run_section(data, "skills", _import_skill, result.skills, result.errors, create_only=True)
-    _run_section(data, "personas", _import_persona, result.personas, result.errors, create_only=True)
+    _run_section(
+        data, "models", _import_model, result.models, result.errors, create_only=True
+    )
+    _run_section(
+        data,
+        "mcp_servers",
+        _import_mcp_server,
+        result.mcp_servers,
+        result.errors,
+        create_only=True,
+    )
+    _run_section(
+        data, "skills", _import_skill, result.skills, result.errors, create_only=True
+    )
+    _run_section(
+        data,
+        "personas",
+        _import_persona,
+        result.personas,
+        result.errors,
+        create_only=True,
+    )
 
     log.info(
         f"Seeded catalog: providers {result.providers.created} created / {result.providers.updated} updated, "
@@ -657,6 +865,8 @@ def seed_from_file(path: str | Path) -> SeedResult:
     # Seeding never deletes, so a provider removed from the file stays (with its models)
     for row in db.get_llm_providers():
         if row["name"] not in file_providers:
-            log.warning(f"Provider '{row['name']}' is in the database but not in {resolved.name}; "
-                        "it is left as it is (delete it in the database to remove it)")
+            log.warning(
+                f"Provider '{row['name']}' is in the database but not in {resolved.name}; "
+                "it is left as it is (delete it in the database to remove it)"
+            )
     return result

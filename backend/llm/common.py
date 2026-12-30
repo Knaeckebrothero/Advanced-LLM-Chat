@@ -8,6 +8,7 @@ provider-neutral events:
 - ("text", str): answer text
 - ("turn", ModelTurn): the complete call, always last
 """
+
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -15,8 +16,8 @@ from .types import Usage
 
 # Keys on OpenAI-format messages that only the runtime reads. The OpenAI
 # adapter strips every key that starts with an underscore before sending.
-ANTHROPIC_CONTENT_KEY = "_anthropic_content"   # assistant: the raw Claude content blocks (thinking with signatures)
-TOOL_ERROR_KEY = "_is_error"                   # tool: the tool failed
+ANTHROPIC_CONTENT_KEY = "_anthropic_content"  # assistant: the raw Claude content blocks (thinking with signatures)
+TOOL_ERROR_KEY = "_is_error"  # tool: the tool failed
 # assistant: what a Responses API call returned (openai_responses.py): {"model", "provider", "items"}
 RESPONSES_KEY = "_responses"
 # assistant: the reasoning tokens of the call, when its reasoning goes back with it (encrypted or as
@@ -39,7 +40,7 @@ class ToolCall:
 
     id: str
     name: str
-    arguments: str              # the JSON text as the model wrote it
+    arguments: str  # the JSON text as the model wrote it
 
 
 @dataclass
@@ -49,9 +50,9 @@ class ModelTurn:
     text: str
     reasoning: str
     tool_calls: list[ToolCall]
-    assistant_message: dict     # OpenAI-format message to append to the history
+    assistant_message: dict  # OpenAI-format message to append to the history
     usage: Usage = field(default_factory=Usage)
-    stop_reason: Optional[str] = None   # one of the STOP_* values
+    stop_reason: Optional[str] = None  # one of the STOP_* values
 
 
 class ThinkTagParser:
@@ -67,7 +68,7 @@ class ThinkTagParser:
     CLOSE = "</think>"
 
     def __init__(self):
-        self._state = "start"   # start -> think -> answer, or start -> answer
+        self._state = "start"  # start -> think -> answer, or start -> answer
         self._buffer = ""
         self._strip_next = False
 
@@ -79,10 +80,10 @@ class ThinkTagParser:
         if self._state == "start":
             stripped = self._buffer.lstrip()
             if stripped.startswith(self.OPEN):
-                self._buffer = stripped[len(self.OPEN):]
+                self._buffer = stripped[len(self.OPEN) :]
                 self._state = "think"
             elif self.OPEN.startswith(stripped):
-                return out      # could still become <think>; wait for more
+                return out  # could still become <think>; wait for more
             else:
                 self._state = "answer"
 
@@ -91,15 +92,15 @@ class ThinkTagParser:
             if index >= 0:
                 if self._buffer[:index]:
                     out.append(("reasoning", self._buffer[:index]))
-                self._buffer = self._buffer[index + len(self.CLOSE):]
+                self._buffer = self._buffer[index + len(self.CLOSE) :]
                 self._state = "answer"
                 self._strip_next = True
             else:
                 keep = _partial_suffix(self._buffer, self.CLOSE)
-                ready = self._buffer[:len(self._buffer) - keep]
+                ready = self._buffer[: len(self._buffer) - keep]
                 if ready:
                     out.append(("reasoning", ready))
-                self._buffer = self._buffer[len(ready):]
+                self._buffer = self._buffer[len(ready) :]
                 return out
 
         if self._state == "answer" and self._buffer:

@@ -1,14 +1,20 @@
 """
 Authentication and session management.
 """
+
 import asyncio
 import logging
 import secrets
 from datetime import datetime, timedelta, UTC
 from typing import Optional, Dict
 from fastapi import Request, HTTPException, Depends
-from backend.config import (ADMIN_EMAILS, AUTH_MODE, GUEST_LIMIT_HOURS, GUEST_SESSION_TIMEOUT_HOURS,
-                            SESSION_TIMEOUT_HOURS)
+from backend.config import (
+    ADMIN_EMAILS,
+    AUTH_MODE,
+    GUEST_LIMIT_HOURS,
+    GUEST_SESSION_TIMEOUT_HOURS,
+    SESSION_TIMEOUT_HOURS,
+)
 from backend.database import db
 from backend.security.csrf import generate_csrf_token
 
@@ -38,9 +44,16 @@ def generate_session_key(length=32) -> str:
     return secrets.token_urlsafe(length)
 
 
-def create_session(user_id: int, user_email: str, session_duration_hours=SESSION_TIMEOUT_HOURS, is_guest=False,
-                   regenerate_from=None, auth_method: Optional[str] = None, is_admin: bool = False,
-                   id_token: Optional[str] = None) -> tuple[str, str]:
+def create_session(
+    user_id: int,
+    user_email: str,
+    session_duration_hours=SESSION_TIMEOUT_HOURS,
+    is_guest=False,
+    regenerate_from=None,
+    auth_method: Optional[str] = None,
+    is_admin: bool = False,
+    id_token: Optional[str] = None,
+) -> tuple[str, str]:
     """
     Creates and stores a new user session in the database. Optionally regenerates a session
     from an existing one by deleting the old session before creation.
@@ -84,11 +97,13 @@ def create_session(user_id: int, user_email: str, session_duration_hours=SESSION
         csrf_token=csrf_token,
         auth_method=auth_method or ("guest" if is_guest else "mock"),
         is_admin=is_admin,
-        id_token=id_token
+        id_token=id_token,
     )
 
     user_type = "guest" if is_guest else "user"
-    log.info(f"Session created for {user_type} user_id={user_id}, expires_in={session_duration_hours}h")
+    log.info(
+        f"Session created for {user_type} user_id={user_id}, expires_in={session_duration_hours}h"
+    )
 
     return session_key, csrf_token
 
@@ -119,9 +134,13 @@ def validate_session(session_key: str) -> Optional[dict]:
 
     # Mock logins only count while mock login is on (sessions from before auth_method
     # existed are guest or mock sessions)
-    auth_method = session.get("auth_method") or ("guest" if session["is_guest"] else "mock")
+    auth_method = session.get("auth_method") or (
+        "guest" if session["is_guest"] else "mock"
+    )
     if auth_method == "mock" and AUTH_MODE != "mock":
-        log.info(f"Mock login session of user_id={session['user_id']} ended, AUTH_MODE is {AUTH_MODE}")
+        log.info(
+            f"Mock login session of user_id={session['user_id']} ended, AUTH_MODE is {AUTH_MODE}"
+        )
         db.delete_session(session_key)
         return None
 
@@ -130,7 +149,7 @@ def validate_session(session_key: str) -> Optional[dict]:
     log.debug(f"Session validated for user_id={session['user_id']}")
 
     # Calculate time until expiry
-    expires_at = session['expires_at']
+    expires_at = session["expires_at"]
     if isinstance(expires_at, str):
         expires_at = datetime.fromisoformat(expires_at)
 
@@ -151,7 +170,7 @@ def validate_session(session_key: str) -> Optional[dict]:
         "expires_in": expires_in_seconds,
         "auth_method": auth_method,
         "is_admin": bool(session.get("is_admin")),
-        "id_token": session.get("id_token")
+        "id_token": session.get("id_token"),
     }
 
 
@@ -247,8 +266,10 @@ async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     :raises HTTPException: 401 if not authenticated (from get_current_user), 403 if not an admin.
     """
     if not is_admin(current_user):
-        log.warning(f"Admin access denied for user_id={current_user.get('user_id')} "
-                    f"(guest={current_user.get('is_guest', False)})")
+        log.warning(
+            f"Admin access denied for user_id={current_user.get('user_id')} "
+            f"(guest={current_user.get('is_guest', False)})"
+        )
         raise HTTPException(status_code=403, detail="Admin access required")
     return current_user
 
@@ -268,9 +289,13 @@ async def cleanup_expired_sessions():
             # Clean expired sessions using the new Database method
             db.delete_expired_sessions()
             # Guest users whose sessions are gone, with their conversations
-            db.delete_stale_guest_users(datetime.utcnow() - timedelta(hours=GUEST_SESSION_TIMEOUT_HOURS))
+            db.delete_stale_guest_users(
+                datetime.utcnow() - timedelta(hours=GUEST_SESSION_TIMEOUT_HOURS)
+            )
             # Counters of the guests' limits that have started again (backend/security/guest_limits.py)
-            db.delete_stale_guest_usage(datetime.utcnow() - timedelta(hours=GUEST_LIMIT_HOURS))
+            db.delete_stale_guest_usage(
+                datetime.utcnow() - timedelta(hours=GUEST_LIMIT_HOURS)
+            )
             log.debug("Expired sessions cleanup completed")
 
         except Exception as e:
@@ -300,7 +325,9 @@ def verify_conversation_ownership(conversation_id: str, user_id: int) -> bool:
 
     is_owner = owner_id == user_id
     if not is_owner:
-        log.warning(f"Access denied: user_id={user_id} attempted to access conversation {conversation_id} owned by {owner_id}")
+        log.warning(
+            f"Access denied: user_id={user_id} attempted to access conversation {conversation_id} owned by {owner_id}"
+        )
     return is_owner
 
 
@@ -325,7 +352,9 @@ def verify_file_ownership(file_id: str, user_id: Optional[int]) -> bool:
 
     is_owner = owner_id == user_id
     if not is_owner:
-        log.warning(f"Access denied: user_id={user_id} attempted to access file {file_id} owned by {owner_id}")
+        log.warning(
+            f"Access denied: user_id={user_id} attempted to access file {file_id} owned by {owner_id}"
+        )
     return is_owner
 
 

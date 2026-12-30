@@ -6,6 +6,7 @@ builds it from an llm_models row joined with its llm_providers row (with the API
 key decrypted), and model_from_env() builds one from the OPENAI_* / ANTHROPIC_*
 environment variables when the catalog is empty.
 """
+
 import os
 from dataclasses import dataclass, field, replace
 from typing import Optional
@@ -35,27 +36,31 @@ class ModelConfig:
     """Everything the runtime needs to call one model."""
 
     # Identity
-    id: Optional[int]                   # llm_models.id; None for the environment fallback
-    display_name: str                   # "DeepSeek V4.1 Flash (Cortecs)"
-    model_id: str                       # API model name: "deepseek-v4.1-flash-1017"
+    id: Optional[int]  # llm_models.id; None for the environment fallback
+    display_name: str  # "DeepSeek V4.1 Flash (Cortecs)"
+    model_id: str  # API model name: "deepseek-v4.1-flash-1017"
 
     # Provider
     provider_id: Optional[int]
     provider_name: str
-    kind: str                           # one of PROVIDER_KINDS
-    base_url: Optional[str]             # None = the SDK default
+    kind: str  # one of PROVIDER_KINDS
+    base_url: Optional[str]  # None = the SDK default
     api_key: Optional[str] = field(default=None, repr=False)
     default_headers: dict = field(default_factory=dict)
-    privacy_tier: str = "trusted"       # the model's override, else the provider's tier
-    currency: str = "USD"               # currency of the prices below
-    reported_cost_unit: Optional[float] = None  # one unit of a response's usage.cost in that currency; None = not used
+    privacy_tier: str = "trusted"  # the model's override, else the provider's tier
+    currency: str = "USD"  # currency of the prices below
+    reported_cost_unit: Optional[float] = (
+        None  # one unit of a response's usage.cost in that currency; None = not used
+    )
 
     # Capabilities
-    api: str = API_CHAT_COMPLETIONS     # one of MODEL_APIS; only for openai_compatible providers
+    api: str = (
+        API_CHAT_COMPLETIONS  # one of MODEL_APIS; only for openai_compatible providers
+    )
     supports_tools: bool = True
     supports_vision: bool = False
-    reasoning: str = "none"             # one of REASONING_MODES
-    reasoning_passback: bool = False    # send reasoning_content back on assistant messages, in tool loops and later turns
+    reasoning: str = "none"  # one of REASONING_MODES
+    reasoning_passback: bool = False  # send reasoning_content back on assistant messages, in tool loops and later turns
     context_window: Optional[int] = None
     max_output_tokens: Optional[int] = None
     # Images per request its provider takes (Kimi K3's host Arkane 20); None = no limit (images.py)
@@ -72,7 +77,9 @@ class ModelConfig:
     # Prices per million tokens, for cost display
     input_price_per_mtok: Optional[float] = None
     output_price_per_mtok: Optional[float] = None
-    cached_input_price_per_mtok: Optional[float] = None  # input read from the provider's cache; None = the input price
+    cached_input_price_per_mtok: Optional[float] = (
+        None  # input read from the provider's cache; None = the input price
+    )
 
     def cost(self, usage: "Usage") -> Optional[float]:
         """
@@ -85,16 +92,22 @@ class ModelConfig:
         price when the model has one, else the input price; cache writes are counted at the
         input price (Anthropic charges 1.25 times).
         """
-        if self.reported_cost_unit is not None and usage.calls and usage.reported_calls == usage.calls:
+        if (
+            self.reported_cost_unit is not None
+            and usage.calls
+            and usage.reported_calls == usage.calls
+        ):
             return usage.reported_cost * self.reported_cost_unit
         if self.input_price_per_mtok is None or self.output_price_per_mtok is None:
             return None
         cached = 0
         if self.cached_input_price_per_mtok is not None:
             cached = min(usage.cached_input_tokens or 0, usage.input_tokens)
-        return ((usage.input_tokens - cached) * self.input_price_per_mtok
-                + cached * (self.cached_input_price_per_mtok or 0)
-                + usage.output_tokens * self.output_price_per_mtok) / 1_000_000
+        return (
+            (usage.input_tokens - cached) * self.input_price_per_mtok
+            + cached * (self.cached_input_price_per_mtok or 0)
+            + usage.output_tokens * self.output_price_per_mtok
+        ) / 1_000_000
 
 
 @dataclass
@@ -102,7 +115,7 @@ class Usage:
     """Token usage of one assistant message, summed over all model calls of the agent loop."""
 
     input_tokens: int = 0
-    output_tokens: int = 0              # includes reasoning tokens
+    output_tokens: int = 0  # includes reasoning tokens
     reasoning_tokens: Optional[int] = None
     cached_input_tokens: Optional[int] = None
     # The model calls counted here, and the provider's own cost of those that reported one
@@ -119,9 +132,13 @@ class Usage:
         self.reported_calls += other.reported_calls
         self.reported_cost += other.reported_cost
         if other.reasoning_tokens is not None:
-            self.reasoning_tokens = (self.reasoning_tokens or 0) + other.reasoning_tokens
+            self.reasoning_tokens = (
+                self.reasoning_tokens or 0
+            ) + other.reasoning_tokens
         if other.cached_input_tokens is not None:
-            self.cached_input_tokens = (self.cached_input_tokens or 0) + other.cached_input_tokens
+            self.cached_input_tokens = (
+                self.cached_input_tokens or 0
+            ) + other.cached_input_tokens
 
     def to_api(self, config: Optional[ModelConfig] = None) -> dict:
         """The camelCase dict stored in messages.usage and sent to the frontend."""
@@ -155,8 +172,10 @@ def model_from_env() -> Optional[ModelConfig]:
         base_url = os.getenv("OPENAI_BASE_URL") or None
         # OpenAI's own models take images; a custom endpoint only with MODEL_RECEIVE_IMAGES=true
         custom_endpoint = base_url is not None and "api.openai.com" not in base_url
-        supports_vision = (not custom_endpoint
-                           or os.getenv("MODEL_RECEIVE_IMAGES", "false").lower() == "true")
+        supports_vision = (
+            not custom_endpoint
+            or os.getenv("MODEL_RECEIVE_IMAGES", "false").lower() == "true"
+        )
         return ModelConfig(
             id=None,
             display_name=model,
@@ -168,7 +187,9 @@ def model_from_env() -> Optional[ModelConfig]:
             api_key=os.getenv("OPENAI_API_KEY"),
             privacy_tier="trusted",
             supports_vision=supports_vision,
-            api=API_RESPONSES if os.getenv("OPENAI_API", "").strip().lower() == API_RESPONSES else API_CHAT_COMPLETIONS,
+            api=API_RESPONSES
+            if os.getenv("OPENAI_API", "").strip().lower() == API_RESPONSES
+            else API_CHAT_COMPLETIONS,
             reasoning="optional",
             reasoning_effort=os.getenv("REASONING_LEVEL") or None,
         )

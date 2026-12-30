@@ -23,6 +23,7 @@ made once more with the limit the provider named, which the process then keeps.
 complete() is one call without tools or streaming, for titles, speech
 preprocessing and the non-streaming endpoints.
 """
+
 import asyncio
 import json
 import logging
@@ -35,14 +36,29 @@ from ..models.message import AgentStep
 from . import anthropic_chat, openai_chat, openai_responses
 from .client import get_client
 from .common import STOP_MAX_TOKENS, STOP_REFUSAL, TOOL_ERROR_KEY, ModelTurn, ToolCall
-from .images import count_images, image_limit, learn_image_limit, limit_images, reads_files, refused_image_limit
+from .images import (
+    count_images,
+    image_limit,
+    learn_image_limit,
+    limit_images,
+    reads_files,
+    refused_image_limit,
+)
 from .tool_record import record as tool_record
-from .tools import ToolError, ToolInputError, ToolRegistry, ToolText, tool_message_content, with_step_sink
+from .tools import (
+    ToolError,
+    ToolInputError,
+    ToolRegistry,
+    ToolText,
+    tool_message_content,
+    with_step_sink,
+)
 from .types import API_RESPONSES, KIND_ANTHROPIC, ModelConfig, Usage
 
 log = logging.getLogger(__name__)
 
 THINKING_TITLE = "Thinking"
+
 
 class IncompleteAnswer(RuntimeError):
     """A complete() call stopped before the answer was finished: cut off at the output limit, or refused."""
@@ -77,7 +93,13 @@ class _ReasoningStep:
         self.parts: list[str] = []
 
     def start(self) -> AgentStep:
-        return AgentStep(id=self.id, type="thought", title=THINKING_TITLE, content="", timestamp=self.started)
+        return AgentStep(
+            id=self.id,
+            type="thought",
+            title=THINKING_TITLE,
+            content="",
+            timestamp=self.started,
+        )
 
     def finish(self) -> AgentStep:
         return AgentStep(
@@ -97,7 +119,9 @@ def _adapter(config: ModelConfig) -> Any:
     return openai_responses if config.api == API_RESPONSES else openai_chat
 
 
-def _stream_turn(client: Any, config: ModelConfig, messages: list[dict], **kwargs) -> AsyncIterator[tuple[str, Any]]:
+def _stream_turn(
+    client: Any, config: ModelConfig, messages: list[dict], **kwargs
+) -> AsyncIterator[tuple[str, Any]]:
     """Stream one model call with the adapter for the config."""
     return _adapter(config).stream_turn(client, config, messages, **kwargs)
 
@@ -124,7 +148,9 @@ def _step_metadata(output: Any) -> Optional[dict]:
     return None
 
 
-async def _run_tool(registry: ToolRegistry, call: ToolCall, arguments: Any, error: Optional[str]) -> tuple[Any, bool, int]:
+async def _run_tool(
+    registry: ToolRegistry, call: ToolCall, arguments: Any, error: Optional[str]
+) -> tuple[Any, bool, int]:
     """Run one tool call; errors become the result so the model can react. Returns (output, is_error, ms)."""
     started = time.monotonic()
     if error is None:
@@ -136,7 +162,11 @@ async def _run_tool(registry: ToolRegistry, call: ToolCall, arguments: Any, erro
         except Exception as e:
             log.error(f"Tool {call.name} failed: {e}", exc_info=True)
             hidden = getattr(registry, "hide_errors", False)
-            error = f"the tool failed ({type(e).__name__})" if hidden else f"{type(e).__name__}: {e}"
+            error = (
+                f"the tool failed ({type(e).__name__})"
+                if hidden
+                else f"{type(e).__name__}: {e}"
+            )
     log.warning(f"Tool call {call.name} ({call.id}) returned an error: {error}")
     return f"Error: {error}", True, int((time.monotonic() - started) * 1000)
 
@@ -152,15 +182,22 @@ async def _run_tools(
     """
     parsed = [_parse_arguments(call) for call in calls]
     for call, (arguments, error) in zip(calls, parsed):
-        content = json.dumps(arguments, indent=2, ensure_ascii=False) if error is None else call.arguments
-        yield ("step", AgentStep(
-            id=str(uuid.uuid4()),
-            type="tool_call",
-            title=registry.title(call.name),
-            content=content,
-            timestamp=_now_ms(),
-            callId=call.id,
-        ))
+        content = (
+            json.dumps(arguments, indent=2, ensure_ascii=False)
+            if error is None
+            else call.arguments
+        )
+        yield (
+            "step",
+            AgentStep(
+                id=str(uuid.uuid4()),
+                type="tool_call",
+                title=registry.title(call.name),
+                content=content,
+                timestamp=_now_ms(),
+                callId=call.id,
+            ),
+        )
 
     async def run(index: int):
         arguments, error = parsed[index]
@@ -169,14 +206,18 @@ async def _run_tools(
     # Steps the tools send while they run (e.g. an MCP server's question to the user)
     live_steps: asyncio.Queue = asyncio.Queue()
     results: list[Optional[tuple[Any, bool]]] = [None] * len(calls)
-    tasks = {asyncio.create_task(run(index), context=with_step_sink(live_steps.put_nowait))
-             for index in range(len(calls))}
+    tasks = {
+        asyncio.create_task(run(index), context=with_step_sink(live_steps.put_nowait))
+        for index in range(len(calls))
+    }
     next_step: Optional[asyncio.Task] = None
     try:
         while tasks:
             if next_step is None:
                 next_step = asyncio.create_task(live_steps.get())
-            done, _ = await asyncio.wait(tasks | {next_step}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(
+                tasks | {next_step}, return_when=asyncio.FIRST_COMPLETED
+            )
             if next_step in done:
                 yield ("step", next_step.result())
                 next_step = None
@@ -190,21 +231,26 @@ async def _run_tools(
                 results[index] = (output, is_error)
                 call = calls[index]
                 if isinstance(output, (dict, list)):
-                    content = json.dumps(output, indent=2, ensure_ascii=False, default=str)
+                    content = json.dumps(
+                        output, indent=2, ensure_ascii=False, default=str
+                    )
                 else:
                     content = str(output)
                 if len(content) > MAX_RESULT_STEP_LENGTH:
                     content = content[:MAX_RESULT_STEP_LENGTH] + "..."
-                yield ("step", AgentStep(
-                    id=str(uuid.uuid4()),
-                    type="tool_result",
-                    title=f"Result: {registry.title(call.name)}",
-                    content=content,
-                    timestamp=_now_ms(),
-                    duration=duration,
-                    metadata=_step_metadata(output),
-                    callId=call.id,
-                ))
+                yield (
+                    "step",
+                    AgentStep(
+                        id=str(uuid.uuid4()),
+                        type="tool_result",
+                        title=f"Result: {registry.title(call.name)}",
+                        content=content,
+                        timestamp=_now_ms(),
+                        duration=duration,
+                        metadata=_step_metadata(output),
+                        callId=call.id,
+                    ),
+                )
     finally:
         for task in [*tasks, next_step]:
             if task is not None and not task.done():
@@ -212,7 +258,11 @@ async def _run_tools(
 
     for call, (output, is_error) in zip(calls, results):
         # Text, or text and image parts for a result with images (the adapters place them)
-        message = {"role": "tool", "tool_call_id": call.id, "content": tool_message_content(output)}
+        message = {
+            "role": "tool",
+            "tool_call_id": call.id,
+            "content": tool_message_content(output),
+        }
         if is_error:
             message[TOOL_ERROR_KEY] = True
         history.append(message)
@@ -247,25 +297,35 @@ async def run_agent(
     client = client or get_client(config)
     registry = tools if tools and config.supports_tools else None
     if tools and not config.supports_tools:
-        log.info(f"{config.display_name} does not support tools; answering without them")
+        log.info(
+            f"{config.display_name} does not support tools; answering without them"
+        )
     max_steps = max(1, max_steps)
 
     history = list(messages)
     total = Usage()
-    answered = False            # any answer text streamed yet
+    answered = False  # any answer text streamed yet
     separate_next_text = False  # put a blank line before the next answer text (text before and after tools)
-    call_text: list[str] = []   # the answer text of the current model call
-    call_reasoning = ""         # its reasoning, when the model gets it passed back (reasoning_passback)
-    call_message: Optional[dict] = None  # its assistant message (its Claude thinking or Responses API reasoning)
+    call_text: list[str] = []  # the answer text of the current model call
+    call_reasoning = (
+        ""  # its reasoning, when the model gets it passed back (reasoning_passback)
+    )
+    call_message: Optional[dict] = (
+        None  # its assistant message (its Claude thinking or Responses API reasoning)
+    )
 
-    log.info(f"Agent run: model={config.model_id} ({config.provider_name}), messages={len(history)}, "
-             f"tools={registry.names() if registry else []}, max_steps={max_steps}")
+    log.info(
+        f"Agent run: model={config.model_id} ({config.provider_name}), messages={len(history)}, "
+        f"tools={registry.names() if registry else []}, max_steps={max_steps}"
+    )
 
     try:
         for step_index in range(max_steps):
             last_call = step_index == max_steps - 1
             if last_call and registry and step_index > 0:
-                log.info(f"Agent reached the step limit ({max_steps}); final call without tools")
+                log.info(
+                    f"Agent reached the step limit ({max_steps}); final call without tools"
+                )
                 history.append({"role": "user", "content": STEP_LIMIT_NOTE})
 
             reasoning: Optional[_ReasoningStep] = None
@@ -279,7 +339,9 @@ async def run_agent(
                 started = False
                 try:
                     async for kind, data in _stream_turn(
-                        client, config, sent,
+                        client,
+                        config,
+                        sent,
                         system_prompt=system_prompt,
                         tools=registry,
                         tool_choice="none" if (last_call and registry) else None,
@@ -310,7 +372,11 @@ async def run_agent(
                     break
                 except Exception as e:
                     # Refused for its images before anything came: once more with the limit the provider named
-                    limit = None if started or attempt else refused_image_limit(e, count_images(sent))
+                    limit = (
+                        None
+                        if started or attempt
+                        else refused_image_limit(e, count_images(sent))
+                    )
                     if limit is None:
                         raise
                     learn_image_limit(config, limit)
@@ -322,8 +388,10 @@ async def run_agent(
             total.add(turn.usage)
             call_reasoning = turn.assistant_message.get("reasoning_content") or ""
             call_message = turn.assistant_message
-            log.debug(f"Model call {step_index + 1}: stop={turn.stop_reason}, tool_calls={len(turn.tool_calls)}, "
-                      f"text={len(turn.text)} chars, reasoning={len(turn.reasoning)} chars")
+            log.debug(
+                f"Model call {step_index + 1}: stop={turn.stop_reason}, tool_calls={len(turn.tool_calls)}, "
+                f"text={len(turn.text)} chars, reasoning={len(turn.reasoning)} chars"
+            )
 
             if turn.stop_reason == STOP_REFUSAL:
                 if not answered:
@@ -339,7 +407,9 @@ async def run_agent(
             if not turn.tool_calls or registry is None:
                 break
             if last_call:
-                log.warning(f"{config.model_id} requested tools on the final call; ignoring them")
+                log.warning(
+                    f"{config.model_id} requested tools on the final call; ignoring them"
+                )
                 break
 
             history.append(turn.assistant_message)
@@ -349,12 +419,19 @@ async def run_agent(
                 yield event
             separate_next_text = answered
     except Exception:
-        yield ("tool_record", tool_record(history[len(messages):], "".join(call_text)))
+        yield ("tool_record", tool_record(history[len(messages) :], "".join(call_text)))
         yield ("usage", total)
         raise
 
-    log.info(f"Agent run finished: input={total.input_tokens}, output={total.output_tokens} tokens")
-    yield ("tool_record", tool_record(history[len(messages):], "".join(call_text), call_reasoning, call_message))
+    log.info(
+        f"Agent run finished: input={total.input_tokens}, output={total.output_tokens} tokens"
+    )
+    yield (
+        "tool_record",
+        tool_record(
+            history[len(messages) :], "".join(call_text), call_reasoning, call_message
+        ),
+    )
     yield ("usage", total)
 
 
@@ -385,10 +462,16 @@ async def complete(
     """
     client = client or get_client(config)
     text, usage, stop_reason = await _adapter(config).complete_once(
-        client, config, messages, system_prompt=system_prompt, max_output_tokens=max_output_tokens
+        client,
+        config,
+        messages,
+        system_prompt=system_prompt,
+        max_output_tokens=max_output_tokens,
     )
-    log.debug(f"Completion from {config.model_id}: {len(text)} chars, stop={stop_reason}, "
-              f"input={usage.input_tokens}, output={usage.output_tokens} tokens")
+    log.debug(
+        f"Completion from {config.model_id}: {len(text)} chars, stop={stop_reason}, "
+        f"input={usage.input_tokens}, output={usage.output_tokens} tokens"
+    )
     if require_complete and stop_reason in (STOP_MAX_TOKENS, STOP_REFUSAL):
         raise IncompleteAnswer(stop_reason)
     return text, usage

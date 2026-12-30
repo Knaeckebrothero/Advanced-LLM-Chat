@@ -1,6 +1,7 @@
 """
 API documentation endpoints (OpenAPI, Swagger UI).
 """
+
 import logging
 from fastapi import Request, Response, status
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -57,8 +58,7 @@ def create_docs_routes(app):
         root_path = req.scope.get("root_path", "").rstrip("/")
         openapi_url = root_path + app.openapi_url
         return get_swagger_ui_html(
-            openapi_url=openapi_url,
-            title=app.title + " - Swagger UI"
+            openapi_url=openapi_url, title=app.title + " - Swagger UI"
         )
 
     @app.options("/{rest_of_path:path}")

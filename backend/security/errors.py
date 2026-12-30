@@ -5,6 +5,7 @@ The log always has the whole error. A client gets it only where it helps and can
 hurt: the text of a provider's or a database's error can name internal addresses,
 parts of keys, or the statement that failed.
 """
+
 from typing import Optional
 
 

@@ -13,6 +13,7 @@ answers from items (reasoning_item(), message_item(), function_call_item()).
     with server:
         ...  # AsyncOpenAI(base_url=server.base_url, api_key="test")
 """
+
 import json
 import threading
 import time
@@ -30,9 +31,15 @@ class HTTPError:
         self.payload = payload
 
 
-def chunk(content: Optional[str] = None, *, reasoning_content: Optional[str] = None,
-          reasoning: Optional[str] = None, tool_calls: Optional[list] = None,
-          finish_reason: Optional[str] = None, model: str = "fake-model") -> dict:
+def chunk(
+    content: Optional[str] = None,
+    *,
+    reasoning_content: Optional[str] = None,
+    reasoning: Optional[str] = None,
+    tool_calls: Optional[list] = None,
+    finish_reason: Optional[str] = None,
+    model: str = "fake-model",
+) -> dict:
     """One chat.completion.chunk with a single choice."""
     delta: dict[str, Any] = {}
     if content is not None:
@@ -52,8 +59,13 @@ def chunk(content: Optional[str] = None, *, reasoning_content: Optional[str] = N
     }
 
 
-def tool_call_delta(index: int, *, id: Optional[str] = None, name: Optional[str] = None,
-                    arguments: Optional[str] = None) -> dict:
+def tool_call_delta(
+    index: int,
+    *,
+    id: Optional[str] = None,
+    name: Optional[str] = None,
+    arguments: Optional[str] = None,
+) -> dict:
     """A streamed tool-call fragment."""
     function: dict[str, Any] = {}
     if name is not None:
@@ -67,8 +79,13 @@ def tool_call_delta(index: int, *, id: Optional[str] = None, name: Optional[str]
     return delta
 
 
-def usage_chunk(prompt_tokens: int, completion_tokens: int, reasoning_tokens: Optional[int] = None,
-                cached_tokens: Optional[int] = None, cost: Optional[float] = None) -> dict:
+def usage_chunk(
+    prompt_tokens: int,
+    completion_tokens: int,
+    reasoning_tokens: Optional[int] = None,
+    cached_tokens: Optional[int] = None,
+    cost: Optional[float] = None,
+) -> dict:
     """The final usage-only chunk sent with stream_options.include_usage (cost: Cortecs' usage.cost)."""
     usage: dict[str, Any] = {
         "prompt_tokens": prompt_tokens,
@@ -81,20 +98,37 @@ def usage_chunk(prompt_tokens: int, completion_tokens: int, reasoning_tokens: Op
         usage["prompt_tokens_details"] = {"cached_tokens": cached_tokens}
     if cost is not None:
         usage["cost"] = cost
-    return {"id": "chatcmpl-fake", "object": "chat.completion.chunk", "created": int(time.time()),
-            "model": "fake-model", "choices": [], "usage": usage}
+    return {
+        "id": "chatcmpl-fake",
+        "object": "chat.completion.chunk",
+        "created": int(time.time()),
+        "model": "fake-model",
+        "choices": [],
+        "usage": usage,
+    }
 
 
-def completion(content: str, prompt_tokens: int = 10, completion_tokens: int = 5) -> dict:
+def completion(
+    content: str, prompt_tokens: int = 10, completion_tokens: int = 5
+) -> dict:
     """A non-streaming chat.completion."""
     return {
         "id": "chatcmpl-fake",
         "object": "chat.completion",
         "created": int(time.time()),
         "model": "fake-model",
-        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
-                  "total_tokens": prompt_tokens + completion_tokens},
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
     }
 
 
@@ -102,72 +136,167 @@ def completion(content: str, prompt_tokens: int = 10, completion_tokens: int = 5
 # Responses API
 # =========================================================================
 
-def reasoning_item(summary: str = "", encrypted: str = "enc-1", id: str = "rs_1") -> dict:
+
+def reasoning_item(
+    summary: str = "", encrypted: str = "enc-1", id: str = "rs_1"
+) -> dict:
     """A reasoning output item; summary "" = none (the model writes one only now and then)."""
-    return {"type": "reasoning", "id": id, "status": "completed", "content": [],
-            "summary": [{"type": "summary_text", "text": summary}] if summary else [],
-            "encrypted_content": encrypted}
+    return {
+        "type": "reasoning",
+        "id": id,
+        "status": "completed",
+        "content": [],
+        "summary": [{"type": "summary_text", "text": summary}] if summary else [],
+        "encrypted_content": encrypted,
+    }
 
 
-def message_item(text: str, phase: Optional[str] = "final_answer", id: str = "msg_1") -> dict:
-    item = {"type": "message", "id": id, "role": "assistant", "status": "completed",
-            "content": [{"type": "output_text", "text": text, "annotations": [], "logprobs": []}]}
+def message_item(
+    text: str, phase: Optional[str] = "final_answer", id: str = "msg_1"
+) -> dict:
+    item = {
+        "type": "message",
+        "id": id,
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+            {"type": "output_text", "text": text, "annotations": [], "logprobs": []}
+        ],
+    }
     if phase:
         item["phase"] = phase
     return item
 
 
-def function_call_item(call_id: str, name: str, arguments: str, id: str = "fc_1") -> dict:
-    return {"type": "function_call", "id": id, "call_id": call_id, "name": name, "arguments": arguments,
-            "status": "completed"}
+def function_call_item(
+    call_id: str, name: str, arguments: str, id: str = "fc_1"
+) -> dict:
+    return {
+        "type": "function_call",
+        "id": id,
+        "call_id": call_id,
+        "name": name,
+        "arguments": arguments,
+        "status": "completed",
+    }
 
 
-def _responses_usage(input_tokens: int, output_tokens: int, reasoning_tokens: int, cached_tokens: int) -> dict:
-    return {"input_tokens": input_tokens,
-            "input_tokens_details": {"cached_tokens": cached_tokens, "cache_write_tokens": 0},
-            "output_tokens": output_tokens, "output_tokens_details": {"reasoning_tokens": reasoning_tokens},
-            "total_tokens": input_tokens + output_tokens}
+def _responses_usage(
+    input_tokens: int, output_tokens: int, reasoning_tokens: int, cached_tokens: int
+) -> dict:
+    return {
+        "input_tokens": input_tokens,
+        "input_tokens_details": {
+            "cached_tokens": cached_tokens,
+            "cache_write_tokens": 0,
+        },
+        "output_tokens": output_tokens,
+        "output_tokens_details": {"reasoning_tokens": reasoning_tokens},
+        "total_tokens": input_tokens + output_tokens,
+    }
 
 
-def response_object(*items: dict, input_tokens: int = 10, output_tokens: int = 5, reasoning_tokens: int = 0,
-                    cached_tokens: int = 0, status: str = "completed", reason: Optional[str] = None) -> dict:
+def response_object(
+    *items: dict,
+    input_tokens: int = 10,
+    output_tokens: int = 5,
+    reasoning_tokens: int = 0,
+    cached_tokens: int = 0,
+    status: str = "completed",
+    reason: Optional[str] = None,
+) -> dict:
     """A (non-streaming) response with these output items."""
-    return {"id": "resp_fake", "object": "response", "created_at": int(time.time()), "model": "fake-model",
-            "status": status, "output": list(items),
-            "incomplete_details": {"reason": reason} if reason else None,
-            "usage": _responses_usage(input_tokens, output_tokens, reasoning_tokens, cached_tokens)}
+    return {
+        "id": "resp_fake",
+        "object": "response",
+        "created_at": int(time.time()),
+        "model": "fake-model",
+        "status": status,
+        "output": list(items),
+        "incomplete_details": {"reason": reason} if reason else None,
+        "usage": _responses_usage(
+            input_tokens, output_tokens, reasoning_tokens, cached_tokens
+        ),
+    }
 
 
-def responses_stream(*items: dict, status: str = "completed", reason: Optional[str] = None, **usage) -> list[dict]:
+def responses_stream(
+    *items: dict, status: str = "completed", reason: Optional[str] = None, **usage
+) -> list[dict]:
     """The stream events of a response with these output items, its text and summaries in two deltas each."""
-    events: list[dict] = [{"type": "response.created", "response": {"id": "resp_fake", "status": "in_progress"}}]
+    events: list[dict] = [
+        {
+            "type": "response.created",
+            "response": {"id": "resp_fake", "status": "in_progress"},
+        }
+    ]
 
     def halves(text: str) -> list[str]:
         middle = len(text) // 2
         return [part for part in (text[:middle], text[middle:]) if part]
 
     for index, item in enumerate(items):
-        events.append({"type": "response.output_item.added", "output_index": index,
-                       "item": {**item, "status": "in_progress"}})
+        events.append(
+            {
+                "type": "response.output_item.added",
+                "output_index": index,
+                "item": {**item, "status": "in_progress"},
+            }
+        )
         if item["type"] == "reasoning":
             for summary_index, part in enumerate(item["summary"]):
-                events.append({"type": "response.reasoning_summary_part.added", "item_id": item["id"],
-                               "output_index": index, "summary_index": summary_index,
-                               "part": {"type": "summary_text", "text": ""}})
-                events.extend({"type": "response.reasoning_summary_text.delta", "item_id": item["id"],
-                               "output_index": index, "summary_index": summary_index, "delta": half}
-                              for half in halves(part["text"]))
+                events.append(
+                    {
+                        "type": "response.reasoning_summary_part.added",
+                        "item_id": item["id"],
+                        "output_index": index,
+                        "summary_index": summary_index,
+                        "part": {"type": "summary_text", "text": ""},
+                    }
+                )
+                events.extend(
+                    {
+                        "type": "response.reasoning_summary_text.delta",
+                        "item_id": item["id"],
+                        "output_index": index,
+                        "summary_index": summary_index,
+                        "delta": half,
+                    }
+                    for half in halves(part["text"])
+                )
         elif item["type"] == "message":
             for part in item["content"]:
-                events.extend({"type": "response.output_text.delta", "item_id": item["id"], "output_index": index,
-                               "content_index": 0, "delta": half} for half in halves(part["text"]))
+                events.extend(
+                    {
+                        "type": "response.output_text.delta",
+                        "item_id": item["id"],
+                        "output_index": index,
+                        "content_index": 0,
+                        "delta": half,
+                    }
+                    for half in halves(part["text"])
+                )
         elif item["type"] == "function_call":
-            events.append({"type": "response.function_call_arguments.delta", "item_id": item["id"],
-                           "output_index": index, "delta": item["arguments"]})
-        events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+            events.append(
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": item["id"],
+                    "output_index": index,
+                    "delta": item["arguments"],
+                }
+            )
+        events.append(
+            {"type": "response.output_item.done", "output_index": index, "item": item}
+        )
     final = response_object(*items, status=status, reason=reason, **usage)
-    events.append({"type": "response.incomplete" if status == "incomplete" else "response.completed",
-                   "response": final})
+    events.append(
+        {
+            "type": "response.incomplete"
+            if status == "incomplete"
+            else "response.completed",
+            "response": final,
+        }
+    )
     for number, event in enumerate(events):
         event["sequence_number"] = number
     return events
@@ -189,19 +318,27 @@ class FakeOpenAIServer:
                 pass
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                body = json.loads(
+                    self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"
+                )
                 with server._lock:
                     server.requests.append(body)
                     server.paths.append(self.path)
-                    responder = server._responders.pop(0) if server._responders else None
+                    responder = (
+                        server._responders.pop(0) if server._responders else None
+                    )
                 if responder is None:
                     server.errors.append(f"Unexpected request #{len(server.requests)}")
-                    return self._send_json(500, {"error": {"message": "no scripted response left"}})
+                    return self._send_json(
+                        500, {"error": {"message": "no scripted response left"}}
+                    )
                 try:
                     result = responder(body)
                 except AssertionError as e:
                     server.errors.append(f"Request #{len(server.requests)}: {e}")
-                    return self._send_json(400, {"error": {"message": f"fake server assertion: {e}"}})
+                    return self._send_json(
+                        400, {"error": {"message": f"fake server assertion: {e}"}}
+                    )
                 if isinstance(result, HTTPError):
                     return self._send_json(result.status, result.payload)
                 if isinstance(result, dict):
