@@ -49,6 +49,7 @@ from backend.llm import (
     ModelConfig,
     ToolRegistry,
     Usage,
+    ask_in_chat,
     build_system_prompt,
     run_agent,
     skill_tools,
@@ -462,6 +463,58 @@ async def _answer_parts(
         toolset.notices,
         memory,
     )
+
+
+async def ask_after_message(
+    current_user: dict, conversation_id: str, message: dict, hide: bool, request: str
+) -> str:
+    """
+    Ask the conversation's model something after a message of it, as the user would: with the
+    system prompt, tools and history of the answer after that message, so that the provider's
+    cache has most of it. Nothing of it becomes a part of the conversation, and no tool is run.
+
+    :param message: The stored message the history ends with.
+    :raises Exception: Whatever keeps the model from answering.
+    """
+    config = _resolve_model(current_user, conversation_id)
+    # The history before a message that would come right after it
+    after = {**message, "id": message["id"] + 1}
+    (
+        tools,
+        history_builder,
+        system_prompt,
+        token_budget,
+        _,
+        memory,
+    ) = await _answer_context(
+        current_user, conversation_id, config, hide=hide, before_message=after
+    )
+    summary = history_builder.history_summary(conversation_id, after)
+    entries, _ = await history_builder.build_entries(
+        conversation_id,
+        include_attachments=True,
+        supports_vision=config.supports_vision,
+        summary=summary,
+        before_message=after,
+        scale_uploads=config.scale_uploads,
+    )
+    entries = memory_snapshot.with_notes(entries, memory, conversation_id, store=False)
+    max_images, read_file = (
+        image_limit(config),
+        reads_files(tools if config.supports_tools else None),
+    )
+    entries = limit_entry_images(entries, max_images, read_file)
+    history = history_builder.assemble(
+        conversation_id, entries, summary, token_budget, message_token_cap(config)
+    )
+    history = await resolve_images(limit_images(history, max_images, read_file))
+    text, _ = await ask_in_chat(
+        config,
+        [*history, {"role": "user", "content": request}],
+        system_prompt=system_prompt,
+        tools=tools,
+    )
+    return text
 
 
 async def _fold_into_summary(

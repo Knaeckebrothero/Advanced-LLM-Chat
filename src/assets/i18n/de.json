@@ -417,7 +417,7 @@
         "price": "{{input}} / {{output}} pro 1 Mio. Tokens",
         "priceCached": "{{input}} ({{cached}} aus dem Cache) / {{output}} pro 1 Mio. Tokens",
         "auxiliary": "Hilfsmodell",
-        "auxiliaryHint": "Wird für Chat-Titel und die Sprachaufbereitung verwendet",
+        "auxiliaryHint": "Schreibt die Titel der Chats und bereitet Nachrichten zum Vorlesen vor",
         "test": "Testen",
         "testOk": "Antwort nach {{ms}} ms",
         "testFailed": "Fehlgeschlagen",
@@ -446,7 +446,9 @@
         "notesHint": "Ergebnisse von Smoke-Tests, Eigenheiten",
         "deleteTitle": "{{name}} löschen?",
         "deleteMessage": "Chats, die dieses Modell nutzen, wechseln zum Standardmodell. Seine Antworten behalten seinen Namen.",
-        "groupEmpty": "Noch keine Modelle. Rufe sie beim Anbieter ab oder füge eines von Hand hinzu."
+        "groupEmpty": "Noch keine Modelle. Rufe sie beim Anbieter ab oder füge eines von Hand hinzu.",
+        "auxiliaryNone": "Standard des Servers",
+        "auxiliaryNoneHint": "Das Modell aus den Einstellungen des Servers, falls es eins gibt"
       },
       "personas": {
         "title": "Agenten",
@@ -1084,7 +1086,7 @@
       "sampleFailed": "Die Hörprobe konnte nicht abgespielt werden: {{error}}",
       "noActing": "{{name}} liest jede Figur mit ihrer eigenen Stimme, spielt aber kein Lachen, Seufzen oder Flüstern. ElevenLabs kann das.",
       "cast": "Figuren",
-      "castHint": "Schreib die Namen so, wie sie im Chat stehen.",
+      "castHint": "Schreib die Namen so, wie sie im Chat stehen. Wie jemand spricht, hilft beim Vorspielen.",
       "character": "Name",
       "addCharacter": "Figur hinzufügen",
       "removeCharacter": "Figur entfernen",
@@ -1093,7 +1095,9 @@
       "female": "Weibliche Stimmen",
       "male": "Männliche Stimmen",
       "stopSample": "Hörprobe anhalten",
-      "sampleLoading": "Hörprobe wird geladen"
+      "sampleLoading": "Hörprobe wird geladen",
+      "manner": "So spricht die Figur",
+      "mannerExample": "z. B. langsam und warm, neckisch"
     },
     "settings": {
       "title": "Vorlesen",
@@ -1103,7 +1107,10 @@
       "model": "Modell zum Vorlesen",
       "auxiliary": "Hilfsmodell",
       "auxiliaryHint": "Das Modell, das auch die Titel der Chats schreibt",
-      "modelHint": "Schreibt eine Nachricht um, bevor sie gesprochen wird."
+      "modelHint": "Es bekommt nur die Nachricht, die vorgelesen wird.",
+      "fixedModel": "Immer dasselbe",
+      "chatModel": "Modell des Chats",
+      "chatModelHint": "Es kennt den ganzen Chat und weiß deshalb, wie ein Satz gemeint ist. Kann es das nicht, übernimmt das Modell darunter."
     }
   }
 }

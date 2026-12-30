@@ -19,7 +19,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 
 from backend import config
 from backend.catalog.resolver import resolve_speech_model
@@ -224,16 +224,23 @@ class SpeechPlan:
     voice: str
     user: dict
     script: Optional[dict]  # What an earlier try left
+    ask_chat: Optional[Callable[[str], Awaitable[str]]]  # The chat's model, see plan()
 
 
 def plan(
-    message: dict, conversation_id: str, user: dict, again: bool = False
+    message: dict,
+    conversation_id: str,
+    user: dict,
+    again: bool = False,
+    ask_chat: Optional[Callable[[str], Awaitable[str]]] = None,
 ) -> dict | SpeechPlan:
     """
     What a tap on "read aloud" does: the state of the speech that is there or being made, or the
     plan for new speech.
 
     :param again: Make it new, with a new script.
+    :param ask_chat: Sends a request to the chat's model after the conversation up to the message,
+        for users who want that model to rewrite (user_settings.speech_chat_model).
     :raises SpeechError: 'unavailable' without a provider, 'empty' for a message without text,
         'too_long' over max_chars().
     """
@@ -260,6 +267,7 @@ def plan(
         chosen[1],
         user,
         (earlier or {}).get("script"),
+        ask_chat,
     )
 
 
@@ -343,17 +351,24 @@ async def _script(planned: SpeechPlan) -> dict:
     text, settings, user = planned.text, planned.settings, planned.user
     earlier = planned.script
     mode = "roleplay" if settings.get("mode") == "roleplay" else "single"
-    cast = [member["name"].strip() for member in settings.get("cast") or []]
+    cast = {
+        member["name"].strip(): " ".join((member.get("manner") or "").split()) or None
+        for member in settings.get("cast") or []
+        if member["name"].strip()
+    }
     own = None if user.get("is_guest") else db.get_user_settings(user["user_id"])
     rules = (own or {}).get(f"speech_prompt_{mode}")
     model = resolve_speech_model(user)
+    ask_chat = planned.ask_chat if (own or {}).get("speech_chat_model") else None
     basis = hashlib.sha256(
-        json.dumps([text, mode, cast, rules, model.id if model else None]).encode()
+        json.dumps(
+            [text, mode, cast, rules, model.id if model else None, ask_chat is not None]
+        ).encode()
     ).hexdigest()
     if earlier and earlier.get("basis") == basis:
         lines = [_line(line) for line in earlier["lines"]]
     else:
-        lines = await write_script(text, mode, model, rules, cast)
+        lines = await write_script(text, mode, model, rules, cast, ask_chat)
     return {
         "basis": basis,
         "mode": mode,

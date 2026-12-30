@@ -101,7 +101,6 @@ export class ModelDialogComponent {
       extraBody: [formatJson(m?.extraBody), jsonObjectValidator()],
       // '' is "like the provider" (sent as null): mat-select shows no option for a null value
       privacyTier: [m?.privacyTier ?? ''],
-      isAuxiliary: [m?.isAuxiliary ?? false],
       availableToGuests: [m?.availableToGuests ?? false],
       enabled: [m?.enabled ?? true],
       sortOrder: [m?.sortOrder ?? 0, [Validators.required]],
@@ -148,7 +147,7 @@ export class ModelDialogComponent {
       cachedInputPricePerMtok: numberOrNull(v.cachedInputPricePerMtok),
       extraBody: parseJsonObject(v.extraBody),
       privacyTier: v.privacyTier || null,
-      isAuxiliary: !!v.isAuxiliary,
+      isAuxiliary: this.model?.isAuxiliary ?? false,  // Picked above the list of models
       availableToGuests: !!v.availableToGuests,
       enabled: !!v.enabled,
       sortOrder: numberOrNull(v.sortOrder) ?? 0,

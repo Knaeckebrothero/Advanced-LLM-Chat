@@ -222,10 +222,24 @@ export class CatalogAdminStore {
   }
 
   /** Flip a switch in the list (enabled, guests) without opening the dialog. */
-  async updateModelFlags(model: IModelOut, changes: Pick<IModelUpdate, 'enabled' | 'availableToGuests'>): Promise<void> {
+  async updateModelFlags(model: IModelOut, changes: Pick<IModelUpdate, 'enabled' | 'availableToGuests' | 'isAuxiliary'>): Promise<void> {
     const updated = await this.api.updateModel(model.id, changes);
     this.models$.next(this.models.map(m => (m.id === model.id ? { ...m, ...updated } : m)));
     this.catalog.refresh();
+  }
+
+  /** The model of the background tasks, as the server picks it: the first enabled one that is marked. */
+  auxiliaryModel(models = this.models): IModelOut | null {
+    return models.filter(m => m.isAuxiliary && m.enabled).sort((a, b) => b.sortOrder - a.sortOrder)[0] ?? null;
+  }
+
+  /** Mark one model as the auxiliary model and no other; null: none, the server's settings decide. */
+  async setAuxiliaryModel(id: number | null): Promise<void> {
+    // The new one first, so there is one at any time
+    const marked = this.models.filter(m => m.isAuxiliary && m.id !== id);
+    const chosen = this.models.find(m => m.id === id);
+    if (chosen && !chosen.isAuxiliary) await this.updateModelFlags(chosen, { isAuxiliary: true });
+    for (const model of marked) await this.updateModelFlags(model, { isAuxiliary: false });
   }
 
   async deleteModel(id: number): Promise<void> {

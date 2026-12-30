@@ -7,9 +7,10 @@ import { MatSlideToggleChange, MatSlideToggleModule } from '@angular/material/sl
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { combineLatest, map, Observable } from 'rxjs';
-import { IModelOut, IModelTestResult, IProviderOut } from '../data/models/catalog.model';
+import { IModelOut, IModelTestResult, IProviderOut, IPublicModel } from '../data/models/catalog.model';
 import { PrivacyBadgeComponent } from '../components/catalog/privacy-badge.component';
 import { ModelCapabilitiesComponent } from '../components/catalog/model-capabilities.component';
+import { ModelSelectComponent } from '../components/catalog/model-select.component';
 import { CatalogAdminStore } from './catalog-admin.store';
 import { CatalogAdminDialogs } from './catalog-admin-dialogs';
 import { ModelDialogComponent, ModelDialogData } from './model-dialog.component';
@@ -48,7 +49,8 @@ interface TestState {
     MatTooltipModule,
     TranslateModule,
     PrivacyBadgeComponent,
-    ModelCapabilitiesComponent
+    ModelCapabilitiesComponent,
+    ModelSelectComponent
   ],
   template: `
     <div class="section-header">
@@ -69,6 +71,21 @@ interface TestState {
       <mat-icon aria-hidden="true">dns</mat-icon>
       <span>{{ 'catalog.admin.providers.serverHint' | translate }}</span>
     </p>
+
+    @if (auxiliary$ | async; as auxiliary) {
+      @if (auxiliary.models.length > 0) {
+        <div class="auxiliary-model">
+          <div>
+            <h3>{{ 'catalog.admin.fields.isAuxiliary' | translate }}</h3>
+            <p>{{ 'catalog.admin.models.auxiliaryHint' | translate }}</p>
+          </div>
+          <app-model-select variant="field" [models]="auxiliary.models" [selectedId]="auxiliary.selectedId"
+                            [automaticLabel]="'catalog.admin.models.auxiliaryNone' | translate"
+                            [automaticHint]="'catalog.admin.models.auxiliaryNoneHint' | translate"
+                            (selectedChange)="setAuxiliary($event)"></app-model-select>
+        </div>
+      }
+    }
 
     @if (groups$ | async; as groups) {
       @for (group of groups; track group.name) {
@@ -223,6 +240,8 @@ interface TestState {
 })
 export class ModelsTabComponent {
   groups$: Observable<ProviderModels[]>;
+  /** The models to pick the auxiliary model from, and the one that is it. */
+  auxiliary$: Observable<{ models: IPublicModel[]; selectedId: number | null }>;
   tests: Record<number, TestState | undefined> = {};
 
   constructor(
@@ -246,6 +265,21 @@ export class ModelsTabComponent {
         return groups.filter(g => g.models.length > 0 || g.provider !== null);
       })
     );
+    this.auxiliary$ = this.store.models$.pipe(
+      map(models => ({
+        models: models.filter(m => m.enabled).sort((a, b) => b.sortOrder - a.sortOrder)
+          .map(m => ({ ...m, privacyTier: m.effectivePrivacyTier })),
+        selectedId: this.store.auxiliaryModel(models)?.id ?? null
+      }))
+    );
+  }
+
+  async setAuxiliary(id: number | null): Promise<void> {
+    try {
+      await this.store.setAuxiliaryModel(id);
+    } catch (error) {
+      this.dialogs.notifyError(error);
+    }
   }
 
   formatCount(value: number): string {
