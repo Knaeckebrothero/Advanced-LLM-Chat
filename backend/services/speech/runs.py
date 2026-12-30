@@ -1,0 +1,368 @@
+"""
+Speech that is made on the server on its own (docs/read_aloud.md).
+
+A tap on "read aloud" starts a task of its own, not a part of the request: the app can be closed,
+and finds the finished speech when it comes back. One task runs per message, and a second tap
+joins it. The state is in message_speech (rewriting, speaking, ready, failed), the audio is a file
+in FILES_DIR. The tasks live in this process, so a row that says "speaking" without a task was
+interrupted, e.g. by a restart; its script is kept, and another try only makes the audio.
+
+Whoever changes or deletes a message calls forget(), which stops the task and deletes the audio.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+from backend import config
+from backend.catalog.resolver import resolve_speech_model
+from backend.database import db
+from backend.services import answer_runs
+from backend.services.speech import audio, providers
+from backend.services.speech.providers import Provider, SpeechError, VoiceLine
+from backend.services.speech.script import NARRATOR, Line, write_script
+
+log = logging.getLogger(__name__)
+
+RUNNING = ("rewriting", "speaking")
+
+
+@dataclass(eq=False)
+class SpeechRun:
+    """The making of one message's speech."""
+
+    message_id: int
+    conversation_id: str
+    task: Optional[asyncio.Task] = None
+    part: int = 0  # Parts that are spoken
+    parts: int = 0
+
+
+# The speech being made, by message
+_runs: dict[int, SpeechRun] = {}
+
+
+def audio_path(conversation_id: str, message_id: int) -> Path:
+    return Path(config.FILES_DIR) / f"speech_{conversation_id}_{message_id}.mp3"
+
+
+def message_text(message: dict) -> str:
+    """The text of a stored message; one with attachments is stored as JSON."""
+    content = message.get("content") or ""
+    if content.startswith("{"):
+        try:
+            parsed = json.loads(content)
+            if isinstance(parsed, dict) and isinstance(parsed.get("content"), str):
+                content = parsed["content"]
+        except ValueError:
+            pass
+    return content.strip()
+
+
+# =========================================================================
+# State
+# =========================================================================
+
+
+def _state(row: dict) -> Optional[dict]:
+    """A message_speech row as the app gets it; None if its audio is gone."""
+    message_id, status, error = row["message_id"], row["status"], row["error"]
+    run = _runs.get(message_id)
+    if status in RUNNING and run is None:
+        status, error = "failed", "interrupted"
+    if (
+        status == "ready"
+        and not audio_path(row["conversation_id"], message_id).is_file()
+    ):
+        return None
+    return {
+        "messageId": message_id,
+        "status": status,
+        "part": run.part if run else 0,
+        "parts": run.parts if run else 0,
+        "provider": row["provider"],
+        "duration": row["duration"],
+        "error": error if status == "failed" else None,
+        "madeAt": int(row["updated_at"].timestamp() * 1000),
+    }
+
+
+def state(message_id: int) -> Optional[dict]:
+    row = db.get_message_speech(message_id)
+    return _state(row) if row else None
+
+
+def conversation_states(conversation_id: str) -> list[dict]:
+    """The speech of all messages of a conversation that have one."""
+    states = [_state(row) for row in db.get_conversation_speech(conversation_id)]
+    return [entry for entry in states if entry]
+
+
+# =========================================================================
+# Voices
+# =========================================================================
+
+
+def _speech_settings(conversation_id: str) -> dict:
+    """How the conversation's agent is read aloud (personas.speech); {} without an agent."""
+    conversation = db.get_conversation_by_id(conversation_id)
+    persona_id = (conversation or {}).get("persona_id")
+    persona = db.get_persona_by_id(persona_id) if persona_id is not None else None
+    return (persona or {}).get("speech") or {}
+
+
+def _cast_voice(name: str, cast: dict[str, str]) -> Optional[str]:
+    """The voice of a speaker: by the whole name, else by a first name that only one of the cast has."""
+    if name.casefold() in cast:
+        return cast[name.casefold()]
+    first = name.casefold().split()[0] if name.split() else ""
+    alike = {voice for known, voice in cast.items() if known.split()[0] == first}
+    return alike.pop() if len(alike) == 1 else None
+
+
+async def give_voices(
+    lines: list[Line], settings: dict, provider: Provider, voice: str
+) -> list[VoiceLine]:
+    """
+    Every line with the voice that says it. In roleplay mode the agent's voice is the narrator's;
+    a character outside the cast gets a voice picked from its name, so it keeps it in every message.
+    """
+    if settings.get("mode") != "roleplay":
+        return [VoiceLine(voice, line.text) for line in lines]
+    # Voices belong to a provider: if the agent's isn't set up any more, its voices don't count
+    own = provider.id == settings.get("provider")
+    cast = {
+        member["name"].strip().casefold(): member["voice"]
+        for member in settings.get("cast") or []
+        if own and member.get("voice") and member["name"].strip()
+    }
+    others = (settings.get("otherVoices") or {}) if own else {}
+    kinds = {line.speaker.casefold(): line.kind for line in lines if line.kind}
+    taken = {voice, *cast.values()}
+    chosen = {NARRATOR.casefold(): voice}
+    for line in lines:
+        name = line.speaker.casefold()
+        if name in chosen:
+            continue
+        found = _cast_voice(line.speaker, cast)
+        if found is None:
+            kind = kinds.get(name)
+            pool = (
+                others.get(kind)
+                if kind
+                else (others.get("female") or []) + (others.get("male") or [])
+            )
+            found = providers.pick(
+                line.speaker, pool or [], taken
+            ) or await provider.voice_for_stranger(line.speaker, kind, taken)
+        chosen[name] = found
+    return [VoiceLine(chosen[line.speaker.casefold()], line.text) for line in lines]
+
+
+# =========================================================================
+# Making it
+# =========================================================================
+
+
+def max_chars(user: dict) -> int:
+    """How long a message may be for the user to have it read aloud."""
+    if user.get("is_guest"):
+        return min(config.GUEST_MAX_SPEECH_CHARS, config.SPEECH_MAX_CHARS)
+    return config.SPEECH_MAX_CHARS
+
+
+@dataclass
+class SpeechPlan:
+    """New speech to make, checked: everything start() needs."""
+
+    message_id: int
+    conversation_id: str
+    text: str
+    settings: dict
+    provider: Provider
+    voice: str
+    user: dict
+    script: Optional[dict]  # What an earlier try left
+
+
+def plan(
+    message: dict, conversation_id: str, user: dict, again: bool = False
+) -> dict | SpeechPlan:
+    """
+    What a tap on "read aloud" does: the state of the speech that is there or being made, or the
+    plan for new speech.
+
+    :param again: Make it new, with a new script.
+    :raises SpeechError: 'unavailable' without a provider, 'empty' for a message without text,
+        'too_long' over max_chars().
+    """
+    if not again:
+        there = state(message["id"])
+        if there and there["status"] != "failed":
+            return there
+    text = message_text(message)
+    if not text:
+        raise SpeechError("empty")
+    if len(text) > max_chars(user):
+        raise SpeechError("too_long")
+    settings = _speech_settings(conversation_id)
+    chosen = providers.choose(settings.get("provider"), settings.get("voice"))
+    if chosen is None:
+        raise SpeechError("unavailable")
+    earlier = None if again else db.get_message_speech(message["id"])
+    return SpeechPlan(
+        message["id"],
+        conversation_id,
+        text,
+        settings,
+        chosen[0],
+        chosen[1],
+        user,
+        (earlier or {}).get("script"),
+    )
+
+
+def start(planned: SpeechPlan) -> dict:
+    """Start making the speech, in place of an earlier one; its state."""
+    message_id, conversation_id = planned.message_id, planned.conversation_id
+    forget(conversation_id, message_id)
+    db.save_message_speech(
+        message_id,
+        conversation_id,
+        "rewriting",
+        planned.provider.id,
+        script=planned.script,
+    )
+    run = SpeechRun(message_id, conversation_id)
+    _runs[message_id] = run
+    run.task = asyncio.create_task(_make(run, planned), name=f"speech-{message_id}")
+    answer_runs.wait_at_shutdown(run.task)
+    return state(message_id)
+
+
+async def _make(run: SpeechRun, planned: SpeechPlan) -> None:
+    """The task: rewrite, speak, store. A run that was forgotten meanwhile stores nothing."""
+
+    def store(status: str, **values) -> bool:
+        if _runs.get(run.message_id) is not run:
+            return False
+        return db.update_message_speech(run.message_id, status=status, **values)
+
+    provider = planned.provider
+    try:
+        lines = await _script(planned, store)
+        if not lines:
+            raise SpeechError("empty")
+        spoken = await give_voices(lines, planned.settings, provider, planned.voice)
+
+        def progress(done: int, parts: int) -> None:
+            run.part, run.parts = done, parts
+
+        made = await provider.speak(spoken, progress)
+        path = audio_path(run.conversation_id, run.message_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = path.with_suffix(".new")
+        new.write_bytes(made)
+        try:
+            seconds = await audio.duration(new)
+            # No await from here on: a message that is changed or deleted now is seen by forget()
+            if store("ready", duration=seconds, error=None):
+                os.replace(new, path)
+                log.info(
+                    f"Speech of message {run.message_id}: {len(planned.text)} characters, "
+                    f"{seconds} s, {provider.id}"
+                )
+        finally:
+            new.unlink(missing_ok=True)
+    except asyncio.CancelledError:
+        store("failed", error="interrupted")  # The server shuts down
+        raise
+    except SpeechError as e:
+        log.warning(f"Speech of message {run.message_id} failed ({e.code}): {e}")
+        store("failed", error=e.code)
+    except Exception as e:
+        log.error(f"Speech of message {run.message_id} failed: {e}", exc_info=True)
+        store("failed", error="failed")
+    finally:
+        if _runs.get(run.message_id) is run:
+            del _runs[run.message_id]
+
+
+async def _script(planned: SpeechPlan, store: Callable[..., bool]) -> list[Line]:
+    """The lines to read: the ones of an earlier try, if nothing they came from has changed."""
+    text, settings, user = planned.text, planned.settings, planned.user
+    earlier = planned.script
+    mode = "roleplay" if settings.get("mode") == "roleplay" else "single"
+    cast = [member["name"].strip() for member in settings.get("cast") or []]
+    own = None if user.get("is_guest") else db.get_user_settings(user["user_id"])
+    rules = (own or {}).get(f"speech_prompt_{mode}")
+    model = resolve_speech_model(user)
+    basis = hashlib.sha256(
+        json.dumps([text, mode, cast, rules, model.id if model else None]).encode()
+    ).hexdigest()
+    if earlier and earlier.get("basis") == basis:
+        lines = [Line(**line) for line in earlier["lines"]]
+    else:
+        lines = await write_script(text, mode, model, rules, cast)
+    store(
+        "speaking",
+        script={"basis": basis, "lines": [line.to_json() for line in lines]},
+    )
+    return lines
+
+
+# =========================================================================
+# Forgetting it
+# =========================================================================
+
+
+def _delete_files(conversation_id: str, gone: Callable[[int], bool]) -> None:
+    """
+    Delete the audio of those messages of a conversation, with what the version before
+    message_speech kept (tts_<conversation>_<message>.mp3 and its texts).
+    """
+    folder = Path(config.FILES_DIR)
+    if not folder.is_dir():
+        return
+    for prefix in (f"speech_{conversation_id}_", f"tts_{conversation_id}_"):
+        for path in folder.iterdir():
+            if not path.name.startswith(prefix):
+                continue
+            number = re.match(r"-?\d+", path.name[len(prefix) :])
+            if number is None or not gone(int(number[0])):
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                log.error(f"Could not delete the speech {path.name}: {e}")
+
+
+def forget(
+    conversation_id: str, message_id: Optional[int] = None, following: bool = False
+) -> None:
+    """
+    Stop and delete the speech of a message whose text changed or that is gone, with `following`
+    also of all later ones; without a message, of the whole conversation. Never awaits, so it also
+    works while a stopped answer is stored.
+    """
+
+    def gone(number: int) -> bool:
+        return (
+            message_id is None
+            or number == message_id
+            or (following and number > message_id)
+        )
+
+    for run in list(_runs.values()):
+        if run.conversation_id == conversation_id and gone(run.message_id):
+            del _runs[run.message_id]
+            if run.task is not None:
+                run.task.cancel()
+    db.delete_message_speech(conversation_id, message_id, following)
+    _delete_files(conversation_id, gone)

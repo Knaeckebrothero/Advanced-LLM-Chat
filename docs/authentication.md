@@ -63,7 +63,7 @@ A guest has no account, so what guests use is counted per client address. Every 
 |---|---|---|
 | `GUEST_MAX_ANSWERS` | 5 | Answers of a model, on every endpoint that asks one, and summaries |
 | `GUEST_MAX_TITLES` | 10 | Conversation titles a model writes |
-| `GUEST_MAX_SPEECH` | 10 | Messages read aloud (speech that is already cached is free) |
+| `GUEST_MAX_SPEECH` | 10 | Messages read aloud (hearing speech that is already made is free), of at most `GUEST_MAX_SPEECH_CHARS` (5000) characters |
 | `GUEST_MAX_UPLOADS` | 10 | Uploaded files |
 | `GUEST_MAX_WRITES` | 200 | Conversations and messages stored or changed (a rename counts too) |
 | `GUEST_MAX_LOGINS` | 30 | Guest sessions started |

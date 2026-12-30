@@ -23,6 +23,7 @@ from backend.models.conversation import (
 from backend.models.conversation_file import ConversationFile
 from backend.models.message import ConversationSummary, MessageResponse
 from backend.services import answer_runs, conversation_file, side_chats
+from backend.services.speech import runs as speech_runs
 from backend.catalog.service import (
     CatalogError,
     check_model_choice,
@@ -751,6 +752,7 @@ async def delete_conversation(
         for side_chat in db.get_side_chats(conversation_id):
             if sideChats == "delete":
                 await answer_runs.stop_conversation(side_chat["id"])
+                speech_runs.forget(side_chat["id"])
                 db.delete_conversation(side_chat["id"], user_id)
             else:
                 await asyncio.to_thread(side_chats.promote, side_chat["id"], user_id)
@@ -759,6 +761,7 @@ async def delete_conversation(
                 f"{'deleted' if sideChats == 'delete' else 'kept as a conversation'}"
             )
         await answer_runs.stop_conversation(conversation_id)
+        speech_runs.forget(conversation_id)
 
     # Delete conversation (messages are cascade-deleted via ON DELETE CASCADE)
     deleted = db.delete_conversation(conversation_id, user_id)

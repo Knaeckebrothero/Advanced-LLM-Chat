@@ -69,7 +69,6 @@ from backend.catalog.resolver import (
     persona_skills,
     persona_tool_groups,
     persona_vault,
-    resolve_auxiliary_model,
     resolve_model,
 )
 from backend.services import answer_runs
@@ -111,15 +110,7 @@ from backend.services.conversation_summary import (
     summarize,
 )
 from backend.models.attachments import AttachmentType
-from backend.services.tts_handler import (
-    delete_message_tts_cache,
-    generate_speech,
-    get_tts_audio_path,
-    get_cached_tts_audio,
-    get_cached_preprocessed_text,
-    cache_preprocessed_text,
-)
-from backend.services.tts_preprocessor import preprocess_for_tts
+from backend.services.speech import runs as speech_runs
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/message", tags=["Message"])
@@ -964,9 +955,11 @@ async def patch_message(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Version conflict during update",
             )
-        delete_message_tts_cache(
-            request_body.id, request_body.conversationId
-        )  # Speech of the old text
+        speech_runs.forget(  # Speech of the old text, and of the messages deleted after it
+            request_body.conversationId,
+            request_body.id,
+            following=request_body.deleteFollowing,
+        )
 
         # Parse content based on type
         message_type = updated_message.get("type") or "text"
@@ -1061,7 +1054,7 @@ async def delete_message(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
             )
 
-        delete_message_tts_cache(message_id, conversation_id)
+        speech_runs.forget(conversation_id, message_id)
         crud_logger.info(f"Message deleted successfully - Message ID: {message_id}")
         return None
 
@@ -1255,7 +1248,7 @@ def _alternative_response(row: Optional[dict], what: str) -> dict:
     """The answer as stored after a switch or delete of a version, as the sync sends it."""
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=what)
-    delete_message_tts_cache(row["id"], row["conversationId"])
+    speech_runs.forget(row["conversationId"], row["id"])
     format_messages_for_client([row])
     return row
 
@@ -1845,7 +1838,7 @@ async def stream_generate(
                 row = db.store_answer_version(
                     message_id, request_body.conversationId, **fields
                 )
-                delete_message_tts_cache(message_id, request_body.conversationId)
+                speech_runs.forget(request_body.conversationId, message_id)
             if row is None:  # Not regenerated, or the answer was deleted meanwhile
                 row = db.create_agent_message(
                     message_id=message_id,
@@ -2530,155 +2523,3 @@ async def set_system_prompt(
     return _shown_system_prompt(
         await _answer_parts(current_user, conversation_id, config, hide=hide), hide
     )
-
-
-@router.post(
-    "/tts/{conversation_id}/{message_id}",
-    responses={
-        status.HTTP_200_OK: {
-            "content": {"audio/mpeg": {}},
-            "description": "TTS audio file",
-        },
-        status.HTTP_400_BAD_REQUEST: {
-            "model": ErrorResponse,
-            "description": "Message has no text content",
-        },
-        status.HTTP_403_FORBIDDEN: {
-            "model": ErrorResponse,
-            "description": "Access denied",
-        },
-        status.HTTP_404_NOT_FOUND: {
-            "model": ErrorResponse,
-            "description": "Message not found",
-        },
-        status.HTTP_500_INTERNAL_SERVER_ERROR: {
-            "model": ErrorResponse,
-            "description": "TTS generation failed",
-        },
-    },
-)
-async def generate_tts(
-    conversation_id: str,
-    message_id: int,
-    request: Request,
-    language: str = "en",
-    current_user: dict = Depends(get_current_user),
-):
-    """
-    Generate text-to-speech audio for a message.
-
-    Returns cached audio if available, otherwise generates new audio.
-    The audio is saved for future requests.
-
-    Args:
-        conversation_id: The conversation UUID.
-        message_id: The message ID.
-        language: Language code for voice selection ('en' or 'de').
-
-    Returns:
-        MP3 audio file.
-    """
-    crud_logger.info(
-        f"TTS requested - User: {current_user['user_id']}, Message: {message_id}, Language: {language}"
-    )
-
-    try:
-        # Verify ownership
-        if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this conversation",
-            )
-
-        # Check for cached audio first
-        cached_audio = get_cached_tts_audio(message_id, conversation_id)
-        if cached_audio:
-            crud_logger.info(f"Returning cached TTS audio for message {message_id}")
-            return Response(
-                content=cached_audio,
-                media_type="audio/mpeg",
-                headers={"X-TTS-Cached": "true"},
-            )
-
-        # Get message content from database
-        db_message = db.get_message_by_id(message_id, conversation_id)
-        if not db_message:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
-            )
-
-        # Extract text content from unified 'content' column
-        # Both text and agent messages now store response in 'content'
-        text_content = ""
-        raw_content = db_message.get("content", "")
-
-        # Text messages may have JSON with attachments, need to parse
-        try:
-            if raw_content.startswith("{"):
-                content_obj = json.loads(raw_content)
-                text_content = content_obj.get("content", raw_content)
-            else:
-                text_content = raw_content
-        except (json.JSONDecodeError, AttributeError):
-            text_content = raw_content
-
-        if not text_content or not text_content.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Message has no text content",
-            )
-
-        # New speech costs a model call or two; cached speech (above) is free
-        count_guest_request(request, current_user, "speech")
-
-        # Preprocess text for TTS (converts markdown, tables, code to speakable prose)
-        final_text = text_content
-
-        # Check for cached preprocessed text first
-        preprocessed = get_cached_preprocessed_text(message_id, conversation_id)
-        if preprocessed:
-            crud_logger.info(f"Using cached preprocessed text for message {message_id}")
-            final_text = preprocessed
-        else:
-            # Try to generate preprocessed text
-            preprocessed = await preprocess_for_tts(
-                text_content, config=resolve_auxiliary_model()
-            )
-            if preprocessed:
-                final_text = preprocessed
-                cache_preprocessed_text(message_id, conversation_id, preprocessed)
-                crud_logger.info(
-                    f"Generated and cached preprocessed text for message {message_id}"
-                )
-            else:
-                crud_logger.debug(
-                    f"Using original text for message {message_id} (preprocessing skipped or failed)"
-                )
-
-        # Generate TTS audio and save to cache
-        audio_path = get_tts_audio_path(message_id, conversation_id)
-        audio_bytes = await generate_speech(final_text, language, audio_path)
-
-        if not audio_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="TTS generation failed",
-            )
-
-        crud_logger.info(
-            f"Generated TTS audio for message {message_id}: {len(audio_bytes)} bytes"
-        )
-        return Response(
-            content=audio_bytes,
-            media_type="audio/mpeg",
-            headers={"X-TTS-Cached": "false"},
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        crud_logger.error(f"Error generating TTS: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="TTS generation failed",
-        )

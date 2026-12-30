@@ -7,7 +7,7 @@ python-multipart>=0.0.6
 httpx>=0.25.2
 
 # LLM Providers (backend/llm: agent loop on the official SDKs)
-openai>=2.14.0
+openai[realtime]>=2.14.0
 anthropic>=2.0.0
 
 # Security

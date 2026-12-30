@@ -22,6 +22,8 @@ import { AuthService } from '../auth/auth.service';
 import { Conversation } from '../data/objects/conversation';
 import { IConversationFile } from '../data/models/api.model';
 import { describeHttpError } from '../catalog-admin/catalog-admin.utils';
+import { ISpeechPrompts, SpeechMode } from '../data/models/speech.model';
+import { ApiService } from '../services/api.service';
 import { FamilyModeService } from '../services/family-mode.service';
 import { ConversationFilesDialogService } from '../components/conversation-files/conversation-files-dialog.service';
 
@@ -72,6 +74,13 @@ export class SettingsComponent {
   readonly canImport: boolean;
   // Only signed-in users have a memory (the knowledge base)
   readonly hasMemory: boolean;
+  // Read aloud (docs/read_aloud.md): the default prompts, and the one that is shown
+  speechPrompts: ISpeechPrompts | null = null;
+  speechMode: SpeechMode = 'single';
+  readonly speechModes: { value: SpeechMode; icon: string; label: string }[] = [
+    { value: 'single', icon: 'record_voice_over', label: 'speech.modes.single' },
+    { value: 'roleplay', icon: 'theater_comedy', label: 'speech.modes.roleplay' },
+  ];
   importing = false;
   importedCount = 0;
   importErrors: string[] = [];
@@ -85,10 +94,15 @@ export class SettingsComponent {
     private chatState: ChatStateService,
     authService: AuthService,
     readonly familyMode: FamilyModeService,
-    private filesDialog: ConversationFilesDialogService
+    private filesDialog: ConversationFilesDialogService,
+    api: ApiService
   ) {
     this.canImport = !authService.isGuest;
     this.hasMemory = !authService.isGuest;
+    if (!authService.isGuest) {
+      // Not reachable: the section stays away
+      api.getSpeechPrompts().then(prompts => this.speechPrompts = prompts, () => undefined);
+    }
     this.customImageUrl$ = this.backgroundService.customImageUrl$;
     this.settings$ = this.settingsState.settings$;
     this.models$ = this.catalogService.models$;
@@ -124,6 +138,30 @@ export class SettingsComponent {
   /** The model of the memory review; null = the conversation's model. */
   updateMemoryModel(memoryModelId: number | null): void {
     this.settingsState.updateSettings({ memoryModelId });
+  }
+
+  /** The model that rewrites a message before it is read aloud; null = the auxiliary model. */
+  updateSpeechModel(speechModelId: number | null): void {
+    this.settingsState.updateSettings({ speechModelId });
+  }
+
+  /** A speech model that is gone from the catalog counts as the auxiliary model. */
+  selectedSpeechModel(settings: AppSettings, models: IPublicModel[]): number | null {
+    const id = settings.speechModelId ?? null;
+    return models.some(m => m.id === id) ? id : null;
+  }
+
+  /** The user's own rules for the mode that is shown; null: the default ones. */
+  ownSpeechPrompt(settings: AppSettings): string | null {
+    return (this.speechMode === 'single' ? settings.speechPromptSingle : settings.speechPromptRoleplay) ?? null;
+  }
+
+  /** Save the rules; an empty text, and the default one, follow the server's default. */
+  updateSpeechPrompt(text: string | null): void {
+    const rules = text?.trim() || null;
+    const own = rules === this.speechPrompts?.[this.speechMode].rules.trim() ? null : rules;
+    this.settingsState.updateSettings(
+      this.speechMode === 'single' ? { speechPromptSingle: own } : { speechPromptRoleplay: own });
   }
 
   /** The models that can review conversations for the memory: it needs tools. */

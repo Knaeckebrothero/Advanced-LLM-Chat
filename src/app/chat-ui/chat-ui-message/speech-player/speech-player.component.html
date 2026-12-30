@@ -1,0 +1,58 @@
+<div class="speech">
+  @if (running) {
+    <div class="speech-row" role="status">
+      <mat-spinner diameter="20"></mat-spinner>
+      <div class="speech-text">
+        @if (speech!.status === 'rewriting') {
+          <span>{{ 'speech.rewriting' | translate }}</span>
+        } @else if (speech!.parts > 1) {
+          <span>{{ 'speech.speakingPart' | translate: { part: part, parts: speech!.parts } }}</span>
+        } @else {
+          <span>{{ 'speech.speaking' | translate }}</span>
+        }
+        <span class="speech-hint">{{ 'speech.canClose' | translate }}</span>
+      </div>
+      <button mat-icon-button type="button" class="speech-button" (click)="stop()"
+        [title]="'speech.stop' | translate" [attr.aria-label]="'speech.stop' | translate">
+        <mat-icon>stop</mat-icon>
+      </button>
+    </div>
+  } @else if (failure || loadError) {
+    <div class="speech-row speech-row--error" role="alert">
+      <mat-icon aria-hidden="true">error_outline</mat-icon>
+      <span class="speech-text">{{ 'speech.errors.' + (failure || 'load') | translate }}</span>
+      <button mat-icon-button type="button" class="speech-button" (click)="retry()"
+        [title]="'speech.retry' | translate" [attr.aria-label]="'speech.retry' | translate">
+        <mat-icon>refresh</mat-icon>
+      </button>
+      <button mat-icon-button type="button" class="speech-button" (click)="close()"
+        [title]="'speech.close' | translate" [attr.aria-label]="'speech.close' | translate">
+        <mat-icon>close</mat-icon>
+      </button>
+    </div>
+  } @else {
+    <div class="speech-row">
+      <button mat-icon-button type="button" class="speech-play" (click)="togglePlayback()" [disabled]="!audioUrl"
+        [attr.aria-label]="(playing ? 'speech.pause' : 'speech.play') | translate">
+        <mat-icon>{{ playing ? 'pause' : 'play_arrow' }}</mat-icon>
+      </button>
+      <input type="range" class="speech-seek" min="0" [max]="duration || 1" step="0.1" [value]="currentTime"
+        [disabled]="!audioUrl" (input)="seek($event)" [attr.aria-label]="'speech.position' | translate"
+        [attr.aria-valuetext]="time(currentTime)">
+      <span class="speech-time">{{ time(currentTime) }} / {{ time(duration) }}</span>
+      <button mat-icon-button type="button" class="speech-button" (click)="again()"
+        [title]="'speech.again' | translate" [attr.aria-label]="'speech.again' | translate">
+        <mat-icon>refresh</mat-icon>
+      </button>
+      <button mat-icon-button type="button" class="speech-button" (click)="close()"
+        [title]="'speech.close' | translate" [attr.aria-label]="'speech.close' | translate">
+        <mat-icon>close</mat-icon>
+      </button>
+      @if (audioUrl) {
+        <audio #audio [src]="audioUrl" (play)="onPlay($event)" (pause)="playing = false"
+          (ended)="playing = false; currentTime = 0" (timeupdate)="onTimeUpdate($event)"
+          (loadedmetadata)="onMetadata($event)" (error)="loadError = true"></audio>
+      }
+    </div>
+  }
+</div>

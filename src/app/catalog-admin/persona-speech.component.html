@@ -1,0 +1,118 @@
+<!-- Material shows nothing for null, so "default" and "automatic" are '' in the selects -->
+<h3 class="form-section" id="persona-speech-label">{{ 'speech.agent.section' | translate }}</h3>
+<mat-radio-group class="tool-mode" aria-labelledby="persona-speech-label" [value]="mode" (change)="setMode($event.value)">
+  <mat-radio-button value="single">{{ 'speech.modes.single' | translate }}</mat-radio-button>
+  <mat-radio-button value="roleplay">{{ 'speech.modes.roleplay' | translate }}</mat-radio-button>
+</mat-radio-group>
+<p class="empty-hint">{{ 'speech.agent.' + mode + 'Hint' | translate }}</p>
+
+@if (loadError) {
+  <p class="empty-hint">{{ 'speech.agent.loadFailed' | translate: { error: loadError } }}</p>
+} @else if (voices && voices.providers.length === 0) {
+  <p class="empty-hint">{{ 'speech.agent.noProviders' | translate }}</p>
+}
+
+<div class="form-row">
+  <mat-form-field appearance="outline">
+    <mat-label>{{ 'speech.agent.provider' | translate }}</mat-label>
+    <mat-select [value]="provider ?? ''" (selectionChange)="setProvider($event.value || null)">
+      <mat-option value="">
+        {{ 'speech.agent.serverDefault' | translate }}@if (serverDefault) { ({{ serverDefault }})}
+      </mat-option>
+      @for (option of providers; track option.id) {
+        <mat-option [value]="option.id">
+          {{ option.name }}@if (option.missing) { ({{ 'speech.agent.notSetUp' | translate }})}
+        </mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+
+  @if (provider) {
+    <div class="voice-field">
+      <mat-form-field appearance="outline">
+        <mat-label>{{ (mode === 'roleplay' ? 'speech.agent.narrator' : 'speech.agent.voice') | translate }}</mat-label>
+        <mat-select [value]="voice ?? ''" (selectionChange)="setVoice($event.value || null)">
+          <mat-select-trigger>{{ voiceName(voice) }}</mat-select-trigger>
+          <mat-option value="">{{ voiceName(null) }}</mat-option>
+          @for (option of options([voice]); track option.id) {
+            <mat-option [value]="option.id">
+              {{ option.name }} <span class="voice-description">{{ option.description }}</span>
+            </mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+      <button mat-icon-button type="button" (click)="playSample(voice)" [disabled]="!current"
+              [attr.aria-label]="'speech.agent.sample' | translate" [title]="'speech.agent.sample' | translate">
+        <mat-icon>{{ isSampling(voice) ? 'stop' : 'volume_up' }}</mat-icon>
+      </button>
+    </div>
+  }
+</div>
+@if (sampleError) {
+  <p class="empty-hint" role="alert">{{ 'speech.agent.sampleFailed' | translate: { error: sampleError } }}</p>
+}
+
+@if (mode === 'roleplay') {
+  @if (current && !current.acts) {
+    <p class="empty-hint">{{ 'speech.agent.noActing' | translate: { name: current.name } }}</p>
+  }
+  <h4 class="voice-heading">{{ 'speech.agent.cast' | translate }}</h4>
+  <p class="empty-hint">{{ 'speech.agent.castHint' | translate }}</p>
+  @for (member of cast; track member; let i = $index) {
+    <div class="cast-row" [class.cast-row--named]="!provider">
+      <mat-form-field appearance="outline">
+        <mat-label>{{ 'speech.agent.character' | translate }}</mat-label>
+        <input matInput maxlength="60" [value]="member.name" (input)="setCharacter(i, { name: $any($event.target).value })">
+      </mat-form-field>
+      @if (provider) {
+        <mat-form-field appearance="outline">
+          <mat-label>{{ 'speech.agent.voice' | translate }}</mat-label>
+          <mat-select [value]="member.voice ?? ''" (selectionChange)="setCharacter(i, { voice: $event.value || null })">
+            <mat-select-trigger>{{ member.voice ? voiceName(member.voice) : ('speech.agent.automatic' | translate) }}</mat-select-trigger>
+            <mat-option value="">{{ 'speech.agent.automatic' | translate }}</mat-option>
+            @for (option of options([member.voice]); track option.id) {
+              <mat-option [value]="option.id">
+                {{ option.name }} <span class="voice-description">{{ option.description }}</span>
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+        <button mat-icon-button type="button" (click)="playSample(member.voice)" [disabled]="!current || !member.voice"
+                [attr.aria-label]="'speech.agent.sample' | translate" [title]="'speech.agent.sample' | translate">
+          <mat-icon>{{ member.voice && isSampling(member.voice) ? 'stop' : 'volume_up' }}</mat-icon>
+        </button>
+      }
+      <button mat-icon-button type="button" class="cast-remove" (click)="removeCharacter(i)"
+              [attr.aria-label]="'speech.agent.removeCharacter' | translate" [title]="'speech.agent.removeCharacter' | translate">
+        <mat-icon>remove_circle_outline</mat-icon>
+      </button>
+    </div>
+  }
+  <div class="variables-actions">
+    <button mat-stroked-button type="button" (click)="addCharacter()" [disabled]="cast.length >= 30">
+      <mat-icon>add</mat-icon>
+      {{ 'speech.agent.addCharacter' | translate }}
+    </button>
+  </div>
+
+  @if (provider) {
+    <h4 class="voice-heading">{{ 'speech.agent.others' | translate }}</h4>
+    <p class="empty-hint">{{ 'speech.agent.othersHint' | translate }}</p>
+    <div class="form-row">
+      @for (kind of kinds; track kind) {
+        <mat-form-field appearance="outline">
+          <mat-label>{{ 'speech.agent.' + kind | translate }}</mat-label>
+          <mat-select multiple [value]="others[kind]" (selectionChange)="setOthers(kind, $event.value)"
+                      [placeholder]="'speech.agent.automatic' | translate">
+            <mat-select-trigger>{{ voiceNames(others[kind]) }}</mat-select-trigger>
+            @for (option of options(others[kind], kind); track option.id) {
+              <mat-option [value]="option.id">
+                {{ option.name }} <span class="voice-description">{{ option.description }}</span>
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      }
+    </div>
+  }
+}

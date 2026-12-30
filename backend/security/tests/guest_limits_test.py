@@ -402,39 +402,48 @@ def test_titles():
 
 
 def test_speech():
-    calls = []
+    from backend import config
+    from backend.services.speech import runs
 
-    async def generate_speech(text, language, path):
-        calls.append(text)
+    made = []
+
+    async def make(run, planned):
+        """The speech at once, without a model or a provider."""
+        made.append(run.message_id)
+        path = runs.audio_path(run.conversation_id, run.message_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"mp3")
-        return b"mp3"
+        db.update_message_speech(run.message_id, status="ready")
+        del runs._runs[run.message_id]
 
-    async def preprocess_for_tts(text, config=None):
-        return None
-
-    messages_api.generate_speech = generate_speech
-    messages_api.preprocess_for_tts = preprocess_for_tts
-    messages_api.resolve_auxiliary_model = lambda *args, **kwargs: None
-
-    guest = Visitor().guest()
-    conversation_id = guest.conversation()
-    ids = [guest.send(conversation_id, f"Message {n}").json()["id"] for n in range(3)]
-    path = f"/api/message/tts/{conversation_id}/"
-    for message_id in ids[:2]:
-        response = guest.post(f"{path}{message_id}")
-        assert (
-            response.status_code == 200 and response.headers["X-TTS-Cached"] == "false"
-        ), response.text
-    # Speech that is cached costs nothing and isn't counted
-    for _ in range(3):
-        response = guest.post(f"{path}{ids[0]}")
-        assert (
-            response.status_code == 200 and response.headers["X-TTS-Cached"] == "true"
-        )
-    assert counter("speech", guest.address) == 2 and len(calls) == 2
-    assert guest.post(f"{path}{ids[2]}").status_code == 429
-    assert len(calls) == 2, "no speech is made past the limit"
+    runs._make, original = make, runs._make
+    config.ELEVENLABS_API_KEY, key = "test", config.ELEVENLABS_API_KEY
+    try:
+        guest = Visitor().guest()
+        conversation_id = guest.conversation()
+        ids = [
+            guest.send(conversation_id, f"Message {n}").json()["id"] for n in range(3)
+        ]
+        path = f"/api/message/speech/{conversation_id}"
+        for message_id in ids[:2]:
+            response = guest.post(f"{path}/{message_id}")
+            assert response.status_code == 200, response.text
+        # Speech that is there costs nothing and isn't counted
+        for _ in range(3):
+            response = guest.post(f"{path}/{ids[0]}")
+            assert response.json()["status"] == "ready", response.text
+            assert guest.get(f"{path}/{ids[0]}/audio").content == b"mp3"
+        assert counter("speech", guest.address) == 2 and len(made) == 2
+        assert guest.post(f"{path}/{ids[2]}").status_code == 429
+        # Making it new counts as well
+        response = guest.post(f"{path}/{ids[0]}", json={"again": True})
+        assert response.status_code == 429, response.text
+        assert len(made) == 2, "no speech is made past the limit"
+        # What is there stays, and a refused try leaves nothing behind
+        speech = guest.get(path).json()["speech"]
+        assert [entry["messageId"] for entry in speech] == ids[:2], speech
+    finally:
+        runs._make, config.ELEVENLABS_API_KEY = original, key
 
 
 def png(size: int = 200) -> bytes:

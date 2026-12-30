@@ -315,7 +315,7 @@ def resolve_model(
 
 def resolve_auxiliary_model() -> Optional[ModelConfig]:
     """
-    The model for background tasks (titles, speech preprocessing).
+    The model for background tasks (titles, rewriting messages to read them aloud).
 
     Returns:
         The enabled model with is_auxiliary and the highest sort_order, else
@@ -325,6 +325,24 @@ def resolve_auxiliary_model() -> Optional[ModelConfig]:
     if models:
         return _config_for_row(models[0])
     return auxiliary_model_from_env()
+
+
+def resolve_speech_model(user: Optional[dict]) -> Optional[ModelConfig]:
+    """
+    The model that rewrites a message before it is read aloud (docs/read_aloud.md): the user's
+    (user_settings.speech_model_id), else the auxiliary model.
+    """
+    settings = None if is_guest(user) else db.get_user_settings(_user_id(user))
+    model_id = (settings or {}).get("speech_model_id")
+    if model_id is not None:
+        model = db.get_llm_model_by_id(model_id)
+        if model_usable(model, user):
+            return _config_for_row(model)
+        log.info(
+            f"Speech model {model_id} is not available for user {_user_id(user)}, "
+            f"using the auxiliary model"
+        )
+    return resolve_auxiliary_model()
 
 
 def resolve_memory_model(

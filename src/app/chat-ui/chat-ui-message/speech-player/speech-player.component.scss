@@ -1,0 +1,100 @@
+// A message read aloud: progress, an error, or the player
+.speech {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-hover);
+  color: var(--theme-text-secondary);
+  font-size: 14px;
+}
+
+.speech-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+
+  mat-spinner {
+    flex-shrink: 0;
+    margin: 0 4px;
+
+    ::ng-deep circle {
+      stroke: var(--theme-primary);
+    }
+  }
+
+  audio {
+    display: none;
+  }
+
+  &--error {
+    color: var(--theme-tier-untrusted);
+
+    > mat-icon {
+      flex-shrink: 0;
+      width: 20px;
+      height: 20px;
+      font-size: 20px;
+    }
+  }
+}
+
+.speech-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.speech-hint {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.speech-play.mat-mdc-icon-button {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border-radius: 50%;
+  background: var(--theme-primary);
+
+  mat-icon {
+    color: var(--theme-primary-contrast);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+.speech-button.mat-mdc-icon-button {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  color: var(--theme-text-secondary);
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+}
+
+.speech-seek {
+  flex: 1;
+  min-width: 40px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--theme-primary);
+  cursor: pointer;
+}
+
+.speech-time {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
