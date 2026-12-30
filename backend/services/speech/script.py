@@ -37,7 +37,8 @@ DEFAULT_PROMPTS: dict[str, str] = {
     "roleplay": """You turn a scene into a script for voice actors.
 
 - Keep every spoken line word for word, in the original order and language.
-- Actions and descriptions are read by the Narrator. Shorten one only where a voice already carries it.
+- Actions and descriptions are read by the Narrator, at their place in the scene. Keep all of them that can't be heard.
+- Leave out what a voice already carries: "she said", "he whispered", the laugh that is a tag.
 - What can be heard (a laugh, a sigh, a whisper, a gasp) becomes an audio tag in that character's line.
 - Tags say how a line sounds, at most two per line. Never something silent, like [grinning].""",
 }
@@ -175,6 +176,15 @@ def split_scene(text: str) -> list[Line]:
     return lines
 
 
+def leaves_out_too_much(text: str, lines: list[Line]) -> bool:
+    """
+    Whether a script can't be the scene's: a model that refuses to write one answers with a
+    sentence or two, which would be read aloud in place of the scene.
+    """
+    spoken = sum(len(without_tags(line.text)) for line in lines)
+    return len(text) >= 200 and spoken < 0.4 * len(plain_text(text))
+
+
 def needs_rewrite(text: str) -> bool:
     """Whether a text has something a voice can't read as it is: Markdown, tables, links."""
     return bool(
@@ -216,9 +226,19 @@ async def write_script(
                 if result
                 else []
             )
-            if lines:
+            # The user's own prompt may well ask for less than the scene
+            if (
+                mode == "roleplay"
+                and not own_rules
+                and leaves_out_too_much(text, lines)
+            ):
+                log.warning(
+                    "The rewrite for speech isn't the scene, reading it as it is"
+                )
+            elif lines:
                 return lines
-            log.warning(f"The rewrite for speech ({mode}) gave nothing to read")
+            else:
+                log.warning(f"The rewrite for speech ({mode}) gave nothing to read")
         except Exception as e:
             log.error(f"The rewrite for speech ({mode}) failed: {e}", exc_info=True)
     if mode == "roleplay":

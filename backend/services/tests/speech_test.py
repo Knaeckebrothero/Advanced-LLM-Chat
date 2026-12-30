@@ -152,14 +152,23 @@ class FakeSpeechServer:
                 if fake.failures:
                     status, detail = fake.failures.pop(0)
                     return self.reply(status, json.dumps({"detail": detail}).encode())
-                number = str(len(fake.requests))
-                self.reply(
-                    200,
-                    MP3,
-                    "audio/mpeg",
-                    request_id=f"r{number}",
-                    character_cost="10",
-                )
+                more = dict(request_id=f"r{len(fake.requests)}", character_cost="10")
+                if self.path.split("?")[0].endswith("/with-timestamps"):
+                    # The lines share the second of audio
+                    share = 1 / len(body["inputs"])
+                    answer = {
+                        "audio_base64": base64.b64encode(MP3).decode(),
+                        "voice_segments": [
+                            {
+                                "dialogue_input_index": n,
+                                "start_time_seconds": n * share,
+                                "end_time_seconds": (n + 1) * share,
+                            }
+                            for n in range(len(body["inputs"]))
+                        ],
+                    }
+                    return self.reply(200, json.dumps(answer).encode(), **more)
+                self.reply(200, MP3, "audio/mpeg", **more)
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.httpd.handle_error = lambda request, address: None
@@ -242,6 +251,14 @@ class Browser:
         return await self.call(
             "GET", f"/api/message/speech/{conversation_id}/{message_id}/audio"
         )
+
+    async def script(self, conversation_id: str, message_id: int) -> dict | None:
+        """What is read; None while there is no script."""
+        response = await self.call(
+            "GET", f"/api/message/speech/{conversation_id}/{message_id}/script"
+        )
+        assert response.status_code in (200, 404), response.text
+        return response.json() if response.status_code == 200 else None
 
 
 def answer(conversation_id: str, text: str) -> int:
@@ -422,6 +439,10 @@ async def test_one_voice():
             await asyncio.sleep(0.02)
         assert state["parts"] == 1 and state["part"] == 0, state
         assert (await browser.audio(conversation, message)).status_code == 404
+        # What will be read can be seen already
+        script = await browser.script(conversation, message)
+        assert script["lines"][0]["text"] == "The news: one and two.", script
+        assert script["lines"][0]["start"] is None and state["elapsed"] >= 0
         # A second tap joins the running one
         response = await browser.tap(conversation, message)
         assert response.json()["status"] == "speaking", response.text
@@ -476,7 +497,7 @@ async def test_roleplay():
         state = await browser.read(conversation, message)
         assert state["status"] == "ready", state
         path, body, _ = speech.requests[0]
-        assert path == "/v1/text-to-dialogue", path
+        assert path == "/v1/text-to-dialogue/with-timestamps", path
         assert body["inputs"] == [
             {"text": "The lamp turns.", "voice_id": "v-narrator"},
             {"text": "[whispers] I heard it.", "voice_id": "v-mara"},
@@ -486,6 +507,23 @@ async def test_roleplay():
         ], body
         prompt = model.requests[0]["messages"][0]["content"]
         assert "Mara, Tomas Berg" in prompt and "script for voice actors" in prompt
+        shown = await browser.script(conversation, message)
+        assert shown["mode"] == "roleplay" and shown["lines"][1] == {
+            "speaker": "Mara",
+            "text": "[whispers] I heard it.",
+            "start": 0.2,
+        }, shown
+        assert set(shown["voices"]) == {"Narrator", "Mara", "Tomas", "Keeper", "Nurse"}
+        assert (await browser.script(conversation, message + 1)) is None
+
+        # A model that refuses: the scene is read as it is, not the refusal
+        speech.requests.clear()
+        scene = '**Mara:** *She nods.* "Go on."\n\n' * 12
+        refused = answer(conversation, scene)
+        rewrites("I'm sorry, but I can't help with that.")
+        assert (await browser.read(conversation, refused))["status"] == "ready"
+        said = [line["text"] for line in speech.requests[0][1]["inputs"]]
+        assert said == ["She nods.", "Go on."] * 12, said
 
         # A long scene goes in parts that go on from each other, and becomes one file
         speech.requests.clear()
@@ -497,6 +535,11 @@ async def test_roleplay():
         assert "previous_request_ids" not in speech.requests[0][1]
         assert speech.requests[2][1]["previous_request_ids"] == ["r1", "r2"]
         assert 2 < state["duration"] < 5, state
+        # The lines' starts go on from part to part
+        script = await browser.script(conversation, message)
+        starts = [line["start"] for line in script["lines"]]
+        assert len(starts) == 16 and starts[0] == 0 and None not in starts, starts
+        assert starts == sorted(starts) and 2 < starts[-1] < state["duration"], starts
 
 
 async def test_roleplay_with_other_providers():
@@ -514,6 +557,11 @@ async def test_roleplay_with_other_providers():
             rewrites("Narrator: The lamp turns.\nMara (female): [whispers] I heard it.")
             state = await browser.read(conversation, message)
             assert state["status"] == "ready" and state["provider"] == "local", state
+            script = await browser.script(conversation, message)
+            assert script["voices"] == {"Narrator": "af_heart", "Mara": "af_bella"}
+            # A second of audio, then a pause
+            starts = [line["start"] for line in script["lines"]]
+            assert starts[0] == 0 and 1.2 < starts[1] < 1.4, starts
         sent = {body["input"]: body["voice"] for _, body, _ in speech.requests}
         assert sent == {"The lamp turns.": "af_heart", "I heard it.": "af_bella"}, sent
         path, body, headers = speech.requests[0]
@@ -819,12 +867,14 @@ async def test_who_and_what():
             ("GET", path),
             ("POST", f"{path}/{message}"),
             ("GET", f"{path}/{message}/audio"),
+            ("GET", f"{path}/{message}/script"),
             ("DELETE", f"{path}/{message}"),
         ):
             assert (await other.call(method, address)).status_code == 403, address
         # The audio of another conversation's message through one's own conversation
         theirs = await other.conversation()
         assert (await other.audio(theirs, message)).status_code == 404
+        assert (await other.script(theirs, message)) is None
         assert (await other.tap(theirs, message)).status_code == 404
 
         empty = answer(conversation, "  ")

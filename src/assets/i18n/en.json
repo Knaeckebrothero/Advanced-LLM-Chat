@@ -1039,6 +1039,16 @@
     "play": "Play",
     "pause": "Pause",
     "position": "Position",
+    "stepText": "Text",
+    "stepAudio": "Audio",
+    "back": "Back 10 seconds",
+    "forward": "Forward 10 seconds",
+    "rate": "Speed",
+    "script": "What is read",
+    "scriptLoading": "Loading…",
+    "scriptFailed": "The text couldn't be loaded.",
+    "voices": "Voices",
+    "narrator": "Narrator",
     "errors": {
       "failed": "The audio couldn't be made.",
       "load": "The audio couldn't be loaded.",
@@ -1081,7 +1091,9 @@
       "others": "Voices for everyone else",
       "othersHint": "Characters that aren't listed get one of these voices and keep it. Without a choice, any voice of the service.",
       "female": "Female voices",
-      "male": "Male voices"
+      "male": "Male voices",
+      "stopSample": "Stop the sample",
+      "sampleLoading": "Loading the sample"
     },
     "settings": {
       "title": "Read aloud",

@@ -1,4 +1,26 @@
 <!-- Material shows nothing for null, so "default" and "automatic" are '' in the selects -->
+<ng-template #sampleIcon let-active>
+  @if (active && sampleLoading) {
+    <mat-spinner diameter="22" strokeWidth="3"></mat-spinner>
+  } @else {
+    <mat-icon>{{ active ? 'stop' : 'volume_up' }}</mat-icon>
+  }
+</ng-template>
+<!-- A voice in a list, with its sample: listening doesn't pick it -->
+<ng-template #voiceOption let-option>
+  <span class="voice-option">
+    <span class="voice-text">
+      {{ option.name }}
+      <span class="voice-description">{{ option.description }}</span>
+    </span>
+    <button mat-icon-button type="button" tabindex="-1" class="voice-sample" [class.voice-sample--now]="isSampling(option.id)"
+            [disabled]="!current" (click)="$event.stopPropagation(); playSample(option.id)"
+            [attr.aria-label]="sampleLabel(option.id) | translate" [title]="sampleLabel(option.id) | translate">
+      <ng-container *ngTemplateOutlet="sampleIcon; context: { $implicit: isSampling(option.id) }"></ng-container>
+    </button>
+  </span>
+</ng-template>
+
 <h3 class="form-section" id="persona-speech-label">{{ 'speech.agent.section' | translate }}</h3>
 <mat-radio-group class="tool-mode" aria-labelledby="persona-speech-label" [value]="mode" (change)="setMode($event.value)">
   <mat-radio-button value="single">{{ 'speech.modes.single' | translate }}</mat-radio-button>
@@ -36,14 +58,14 @@
           <mat-option value="">{{ voiceName(null) }}</mat-option>
           @for (option of options([voice]); track option.id) {
             <mat-option [value]="option.id">
-              {{ option.name }} <span class="voice-description">{{ option.description }}</span>
+              <ng-container *ngTemplateOutlet="voiceOption; context: { $implicit: option }"></ng-container>
             </mat-option>
           }
         </mat-select>
       </mat-form-field>
       <button mat-icon-button type="button" (click)="playSample(voice)" [disabled]="!current"
-              [attr.aria-label]="'speech.agent.sample' | translate" [title]="'speech.agent.sample' | translate">
-        <mat-icon>{{ isSampling(voice) ? 'stop' : 'volume_up' }}</mat-icon>
+              [attr.aria-label]="sampleLabel(voice) | translate" [title]="sampleLabel(voice) | translate">
+        <ng-container *ngTemplateOutlet="sampleIcon; context: { $implicit: isSampling(voice) }"></ng-container>
       </button>
     </div>
   }
@@ -72,14 +94,14 @@
             <mat-option value="">{{ 'speech.agent.automatic' | translate }}</mat-option>
             @for (option of options([member.voice]); track option.id) {
               <mat-option [value]="option.id">
-                {{ option.name }} <span class="voice-description">{{ option.description }}</span>
+                <ng-container *ngTemplateOutlet="voiceOption; context: { $implicit: option }"></ng-container>
               </mat-option>
             }
           </mat-select>
         </mat-form-field>
         <button mat-icon-button type="button" (click)="playSample(member.voice)" [disabled]="!current || !member.voice"
-                [attr.aria-label]="'speech.agent.sample' | translate" [title]="'speech.agent.sample' | translate">
-          <mat-icon>{{ member.voice && isSampling(member.voice) ? 'stop' : 'volume_up' }}</mat-icon>
+                [attr.aria-label]="sampleLabel(member.voice) | translate" [title]="sampleLabel(member.voice) | translate">
+          <ng-container *ngTemplateOutlet="sampleIcon; context: { $implicit: !!member.voice && isSampling(member.voice) }"></ng-container>
         </button>
       }
       <button mat-icon-button type="button" class="cast-remove" (click)="removeCharacter(i)"
@@ -107,7 +129,7 @@
             <mat-select-trigger>{{ voiceNames(others[kind]) }}</mat-select-trigger>
             @for (option of options(others[kind], kind); track option.id) {
               <mat-option [value]="option.id">
-                {{ option.name }} <span class="voice-description">{{ option.description }}</span>
+                <ng-container *ngTemplateOutlet="voiceOption; context: { $implicit: option }"></ng-container>
               </mat-option>
             }
           </mat-select>

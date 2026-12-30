@@ -30,7 +30,7 @@ import {
 import { IApiConversationCreate, IApiConversationUpdate, IConversationFile } from '../data/models/api.model';
 import { IContextSize, ISystemPrompt, IConversationSummary } from '../data/models/conversation.model';
 import { FilePreviewSize, IAllFiles, IChatFile } from '../data/models/file.model';
-import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechVoices } from '../data/models/speech.model';
+import { IConversationSpeech, ISpeech, ISpeechPrompts, ISpeechScript, ISpeechVoices } from '../data/models/speech.model';
 import {
   IKBFile,
   IKBMemory,
@@ -751,6 +751,14 @@ export class ApiService {
     return await lastValueFrom(
       this.http.get(`${this.baseUrl}/api/message/speech/${conversationId}/${messageId}/audio?v=${madeAt}`,
         { ...this.getHttpOptions(), responseType: 'blob' })
+    );
+  }
+
+  /** What is read, there as soon as the message is rewritten. */
+  async getSpeechScript(conversationId: string, messageId: number): Promise<ISpeechScript> {
+    return lastValueFrom(
+      this.http.get<ISpeechScript>(`${this.baseUrl}/api/message/speech/${conversationId}/${messageId}/script`,
+        this.getHttpOptions())
     );
   }
 

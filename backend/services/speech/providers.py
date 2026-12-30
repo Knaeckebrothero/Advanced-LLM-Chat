@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
 from urllib.parse import quote, urlparse
 
@@ -60,6 +60,15 @@ class VoiceLine:
 
     voice: str
     text: str
+    number: int = 0  # Its place in the script
+
+
+@dataclass
+class Spoken:
+    """A script that was read: one MP3, and the second each line starts at, as far as it is known."""
+
+    audio: bytes
+    starts: dict[int, float] = field(default_factory=dict)  # By VoiceLine.number
 
 
 @dataclass
@@ -99,7 +108,7 @@ def group_lines(
     size = 0
     for line in lines:
         for text in split_text(line.text, limit):
-            piece = VoiceLine(line.voice, text)
+            piece = replace(line, text=text)
             voices = {other.voice for other in parts[-1]} if parts else set()
             if (
                 not parts
@@ -127,8 +136,8 @@ class Provider:
     def available(self) -> bool:
         raise NotImplementedError
 
-    async def speak(self, lines: list[VoiceLine], progress: Progress) -> bytes:
-        """One MP3 of the lines. Raises SpeechError."""
+    async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
+        """The lines as one MP3. Raises SpeechError."""
         raise NotImplementedError
 
     async def _load_voices(self) -> list[Voice]:
@@ -143,10 +152,11 @@ class Provider:
 
     async def sample(self, voice: str) -> bytes:
         """A short sample of a voice, as MP3."""
-        return await self.speak(
+        spoken = await self.speak(
             [VoiceLine(voice, "Hello! This is how I sound when I read to you.")],
             lambda done, total: None,
         )
+        return spoken.audio
 
     async def voice_for_stranger(self, name: str, kind: Optional[str], taken: set[str]):
         """A voice for a character without one, always the same for a name."""
@@ -157,6 +167,20 @@ class Provider:
             voices = []
         fitting = [v.id for v in voices if v.kind and v.kind == (kind or v.kind)]
         return pick(name, fitting, taken) or self.default_voice
+
+
+def _place(
+    begins: list[dict[int, float]], offsets: list[Optional[float]]
+) -> dict[int, float]:
+    """The lines' starts in the joined audio, from those in its parts and where the parts start."""
+    starts: dict[int, float] = {}
+    for begun, offset in zip(begins, offsets):
+        if offset is None:
+            break
+        for number, start in begun.items():
+            # A long line can go on in the next part: its first start counts
+            starts.setdefault(number, round(offset + start, 2))
+    return starts
 
 
 def pick(name: str, voices: list[str], taken: set[str]) -> Optional[str]:
@@ -255,25 +279,26 @@ class ElevenLabs(Provider):
             timeout=httpx.Timeout(config.TTS_TIMEOUT, connect=15),
         )
 
-    async def speak(self, lines: list[VoiceLine], progress: Progress) -> bytes:
+    async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
         # A line with only tags is refused ("empty text after removing speaker tags")
         lines = [
             line
             if re.search(r"\w", without_tags(line.text))
-            else VoiceLine(line.voice, f"{line.text} ...")
+            else replace(line, text=f"{line.text} ...")
             for line in lines
         ]
         single = len({line.voice for line in lines}) == 1
         if single:
             text = "\n\n".join(line.text for line in lines)
             parts = [
-                [VoiceLine(lines[0].voice, piece)]
+                [replace(lines[0], text=piece)]
                 for piece in split_text(text, self.SINGLE_CHARS)
             ]
         else:
             parts = group_lines(lines, self.DIALOGUE_CHARS, self.DIALOGUE_VOICES)
 
         made, earlier, cost = [], [], 0
+        begins: list[dict[int, float]] = []  # The lines' starts within each part
         async with self._slot(), self._client() as client:
             for number, part in enumerate(parts):
                 progress(number, len(parts))
@@ -282,7 +307,8 @@ class ElevenLabs(Provider):
                     path = f"/v1/text-to-speech/{quote(part[0].voice, safe='')}"
                     body["text"] = part[0].text
                 else:
-                    path = "/v1/text-to-dialogue"
+                    # The same speech and price as without the timestamps
+                    path = "/v1/text-to-dialogue/with-timestamps"
                     body["inputs"] = [
                         {"text": line.text, "voice_id": line.voice} for line in part
                     ]
@@ -295,7 +321,13 @@ class ElevenLabs(Provider):
                     params={"output_format": "mp3_44100_128"},
                     json=body,
                 )
-                made.append(response.content)
+                if single:
+                    made.append(response.content)
+                    begins.append({part[0].number: 0.0})
+                else:
+                    answer = response.json()
+                    made.append(base64.b64decode(answer["audio_base64"]))
+                    begins.append(self._line_starts(answer, part))
                 if response.headers.get("request-id"):
                     earlier.append(response.headers["request-id"])
                 cost += int(response.headers.get("character-cost") or 0)
@@ -304,7 +336,21 @@ class ElevenLabs(Provider):
             f"ElevenLabs: {sum(len(line.text) for line in lines)} characters in "
             f"{len(parts)} part(s), {cost} credits"
         )
-        return await audio.join(made)
+        joined, offsets = await audio.join(made)
+        return Spoken(joined, _place(begins, offsets))
+
+    @staticmethod
+    def _line_starts(answer: dict, part: list[VoiceLine]) -> dict[int, float]:
+        starts: dict[int, float] = {}
+        for segment in answer.get("voice_segments") or []:
+            index, start = (
+                segment.get("dialogue_input_index"),
+                segment.get("start_time_seconds"),
+            )
+            if isinstance(index, int) and 0 <= index < len(part) and start is not None:
+                number = part[index].number
+                starts[number] = min(starts.get(number, start), start)
+        return starts
 
     async def _load_voices(self) -> list[Voice]:
         voices, token = [], None
@@ -369,16 +415,16 @@ class _PieceByPiece(Provider):
     async def _speak_piece(self, voice: str, text: str) -> bytes:
         raise NotImplementedError
 
-    async def speak(self, lines: list[VoiceLine], progress: Progress) -> bytes:
+    async def speak(self, lines: list[VoiceLine], progress: Progress) -> Spoken:
         # Neighbouring lines of one voice are one text
         turns: list[VoiceLine] = []
         for line in lines:
             if turns and turns[-1].voice == line.voice:
-                turns[-1] = VoiceLine(line.voice, f"{turns[-1].text}\n\n{line.text}")
+                turns[-1] = replace(turns[-1], text=f"{turns[-1].text}\n\n{line.text}")
             else:
                 turns.append(line)
         pieces = [
-            VoiceLine(turn.voice, text)
+            replace(turn, text=text)
             for turn in turns
             for text in split_text(turn.text, self.PIECE_CHARS)
             if re.search(r"\w", without_tags(text))
@@ -403,8 +449,11 @@ class _PieceByPiece(Provider):
             for task in tasks:  # One failed, or all of it was cancelled
                 task.cancel()
         several = len({piece.voice for piece in pieces}) > 1
-        return await audio.join(
+        joined, offsets = await audio.join(
             list(made), pcm_rate=self.PCM_RATE, gap=0.3 if several else 0.1
+        )
+        return Spoken(
+            joined, _place([{piece.number: 0.0} for piece in pieces], offsets)
         )
 
 

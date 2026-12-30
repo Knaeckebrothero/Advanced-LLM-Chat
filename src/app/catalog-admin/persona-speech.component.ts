@@ -1,8 +1,10 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -14,6 +16,10 @@ import { describeHttpError } from './catalog-admin.utils';
 
 const PROVIDER_NAMES: Record<SpeechProviderId, string> = { elevenlabs: 'ElevenLabs', openai: 'OpenAI', local: 'Local' };
 
+// A moment of silence, see playSample()
+const SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICA'
+  + 'gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+
 /**
  * How an agent's messages are read aloud (docs/read_aloud.md): one voice, or in roleplay a voice
  * per character. The voices come from the server's providers; one the agent has that is not in
@@ -23,7 +29,8 @@ const PROVIDER_NAMES: Record<SpeechProviderId, string> = { elevenlabs: 'ElevenLa
   selector: 'app-persona-speech',
   standalone: true,
   imports: [
-    MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatRadioModule, MatSelectModule, TranslateModule
+    MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressSpinnerModule, MatRadioModule,
+    MatSelectModule, NgTemplateOutlet, TranslateModule
   ],
   templateUrl: './persona-speech.component.html',
   styleUrls: ['./catalog-dialog.scss', './persona-speech.component.scss']
@@ -53,6 +60,7 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
   loadError: string | null = null;
   // The voice whose sample loads or plays
   sampling: string | null = null;
+  sampleLoading = false;
   sampleError: string | null = null;
   private audio: HTMLAudioElement | null = null;
   private samples = new Map<string, string>();  // Object URLs, by provider and voice
@@ -166,11 +174,21 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
     const wanted = voice ?? this.current?.defaultVoice;
     this.audio?.pause();
     this.sampleError = null;
+    this.sampleLoading = false;
     if (!provider || !wanted || this.sampling === wanted) {
       this.sampling = null;
       return;
     }
     this.sampling = wanted;
+    this.sampleLoading = true;
+    if (!this.audio) {
+      // Safari plays only in a tap, and the sample isn't here yet: an element that played in a tap
+      // may play again later
+      this.audio = new Audio(SILENCE);
+      this.audio.play().catch(() => undefined);
+    }
+    const audio = this.audio;
+    audio.onended = null;
     const key = `${provider}/${wanted}`;
     try {
       let url = this.samples.get(key);
@@ -179,15 +197,23 @@ export class PersonaSpeechComponent implements OnInit, OnDestroy {
         this.samples.set(key, url);
       }
       if (this.sampling !== wanted) return;
-      this.audio = new Audio(url);
-      this.audio.onended = () => this.sampling = null;
-      await this.audio.play();
+      audio.src = url;
+      audio.onended = () => this.sampling = null;
+      await audio.play();
     } catch (error) {
       if (this.sampling !== wanted) return;
       this.sampling = null;
       // A browser that wants a new tap for the sound: the next one has the sample already
       if (!(error instanceof DOMException)) this.sampleError = describeHttpError(error, this.translate);
+    } finally {
+      if (this.sampling === wanted || this.sampling === null) this.sampleLoading = false;
     }
+  }
+
+  /** What the button of a voice's sample does now. */
+  sampleLabel(voice: string | null): string {
+    if (!this.isSampling(voice)) return 'speech.agent.sample';
+    return this.sampleLoading ? 'speech.agent.sampleLoading' : 'speech.agent.stopSample';
   }
 
   isSampling(voice: string | null): boolean {
