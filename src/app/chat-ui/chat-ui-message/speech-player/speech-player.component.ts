@@ -3,11 +3,15 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { TranslateModule } from '@ngx-translate/core';
+import { firstValueFrom } from 'rxjs';
 import { Message } from '../../../data/objects/message';
 import { ISpeech, ISpeechScript } from '../../../data/models/speech.model';
+import { AuthService } from '../../../auth/auth.service';
+import { ListenDialogService } from '../../../components/listen/listen-dialog.component';
 import { ApiService } from '../../../services/api.service';
+import { ChatStateService } from '../../../services/chat-state.service';
 import { SpeechService } from '../../../services/speech.service';
-import { IShownLine, isNarrator, lineAt, shownLines } from './speech-script';
+import { SpeechScriptComponent } from './speech-script.component';
 
 const RATES = [1, 1.25, 1.5, 0.75];
 
@@ -18,7 +22,7 @@ const RATES = [1, 1.25, 1.5, 0.75];
 @Component({
   selector: 'app-speech-player',
   standalone: true,
-  imports: [MatButtonModule, MatIconModule, MatProgressSpinnerModule, TranslateModule],
+  imports: [MatButtonModule, MatIconModule, MatProgressSpinnerModule, SpeechScriptComponent, TranslateModule],
   templateUrl: './speech-player.component.html',
   styleUrls: ['./speech-player.component.scss']
 })
@@ -28,9 +32,7 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
   @Input() failure: string | null = null;  // A key under speech.errors
 
   @ViewChild('audio') private audioRef?: ElementRef<HTMLAudioElement>;
-  @ViewChild('linesBox') private linesRef?: ElementRef<HTMLElement>;
 
-  readonly isNarrator = isNarrator;
   audioUrl: string | null = null;
   playing = false;
   currentTime = 0;
@@ -44,13 +46,28 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
   private clock: ReturnType<typeof setInterval> | null = null;
 
   script: ISpeechScript | null = null;
-  lines: IShownLine[] = [];
-  voices: { speaker: string; color: number; voice: string }[] = [];
-  current = -1;  // The line that is read now
   scriptError = false;
   private scriptOf: number | null = null;  // madeAt of the script that is loaded or loading
 
-  constructor(private service: SpeechService, private api: ApiService) {}
+  constructor(
+    private service: SpeechService,
+    private api: ApiService,
+    private auth: AuthService,
+    private chatState: ChatStateService,
+    private listenDialog: ListenDialogService
+  ) {}
+
+  /** The chat can be read on from here (docs/read_aloud.md, "A whole chat"). */
+  get canListen(): boolean {
+    return !this.auth.isGuest;
+  }
+
+  async listenOn(): Promise<void> {
+    this.audioRef?.nativeElement.pause();
+    const { conversationId, id } = this.message;
+    const conversations = await firstValueFrom(this.chatState.conversations$);
+    this.listenDialog.open(conversationId, conversations.find(c => c.id === conversationId)?.name ?? '', id!);
+  }
 
   get running(): boolean {
     return this.service.isRunning(this.speech);
@@ -136,7 +153,6 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
     this.loaded = null;
     this.playing = false;
     this.currentTime = 0;
-    this.current = -1;
   }
 
   // The script
@@ -144,14 +160,12 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
   toggleScript(): void {
     this.service.setScriptOpen(!this.scriptOpen);
     this.updateScript();
-    if (this.scriptOpen) setTimeout(() => this.showCurrent());
   }
 
   /** Load the script when it is shown and there is a new one; the last one stays until then. */
   private updateScript(): void {
     if (!this.hasScript) {
       this.script = null;
-      this.lines = [];
       this.scriptOf = null;
     } else if (this.scriptOpen && this.scriptOf !== this.speech!.madeAt) {
       void this.loadScript(this.speech!.madeAt);
@@ -165,14 +179,6 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
       const script = await this.api.getSpeechScript(this.message.conversationId, this.message.id!);
       if (this.scriptOf !== madeAt) return;
       this.script = script;
-      this.lines = shownLines(script);
-      this.voices = [];
-      for (const { speaker, color } of this.lines) {
-        // "George - Warm, Captivating Storyteller": the name is enough here
-        const voice = (script.voices[speaker] ?? '').split(' - ')[0];
-        if (voice && !this.voices.some(shown => shown.speaker === speaker)) this.voices.push({ speaker, color, voice });
-      }
-      this.follow();
     } catch (error) {
       console.error('Could not load the script:', error);
       if (this.scriptOf === madeAt) {
@@ -186,26 +192,10 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
     if (this.speech) void this.loadScript(this.speech.madeAt);
   }
 
-  /** Mark the line that is read now, and keep it in sight while the audio plays. */
-  private follow(): void {
-    const current = this.audioUrl && (this.playing || this.currentTime > 0) ? lineAt(this.lines, this.currentTime) : -1;
-    if (current === this.current) return;
-    this.current = current;
-    if (this.playing) this.showCurrent();
-  }
-
-  /** Scrolls only the script's own box, never the chat. */
-  private showCurrent(): void {
-    const box = this.linesRef?.nativeElement;
-    const line = box?.children[this.current] as HTMLElement | undefined;
-    if (!box || !line) return;
-    box.scrollTo({ top: line.offsetTop - (box.clientHeight - line.offsetHeight) / 2, behavior: 'smooth' });
-  }
-
-  playLine(line: IShownLine): void {
+  playAt(time: number): void {
     const audio = this.audioRef?.nativeElement;
-    if (!audio || line.start === null) return;
-    audio.currentTime = line.start;
+    if (!audio) return;
+    audio.currentTime = this.currentTime = time;
     if (!this.playing) this.togglePlayback();
   }
 
@@ -246,20 +236,17 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
     audio.playbackRate = this.rate;
     this.playing = true;
     this.service.startsPlaying(audio);
-    this.follow();
   }
 
   onEnded(): void {
     this.playing = false;
     this.currentTime = 0;
-    this.current = -1;
   }
 
   onTimeUpdate(event: Event): void {
     const audio = event.target as HTMLAudioElement;
     if (audio.ended) return;
     this.currentTime = audio.currentTime;
-    this.follow();
   }
 
   onMetadata(event: Event): void {
@@ -280,7 +267,6 @@ export class SpeechPlayerComponent implements OnChanges, OnDestroy {
     const audio = this.audioRef?.nativeElement;
     if (!audio) return;
     audio.currentTime = this.currentTime = Math.max(0, Math.min(time, this.duration - 0.1));
-    this.follow();
   }
 
   nextRate(): void {

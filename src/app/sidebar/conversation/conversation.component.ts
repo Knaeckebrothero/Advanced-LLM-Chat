@@ -20,6 +20,8 @@ import { FamilyModeService } from '../../services/family-mode.service';
 import { ConversationFilesDialogService } from '../../components/conversation-files/conversation-files-dialog.service';
 import { MatDialog } from '@angular/material/dialog';
 import { SideChatService } from '../../services/side-chat.service';
+import { SpeechService } from '../../services/speech.service';
+import { ListenDialogService } from '../../components/listen/listen-dialog.component';
 import {
   DeleteConversationChoice, DeleteConversationDialogComponent, DeleteConversationDialogData
 } from './delete-conversation-dialog.component';
@@ -61,7 +63,9 @@ export class ConversationComponent implements OnInit, OnDestroy {
     private familyMode: FamilyModeService,
     private filesDialog: ConversationFilesDialogService,
     private dialog: MatDialog,
-    private sideChats: SideChatService
+    private sideChats: SideChatService,
+    private speech: SpeechService,
+    private listenDialog: ListenDialogService
   ) {}
 
   onSelect(): void {
@@ -205,6 +209,15 @@ export class ConversationComponent implements OnInit, OnDestroy {
   /** Every file of the conversation, to open and download: what was attached and what the agent's tools created. */
   showFiles(): void {
     this.filesDialog.open(this.conversation.id, this.conversation.name);
+  }
+
+  /** The whole chat can be read aloud (docs/read_aloud.md): not for guests, and only if the server can read. */
+  get canListen(): boolean {
+    return !this.auth.isGuest && this.speech.available;
+  }
+
+  listenToChat(): void {
+    this.listenDialog.open(this.conversation.id, this.conversation.name);
   }
 
   /** Whether the summary of this conversation is being written (summarizeConversation()). */

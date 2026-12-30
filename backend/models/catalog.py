@@ -201,6 +201,14 @@ class SpeechCastMember(BaseModel):
     manner: Optional[str] = Field(None, max_length=300)
 
 
+class SpeechUser(BaseModel):
+    """The user's part when a whole chat is read (docs/read_aloud.md): their character and its voice."""
+
+    name: Optional[str] = Field(None, max_length=60)  # In roleplay; None = not known
+    voice: Optional[str] = Field(None, max_length=200)  # None = one is picked
+    manner: Optional[str] = Field(None, max_length=300)
+
+
 class SpeechVoices(BaseModel):
     """Voices for the characters outside the cast; empty = any of the provider's."""
 
@@ -217,6 +225,7 @@ class PersonaSpeech(BaseModel):
     voice: Optional[str] = Field(None, max_length=200)  # In roleplay the narrator's
     cast: List[SpeechCastMember] = Field([], max_length=30)
     otherVoices: SpeechVoices = SpeechVoices()
+    user: Optional[SpeechUser] = None  # Who reads the user's own messages
 
 
 class PersonaBase(BaseModel):

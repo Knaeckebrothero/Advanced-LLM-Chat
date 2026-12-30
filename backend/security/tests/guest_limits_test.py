@@ -406,13 +406,15 @@ def test_speech():
     from backend.services.speech import runs
 
     made = []
+    # One frame of the format speech is kept in (audio.standard())
+    sound = bytes([0xFF, 0xFB, 0x90, 0xC0]) + bytes(413)
 
     async def make(run, planned):
         """The speech at once, without a model or a provider."""
         made.append(run.message_id)
         path = runs.audio_path(run.conversation_id, run.message_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"mp3")
+        path.write_bytes(sound)
         db.update_message_speech(run.message_id, status="ready")
         del runs._runs[run.message_id]
 
@@ -432,7 +434,7 @@ def test_speech():
         for _ in range(3):
             response = guest.post(f"{path}/{ids[0]}")
             assert response.json()["status"] == "ready", response.text
-            assert guest.get(f"{path}/{ids[0]}/audio").content == b"mp3"
+            assert guest.get(f"{path}/{ids[0]}/audio").content == sound
         assert counter("speech", guest.address) == 2 and len(made) == 2
         assert guest.post(f"{path}/{ids[2]}").status_code == 429
         # Making it new counts as well

@@ -1747,6 +1747,23 @@ class Database:
             ).fetchall()
             return [self._row_to_dict(row) for row in reversed(results)]
 
+    def get_messages_from(self, conversation_id: str, first_id: int = 0) -> list[dict]:
+        """
+        A conversation's messages from one on (id, roleName, content), oldest first, without the
+        system messages: what is read when somebody listens to the chat.
+        """
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(messages.c.id, messages.c.roleName, messages.c.content)
+                .where(
+                    messages.c.conversationId == conversation_id,
+                    messages.c.id >= first_id,
+                    messages.c.roleName != "system",
+                )
+                .order_by(messages.c.id)
+            )
+            return [self._row_to_dict(row) for row in rows]
+
     def get_system_messages(
         self, conversation_id: str, before_id: int = None
     ) -> list[dict]:

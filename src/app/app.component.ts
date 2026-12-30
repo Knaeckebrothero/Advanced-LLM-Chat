@@ -9,6 +9,7 @@ import { BackgroundService } from './services/background.service';
 import { UIStateService } from './services/ui-state.service';
 import { AuthService } from './auth/auth.service';
 import { TranslateService } from '@ngx-translate/core';
+import { ListenService } from './services/listen.service';
 
 @Component({
   selector: 'app-root',
@@ -36,6 +37,7 @@ export class AppComponent implements OnInit, OnDestroy {
     private backgroundService: BackgroundService, // Applies the chat background from the settings
     private authService: AuthService,
     private translate: TranslateService,
+    public listen: ListenService,
     chatState: ChatStateService
   ) {
     this.conversationTitle$ = combineLatest([chatState.conversations$, uiState.activeConversationId$]).pipe(
