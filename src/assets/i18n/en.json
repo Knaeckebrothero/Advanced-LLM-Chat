@@ -29,6 +29,7 @@
     "fileTooLarge": "Not attached, larger than {{size}} MB: {{names}}",
     "dropFiles": "Drop the files to attach them",
     "sendsAfterUpload": "Sends as soon as the files are uploaded",
+    "sendsAfterAnswer": "Sends when the answer is done",
     "stop": "Stop answering",
     "generate": "Generate an answer",
     "generateMore": "Generate another answer (the agent goes on)",

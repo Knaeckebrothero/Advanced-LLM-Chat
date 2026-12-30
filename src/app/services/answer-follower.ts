@@ -68,6 +68,9 @@ export class AnswerFollower {
   /** Whether an answer is being written and shown. */
   readonly isStreaming$ = new BehaviorSubject<boolean>(false);
 
+  /** Settles once the server has ended the answer stopped last: until then it begins no other one. */
+  stopped: Promise<unknown> = Promise.resolve();
+
   private streamingSubscription: Subscription | null = null;
   // Answers that failed and that the server stored (with its error): kept when their stream ends
   private storedErrors = new WeakSet<Message>();
@@ -170,6 +173,7 @@ export class AnswerFollower {
           return false;
         })
       : Promise.resolve(false);
+    this.stopped = stopped;
 
     // Get the current streaming message before clearing
     const streamingMessage = this.streamingMessage$.getValue();

@@ -178,8 +178,29 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
     return this.filePreviews.some(preview => preview.uploadStatus === UploadStatus.UPLOADING);
   }
 
-  /** Sent while a file was still uploading: the message goes out as soon as the file has arrived. */
+  /**
+   * Sent while a file was still uploading, or while the chat was busy: the message stays in the
+   * field and goes out as soon as it can.
+   */
   sendQueued = false;
+
+  /**
+   * The chat takes no message now, as an answer is being written. One that is sent meanwhile waits
+   * in the field, where it can still be changed. Without it every message goes out right away.
+   */
+  @Input() set busy(busy: boolean) {
+    this.isBusy = busy;
+    // Not in the middle of a change detection, and it may be busy again by then
+    if (!busy && this.sendQueued) setTimeout(() => {
+      if (this.sendQueued) this.sendMessage();
+    });
+  }
+  private isBusy = false;
+
+  get sendLabel(): string {
+    if (!this.sendQueued) return 'composer.send';
+    return this.uploading ? 'composer.sendsAfterUpload' : 'composer.sendsAfterAnswer';
+  }
 
   // Track created blob URLs for proper cleanup
   private downloadUrls: Map<string, SafeUrl> = new Map();
@@ -318,7 +339,22 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
 
   // Adjust textarea height based on content
   onTextareaInput(): void {
+    // Going on typing takes a waiting message back: it would go out in the middle of a word
+    if (this.isBusy) this.sendQueued = false;
     this.adjustTextareaHeight();
+  }
+
+  /** Put another text in the field; one that waited there waits no longer. */
+  setText(text: string): void {
+    this.messageText = text;
+    this.sendQueued = false;
+    setTimeout(() => this.adjustTextareaHeight());
+  }
+
+  /** Send this after the answer that is being written, together with what is in the field. */
+  queue(text: string): void {
+    this.setText([this.messageText.trim(), text].filter(Boolean).join('\n\n'));
+    this.sendMessage();
   }
 
   /**
@@ -344,6 +380,7 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
 
     // Reset height to auto to get the correct scrollHeight
     textarea.style.height = 'auto';
+    if (!textarea.scrollHeight) return;  // Not shown now: it would stay without a height
 
     // Grow with the text up to the stylesheet's max-height (smaller on phones), then scroll
     const maxHeight = parseFloat(getComputedStyle(textarea).maxHeight) || 240;
@@ -354,8 +391,8 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
   // Send the message
   sendMessage(): void {
     const trimmedMessage = this.messageText.trim();
-    if (this.uploading) {
-      this.sendQueued = true;
+    if (this.uploading || this.isBusy) {
+      this.sendQueued = this.hasContent;
       return;
     }
     this.sendQueued = false;

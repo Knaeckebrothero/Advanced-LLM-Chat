@@ -40,8 +40,9 @@ MODELS_AT_ONCE = 6
 # minutes in all. Cortecs sets credit aside for every request that runs, so with little credit left
 # only one or two can run. The waits are short so that the next one begins soon after one has ended
 BUSY_WAITS = (3, 5, *[10] * 60)
-# How many scenes get their voices at once: ElevenLabs' smaller plans take three requests at a time
-VOICES_AT_ONCE = 3
+# How many scenes get their voices at once: as many requests as ElevenLabs gets (its PARALLEL), so
+# that none of them waits there and is still sent after a Stop
+VOICES_AT_ONCE = 2
 # After so many refused parts it stops: a service can count refusals against the account
 MAX_REFUSED = 3
 # Every other part would fail as well
@@ -591,12 +592,29 @@ def _tidy_files(conversation_id: str) -> None:
 
 def want_voices(
     conversation_id: str, scene_ids: Optional[Iterable[int]] = None
-) -> None:
-    """Have the voices of these scenes made with the next start(), or of all that are written."""
+) -> list[int]:
+    """
+    Have the voices of these scenes made with the next start(), or of all that are written.
+
+    :return: The scenes whose voices weren't being made already, for unwant_voices().
+    """
     wanted = None if scene_ids is None else set(scene_ids)
+    new = []
     for scene in db.get_story_scenes(conversation_id):
         if scene["script"] and (wanted is None or scene["id"] in wanted):
+            if not (scene["voice"] and conversation_id in _runs):
+                new.append(scene["id"])
             db.update_story_scene(conversation_id, scene["id"], voice=True)
+    return new
+
+
+def unwant_voices(conversation_id: str, scene_ids: Iterable[int]) -> None:
+    """
+    Send nothing more of these scenes to the voice service. What it is speaking right now is still
+    taken and kept, since it is paid for.
+    """
+    for scene_id in scene_ids:
+        db.update_story_scene(conversation_id, scene_id, voice=False)
 
 
 def missing_parts(run: StoryRun, scene: dict) -> list[dict]:
@@ -658,7 +676,7 @@ async def _voice_scene(
     """:param earlier: Provider.speak()'s, with what was spoken right before this scene."""
     conversation_id = run.conversation_id
     scene = _scene(conversation_id, scene_id)
-    if scene is None or not scene["script"] or scene["todo"]:
+    if scene is None or not scene["script"] or scene["todo"] or not scene["voice"]:
         return
     script = scene["script"]
     try:

@@ -1,8 +1,8 @@
 import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService } from '@ngx-translate/core';
-import { Observable, Subscription, combineLatest } from 'rxjs';
-import { map } from 'rxjs/operators';
+import { Observable, Subscription, combineLatest, firstValueFrom } from 'rxjs';
+import { filter, map } from 'rxjs/operators';
 import { Conversation } from '../../data/objects/conversation';
 import { AgentContent, Message } from '../../data/objects/message';
 import { describeHttpError } from '../../catalog-admin/catalog-admin.utils';
@@ -88,6 +88,7 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
       : null)
   );
 
+  private shown: SidePanelState | null = null;  // The side chat the composer is for
   private streaming = false;
   private messages: Message[] = [];
   private subscriptions = new Subscription();
@@ -119,6 +120,7 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
     this.subscriptions.add(this.sideChats.messages$.subscribe(messages => this.messages = messages));
     // A new side chat: the composer is ready to type in
     this.subscriptions.add(this.sideChats.panel$.subscribe(panel => {
+      this.changeDraft(panel);
       if (panel?.view === 'chat' && !panel.sideId && !this.isPhone()) {
         setTimeout(() => this.composer?.focusInput());
       }
@@ -126,6 +128,7 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.changeDraft(null);
     this.subscriptions.unsubscribe();
     if (this.flashTimer) clearTimeout(this.flashTimer);
   }
@@ -209,10 +212,33 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
   // Writing
   // =========================================================================
 
+  /**
+   * What is typed for a side chat, or waits there for the end of an answer, is kept while another
+   * one is shown or the panel is closed. It would go out in the wrong one, or be lost.
+   */
+  private changeDraft(panel: SidePanelState | null): void {
+    const before = this.shown, now = panel?.view === 'chat' ? panel : null;
+    this.shown = now;
+    if (this.isStill(before)) return;
+    const key = (state: SidePanelState) => state.sideId ?? `new ${state.forkMessageId}`;
+    if (before && this.composer) {
+      this.sideChats.drafts.set(key(before), this.composer.messageText);
+      this.composer.sendQueued = false;
+    }
+    const draft = now && this.sideChats.drafts.get(key(now));
+    if (now && (draft || this.composer)) setTimeout(() => this.composer?.setText(draft ?? ''));
+  }
+
+  /** This side chat is the one shown; a new one that got its id with its first message still is. */
+  private isStill(side: SidePanelState | null): boolean {
+    if (!side || !this.shown) return false;
+    return side.sideId ? side.sideId === this.shown.sideId : side.forkMessageId === this.shown.forkMessageId;
+  }
+
   /** The composer sent a message: with the files attached in it. */
   async onMessageSent(text: string): Promise<void> {
     const files = this.pendingFiles;
-    if ((!text.trim() && !files.length) || this.sending || this.streaming) return;
+    if (!text.trim() && !files.length) return;
     this.pendingFiles = [];
     await this.send(text, files);
   }
@@ -230,9 +256,12 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
     if ((voice as any).isSent) return;
     (voice as any).isSent = true;
     this.transcribing = true;
+    const side = this.shown;
     const transcript = await transcriptOf(voice);
+    // An answer may have begun while it was recorded
+    await firstValueFrom(this.isStreaming$.pipe(filter(writing => !writing)));
     this.transcribing = false;
-    await this.send(transcript, [voice]);
+    if (this.isStill(side)) await this.send(transcript, [voice]);
   }
 
   private async send(text: string, files: FilePreview[]): Promise<void> {
