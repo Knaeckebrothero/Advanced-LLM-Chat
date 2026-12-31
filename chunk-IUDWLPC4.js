@@ -1,0 +1,1 @@
+import{m as t}from"./chunk-S26V55E7.js";import{d as o,n as a}from"./chunk-WCPPH3VH.js";function s(r,i){return o(this,null,function*(){let e=r.open(t,{data:i,panelClass:"catalog-dialog-panel",backdropClass:"custom-backdrop",maxWidth:"95vw",width:"440px",autoFocus:"first-tabbable"});return(yield a(e.afterClosed()))===!0})}export{s as a};
