@@ -93,6 +93,7 @@ def _scene(
         "instruction": scene["instruction"],
         "script": scene["script"],
         "scriptVersion": text_version(scene["script"]),
+        "change": scene["change"],  # Which change made it as it is (versions.py)
         "lines": [
             {
                 "speaker": line.speaker,

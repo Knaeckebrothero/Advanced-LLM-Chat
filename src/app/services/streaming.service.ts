@@ -186,6 +186,22 @@ export class StreamingService {
     return (await response.json()).stopped === true;
   }
 
+  /**
+   * Tell the answer that is being written that the user's next message waits for its end (or no
+   * longer does): a story's builder then ends its wait for scenes or voices.
+   */
+  async messageWaits(conversationId: string, waits: boolean): Promise<void> {
+    const response = await fetch(`${this.apiUrl}/api/message/waits?ngsw-bypass=true`, {
+      method: 'POST',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ conversationId, waits })
+    });
+    if (!response.ok) {
+      throw new StreamHttpError(response.status, response.statusText);
+    }
+  }
+
   /** The headers of the answer requests: the CSRF token and family mode. */
   private headers(): Record<string, string> {
     const headers: Record<string, string> = {

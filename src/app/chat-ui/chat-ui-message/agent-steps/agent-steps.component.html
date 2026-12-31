@@ -93,7 +93,7 @@
             <mat-icon>history</mat-icon>
             {{ 'knowledgeBase.openChat' | translate }}
           </a>
-          <div class="step-metadata" *ngIf="step.metadata && !isMcpStep(step) && !filesOf(step) && !chatOf(step)">
+          <div class="step-metadata" *ngIf="step.metadata && !isMcpStep(step) && !filesOf(step) && !chatOf(step) && !progressOf(step)">
             <pre class="metadata-json">{{ step.metadata | json }}</pre>
           </div>
         </ng-template>

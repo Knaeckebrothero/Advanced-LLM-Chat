@@ -282,7 +282,7 @@ async def run_agent(
     *,
     system_prompt: str,
     tools: Optional[ToolRegistry] = None,
-    max_steps: int = AGENT_MAX_STEPS,
+    max_steps: Optional[int] = None,
     client: Any = None,
     stopped_record: Optional[list[dict]] = None,
 ) -> AsyncIterator[tuple[str, Any]]:
@@ -294,7 +294,8 @@ async def run_agent(
         messages: The conversation in the OpenAI Chat Completions format (not modified).
         system_prompt: The system prompt (see build_system_prompt).
         tools: The tools the model may call; only sent when config.supports_tools is set.
-        max_steps: Maximum number of model calls. The last one is made without
+        max_steps: Maximum number of model calls, without it what the tools need
+            (ToolRegistry.max_steps) or AGENT_MAX_STEPS. The last one is made without
             tools, so the model answers with what it has.
         client: An SDK client to use instead of the shared one (tests, smoke test).
         stopped_record: Gets the tool record if the answer is stopped before its end.
@@ -310,6 +311,8 @@ async def run_agent(
         log.info(
             f"{config.display_name} does not support tools; answering without them"
         )
+    if max_steps is None:
+        max_steps = max(AGENT_MAX_STEPS, tools.max_steps if tools else 0)
     max_steps = max(1, max_steps)
 
     history = list(messages)

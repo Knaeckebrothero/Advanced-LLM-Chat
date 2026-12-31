@@ -1420,6 +1420,10 @@
         "cast": "Look at the voices",
         "listen": "Listen",
         "result": "Result: {{title}}"
+      },
+      "progress": {
+        "written": "Scenes written: {{done}} of {{of}}",
+        "voiced": "Voices made: {{done}} of {{of}}"
       }
     }
   }

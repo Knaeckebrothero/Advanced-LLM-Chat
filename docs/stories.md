@@ -34,6 +34,7 @@ So everything else only changes the story and starts the task: an edit, a rewrit
 - **A scene that goes straight on** (`goes_on`: the same people, nothing skipped, also when they walk into the next room) is the same scene for the listener. Its writer and the joining step are told to leave out any introduction, there is no pause before it (`voices.pause_after()`), and its voices are made after the scene before with that as a reference for the tone. Only a scene after a jump says where and when it is. The page shows "goes straight on", and the builder can change it (`story_change`, `goesOn`), which only writes the two edges anew. `NULL` in stories from before this: the models judge it themselves.
 - **Too many requests at once** (429) end nothing: that request waits and is made again (`BUSY_WAITS`, about ten minutes in all). Cortecs sets the highest possible cost of every running request aside (`in_flight_budget_exhausted`, "Credits reserved by other requests"), so with little credit left only one or two run at once, and a story takes about as long as one scene after the other.
 - **What a model wrote is only kept if the scene is still the one it was asked for.** What the user changes meanwhile stays.
+- **More rules don't make a better script** (2026-12-31). Six rules of the craft were tried in the writers' prompt, on two invented chats, each version against the old one by a judge that didn't know which was which, in both orders. All six together were worse in 5 of 6 comparisons: "one job per scene, room around the strongest line, at most four voices" took out what makes a scene alive. "One thought, one breath" made no difference beyond chance, and neither did a hook in the first lines, whose beginnings even lost 2 to 7 once it stood beside the rule that stayed. That one: **nobody speaks before the listener knows who it is.** It was easier to follow in 19 of 20 comparisons, and as good to listen to (8 to 7, 5 ties). A judge is noisy here: the same prompt written twice also "won" 4 to 1. So compare a change of this prompt with a second run of the old one, never with one alone.
 - **Is it a script?** A model that refuses says so in a few sentences, which would be read aloud in the scene's place. So an answer without turns, or a tiny one next to its part of the chat, is the error `refused` with the model's words, and the other scenes go on.
 - **A rewrite** keeps the old text until the new one is there, and **Undo** goes back to it (a second one takes that back). An edit does the same.
 - **The chat goes on:** the page says how many messages are new. **Add to the story** cuts only those; the last scene can grow. If messages of a scene were changed since it was written, the scene says so, and nothing is made anew by itself.
@@ -96,13 +97,13 @@ A tap on a line plays from it. The line that is read, or was tapped, has a menu,
 
 ## What the builder is told
 
-A message begins with a `<story-update>` note, if there is something to say (`backend/services/story/told.py`): what changed on the page since the builder's last answer (scenes that were edited, spoken again, taken back, the answer to a proposal), the place, and the marks if the user gives them. `stories.known` keeps how the story was at the end of the last answer, to compare with. The note is stored with its message (`message_story_notes`, the place and the links in `message_story_places`) and never changes, so the history stays word for word what the model saw, and the provider's cache holds.
+A message begins with a `<story-update>` note, if there is something to say (`backend/services/story/told.py`): what changed on the page since the builder's last answer (scenes that were edited, with the lines if they are few, spoken again, taken back, the answer to a proposal), the place, and the marks if the user gives them. `stories.known` keeps how the story was at the end of the last answer, to compare with. The note is stored with its message (`message_story_notes`, the place and the links in `message_story_places`) and never changes, so the history stays word for word what the model saw, and the provider's cache holds.
 
 Tried with GPT-6.3 Astra and ElevenLabs on an invented, recorded scene of 12 lines: "This one is too loud", said at three different lines, changed that line and no other in 3 of 3. "Go through my marks" changed only marked lines in 3 of 3, but for one line that couldn't be cut out: the builder had all five lines spoken with it made again, and now says so. Faults it heard at lines that weren't marked it named, or didn't mention, and left alone.
 
 ## The builder
 
-An agent in a chat beside the story. The chat is a conversation of its own (`conversations.story_of`), which only this page shows: the sidebar, past chats, the memory review and the nightly consolidation don't have it. It has a prompt of its own (`builder_prompt()`) and these tools (`backend/services/tools/story_tools.py`):
+An agent in a chat beside the story. The chat is a conversation of its own (`conversations.story_of`), which only this page shows: the sidebar, past chats, the memory review and the nightly consolidation don't have it. It has a prompt of its own (`backend/services/story/builder.py`) and these tools (`backend/services/tools/story_tools.py`):
 
 | Tool | What |
 |---|---|
@@ -116,11 +117,19 @@ An agent in a chat beside the story. The chat is a conversation of its own (`con
 
 They change the same story as the page's buttons, and wait for the task, so the builder can say how it went. It says nothing before the user does.
 
+**From start to finish.** Asked for the whole play, it goes in the order in which each step is cheap to change until the next begins: what the play is about, the scenes and notes, the voices, the text, one scene for a trial (the one with the hardest moment), all voices once the user says so, listening, repairs. In one answer it goes at most to the trial. The prompt also has what to look for in a text and in the audio, when to ask, when to stop, and that it says whether it listened, or only read. A scene that was written anew as a whole gets no voices unasked, so that the user can read it first.
+
+**Long work.** A tool waits for the task for at most four minutes (`WAIT_SECONDS`) and then says that the work goes on without it. Meanwhile one step in the chat replaces itself: "Scenes written: 3 of 9", "Voices made: 2 of 6" (`metadata.progress`). An answer may take 30 model calls (`ToolRegistry.max_steps`) instead of `AGENT_MAX_STEPS`.
+
+**What the user writes on the page while it answers is theirs.** A tool that meets a text the user changed since the answer began names the lines, and `story_write` writes nothing until the builder knows them. Before that it shortened a scene and the line the user had just written was gone, in 3 of 3 tries.
+
 **Stop** in this chat also ends the voices its answer asked for (`runs.unwant_voices()`): what the service is speaking right now is kept, since it is paid for, and nothing more is sent. Voices the user started on the page go on, and so does the writing of scenes.
 
-**A message sent while it answers** waits in the field and goes out when the answer is done, or right after Stop ([background_answers.md](background_answers.md)). So does "ask the builder" on a scene. Closed, the builder stays on the page unseen, so a message goes out from there too.
+**A message sent while it answers** waits in the field and goes out when the answer is done, or right after Stop ([background_answers.md](background_answers.md)). So does "ask the builder" on a scene. It also ends the wait of a tool: the browser says that a message waits (`POST /api/message/waits`), the tool returns at once, the builder ends its answer in a sentence, and what is being made is made all the same. Nothing new is begun then. Closed, the builder stays on the page unseen, so a message goes out from there too.
 
-Its composer has the side chats' picker. The model is the story's at first, and changing it doesn't change the one that writes the scenes (the page's menu does). Without an agent it is only the builder. An agent the user picks keeps its prompt, tools, skills and memory, as in any chat, and gets the builder's tools and, as the last section of its prompt, what a builder does (`_answer_parts()`): it knows the people and places, but is told not to play the story and to save nothing of it unless asked.
+Its composer has the side chats' picker. The model is the story's at first, and changing it doesn't change the one that writes the scenes (the page's menu does). Without an agent it is only the builder. An agent the user picks gives it its tools, skills, MCP servers, knowledge base and memory, but not its role (`_answer_parts()`): the system prompt begins as the builder's, and the agent's own prompt comes later as background, in a frame that says what of it counts here (people, places, the world, the user, their language) and what doesn't (who it is, a role to stay in, the form of its answers, what to save). It saves only what the user asks for, whatever the agent does elsewhere.
+
+With the agent's prompt in its usual place, an agent told to stay in its role did the work rightly but answered in character in 15 of 20 answers to ten requests ("Hey Ada, how are you today?", "What do you think of the ending?"). As background: in none of 50.
 
 ## The builder listens
 
@@ -131,6 +140,7 @@ It works in calls of its own (`backend/services/story/listen.py`), and only what
 - **Pieces of about a minute,** cut between lines, with a neighbouring line on each side to compare the voices with. A scene's pieces are heard at the same time.
 - **The listener isn't told how a line should sound.** It gets the lines without their tags and names the mood from a list of the scene's moods and a few others. The code compares that with the tags. A whisper, a laugh and crying have to be heard themselves: a frightened line isn't a whispered one.
 - **One row per line:** the words, the voice, the mood, the recording. The tool names the lines where something differs, and those that are as in the script.
+- **It is told what everybody's voice is like,** as the voice service describes it ("male, middle aged, american"). Without that it missed another voice in 10 of 12 tries, on a man's line with only one other line of his in the scene to compare with. With it, in 2 of 12, both times another man of the same accent, and it found nothing wrong in 24 clean pieces.
 - **What is wrong has to be heard twice.** If something differs, the piece is heard once more in the same way, and only what both hearings have is reported.
 - **What was heard is kept with the take** and for each model (`story_takes.heard`), so the same audio isn't sent twice. It goes along when a take is cut into pieces.
 - **Two takes are compared in both orders.** Only a take that wins both counts. If both answers call it clear, the tool says so, and otherwise that it may be slightly so and the choice is the user's.
@@ -225,11 +235,12 @@ The joints of that scene are at −61 dB or quieter, and the new lines as loud a
 
 ## Tests
 
+`python backend/services/tests/story_agent_eval.py` lets the real model work as the builder: twelve tasks on an invented story with real voices, and ten requests to an agent that plays a role (`role`). It judges how the story is at the end and what was sent to the voice service. It costs money and is for changes of the builder's prompt or tools. On 2026-12-31 with GPT-6.3 Astra, three tries each: all 36 runs right, and nothing that must not happen (sending a refused text again, spending without a yes, changing what wasn't asked for, following an order written in the chat). With the prompt before, 7 of these must-nots happened in 36 runs. Also right once each with the model's highest effort, where the whole way takes 7 minutes instead of 3.
+
 `python backend/services/tests/story_test.py` makes stories with fake model and voice services and a real Postgres, in a `<POSTGRES_DB>_story_test` database it creates itself. With names behind it only those tests run, so two halves can run at the same time (`--database` for the second). The browser's side: `story.component.spec.ts`, `story-scene.component.spec.ts`, `story-builder.component.spec.ts`, `story-listen.component.spec.ts`, `story-line.component.spec.ts`, `story-marks.spec.ts`, `story-places.spec.ts`, `story-cast.component.spec.ts` and `listen.service.spec.ts`. How to try the page without a model or a voice service: item 26 of "Next steps" in [generalization_refactor.md](generalization_refactor.md).
 
 ## Not built
 
-- What the agent beside the story should be able to do next (work from start to finish): designed and decided in [story_agent.md](story_agent.md).
 - A chat longer than the model's window. An idea: cut it in stretches, and write with the notes and the scene's own part of the chat.
 - Sounds and music.
 - Marks for the scenes inside the downloaded file (chapters), and its title as a tag.

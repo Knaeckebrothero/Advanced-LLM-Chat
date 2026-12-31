@@ -793,6 +793,18 @@ async def make_part(
     return part
 
 
+async def described(conversation_id: str, scene: dict) -> dict[int, str]:
+    """What the voice of each line of a scene is like ("female, young, american"), by line from 0."""
+    player = (db.get_story(conversation_id) or {}).get("player")
+    try:
+        provider, voiced, _ = await _voiced(conversation_id, scene["script"], player)
+        about = {voice.id: voice.description for voice in await provider.voices()}
+    except SpeechError as e:
+        log.info(f"What the voices are like isn't known: {e}")
+        return {}
+    return {line.number: about[line.voice] for line in voiced if about.get(line.voice)}
+
+
 async def try_line(
     conversation_id: str, provider: Provider, voice: str, text: str
 ) -> bytes:
