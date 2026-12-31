@@ -18,6 +18,25 @@
     "close": "Close sidebar",
     "logoutConfirm": "Do you want to log out?"
   },
+  "chatSearch": {
+    "title": "Search chats",
+    "placeholder": "Search all chats",
+    "clear": "Clear the search",
+    "close": "Close the search",
+    "searching": "Searching",
+    "results": "Chats and messages found",
+    "recent": "Recent chats",
+    "user": "You",
+    "system": "System message",
+    "more": "Show {{count}} more matches",
+    "moreOne": "Show 1 more match",
+    "moreChats": "Only the chats with the newest matches are listed. Add a word to find older ones.",
+    "nothing": "Nothing found for “{{query}}”",
+    "nothingHint": "A message must contain every word. Put quotes around words that stand together.",
+    "onDevice": "The server can't be reached: only what this device has was searched.",
+    "failed": "The messages could not be searched.",
+    "messageGone": "The message isn't there any more."
+  },
   "Type your message...": "Type your message...",
   "composer": {
     "message": "Message",
@@ -29,6 +48,7 @@
     "fileTooLarge": "Not attached, larger than {{size}} MB: {{names}}",
     "dropFiles": "Drop the files to attach them",
     "sendsAfterUpload": "Sends as soon as the files are uploaded",
+    "sendsAfterAnswer": "Sends when the answer is done",
     "stop": "Stop answering",
     "generate": "Generate an answer",
     "generateMore": "Generate another answer (the agent goes on)",
@@ -175,6 +195,7 @@
   },
   "message": {
     "readOutLoud": "Read out loud",
+    "audioReady": "Listen (the audio is ready)",
     "edit": "Edit",
     "save": "Save",
     "saveAndResend": "Save and answer again",
@@ -284,6 +305,7 @@
     "capability": {
       "tools": "Tools",
       "vision": "Image input",
+      "audio": "Understands audio",
       "thinking": "Thinking",
       "thinkingOptional": "Thinking (optional)"
     },
@@ -429,6 +451,7 @@
         "tokensHint": "In tokens",
         "passbackHint": "Kimi K3 and Qwen with preserve_thinking need their reasoning back during tool calls",
         "maxImagesHint": "As many as the provider takes. Empty: no limit; above it the oldest images are left out",
+        "audioHint": "For a story's builder: with this model it can listen to the voices. The story's audio then goes to this provider, in the chats where somebody picks the model.",
         "scaleUploadsHint": "Like the images of tools. Off: as uploaded, with more detail and more tokens on models that don't scale them down themselves",
         "requestSection": "Request settings",
         "apiHint": "OpenAI's GPT-6 models need the Responses API for tools",
@@ -1206,7 +1229,9 @@
       "tooFew": "That isn't enough for all of them.",
       "refused": "Ready, except for a part of {{titles}}. Without it, the story skips that part.",
       "ready": "Your story is ready: about {{minutes}} min.",
-      "alsoRefused": "A part of {{titles}} was refused."
+      "alsoRefused": "A part of {{titles}} was refused.",
+      "again": "Speaking a line again. You can listen to the story as it is meanwhile.",
+      "againSome": "Speaking {{count}} lines again. You can listen to the story as it is meanwhile."
     },
     "status": {
       "waiting": "Waiting",
@@ -1239,6 +1264,37 @@
     "editNotes": "Edit the notes",
     "writeNotes": "Write the notes",
     "notesLater": "They count for scenes that are written from now on.",
+    "cast": {
+      "title": "Voices",
+      "for": "Voice for {{name}}",
+      "change": "Pick another voice",
+      "player": "your character",
+      "chosen": "picked for this story",
+      "gone": "This voice isn't there any more",
+      "nobody": "Nobody speaks yet.",
+      "search": "Search, e.g. young british",
+      "female": "Female",
+      "male": "Male",
+      "none": "No voice has all of these words.",
+      "now": "now",
+      "speaks": "speaks {{names}}",
+      "try": "Hear this with {{voice}}",
+      "tryFor": "Hear this with {{voice}}, about {{credits}} credits",
+      "refused": "The voice service refused this line with this voice.",
+      "counting": "Counting what it takes…",
+      "free": "Nothing has to be spoken again for it.",
+      "price": "What {{name}} says in {{scenes}} scenes has to be spoken again: about {{credits}} credits, once you have the voices made.",
+      "priceOne": "What {{name}} says in one scene has to be spoken again: about {{credits}} credits, once you have the voices made.",
+      "takes": "What {{name}} says in {{scenes}} scenes has to be spoken again.",
+      "takesOne": "What {{name}} says in one scene has to be spoken again.",
+      "mannerHint": "For who writes the scenes. It counts for what is written from now on, and changes no voice.",
+      "take": "Take this voice",
+      "changed": "{{name}} has another voice now.",
+      "mannerChanged": "Saved how {{name}} speaks.",
+      "agents": "Back to the agent's voices",
+      "agentsFor": "Back to the agent's voices, about {{credits}} credits",
+      "agentsNow": "The story has the agent's voices again."
+    },
     "goesOn": "goes straight on",
     "message": "message {{messages}}",
     "messages": "messages {{messages}}",
@@ -1263,6 +1319,82 @@
     "rewrite": "Rewrite",
     "wish": "What should change?",
     "wishExample": "e.g. more of his nerves, less small talk",
+    "changedMeanwhile": "It was changed at the same moment, so nothing happened. Have a look and try again.",
+    "since": {
+      "title": "Changed since",
+      "what": "These were changed again after that: {{names}}.",
+      "ask": "Should they stay as they are now, or go back as well? You can undo this again.",
+      "all": "Nothing else of it is left, so going back takes this with it. You can undo this again.",
+      "whole": "Scenes were added, removed or changed since, so only the whole story can go back to what it was then. You can undo this again.",
+      "keep": "Keep them",
+      "take": "Go back too",
+      "takeAll": "Whole story back"
+    },
+    "again": {
+      "line": "Speak again",
+      "lines": "Speak these {{count}} lines again",
+      "price": "about {{credits}} credits",
+      "together": "The line can't be cut out of them.",
+      "speaking": "Being spoken again…",
+      "takes": "Takes",
+      "take": "Take {{number}} of {{count}}",
+      "before": "The take before",
+      "after": "The take after",
+      "refused": "The voice service refused to speak it again. The take before stays.",
+      "failed": "It couldn't be spoken again. The take before stays.",
+      "refusedBefore": "The voice service refused this line before. It takes it with other words or another voice."
+    },
+    "line": {
+      "menu": "What to do with this line",
+      "edit": "Edit",
+      "ask": "Ask",
+      "title": "Scene {{scene}}, line {{line}}",
+      "hint": "Words in [square brackets] say how it is spoken and are not read out.",
+      "saveAndSpeak": "Save and speak",
+      "saveAndSpeakFor": "Save and speak, about {{credits}} credits"
+    },
+    "mark": {
+      "set": "Mark",
+      "remove": "Unmark",
+      "hint": "Mark the line you hear. It plays on.",
+      "marked": "Marked",
+      "of": "Marked: “{{words}}”",
+      "before": "I mean the line before",
+      "after": "I mean the line after",
+      "why": "What is wrong?",
+      "loud": "Too loud",
+      "quiet": "Too quiet",
+      "voice": "Wrong voice",
+      "tone": "Wrong tone",
+      "words": "Wrong words",
+      "one": "1 mark",
+      "some": "{{count}} marks",
+      "list": "Your marks",
+      "give": "Give to the builder",
+      "goThrough": "Go through my marks.",
+      "newTake": "New take",
+      "newText": "New text"
+    },
+    "place": {
+      "scene": "Scene {{number}}",
+      "line": "Scene {{number}}, line {{line}}",
+      "leave": "The message is not about this place",
+      "gone": "This place isn't in the story any more."
+    },
+    "proposal": {
+      "title": "Make these voices?",
+      "scene": "Scene {{scenes}}",
+      "scenes": "Scenes {{scenes}}",
+      "line": "Scene {{scene}}, again:",
+      "seconds": "About {{seconds}} s of audio",
+      "minutes": "About {{minutes}} min of audio",
+      "no": "No"
+    },
+    "newer": {
+      "scene": "This scene was changed while you edited it. It says this now:",
+      "notes": "The notes were changed while you edited them. They say this now:",
+      "saveMine": "Save mine instead"
+    },
     "builder": {
       "title": "Builder",
       "subtitle": "Knows the chat and the story. Tell it what to change.",
@@ -1270,13 +1402,28 @@
       "placeholder": "What should change?",
       "askRefused": "What did the voice service refuse in scene {{number}}, “{{title}}”?",
       "askNotWritten": "Scene {{number}}, “{{title}}”, wasn't written. What can we do?",
+      "askNotAgain": "The voice service refused to speak a line of scene {{number}}, “{{title}}”, again. What can we do?",
+      "changed": "Changed:",
+      "takenBack": "Taken back:",
+      "bringBack": "Bring back",
+      "new": "new",
+      "gone": "removed",
+      "more": "{{count}} more",
+      "titleOf": "the title",
+      "voicesOf": "voice of {{names}}",
       "steps": {
         "read": "Read the story",
         "write": "Write scenes",
         "edit": "Edit a scene",
         "change": "Change the story",
         "voice": "Make the voices",
+        "cast": "Look at the voices",
+        "listen": "Listen",
         "result": "Result: {{title}}"
+      },
+      "progress": {
+        "written": "Scenes written: {{done}} of {{of}}",
+        "voiced": "Voices made: {{done}} of {{of}}"
       }
     }
   }

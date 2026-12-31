@@ -18,6 +18,25 @@
     "close": "Seitenleiste schließen",
     "logoutConfirm": "Möchtest du dich abmelden?"
   },
+  "chatSearch": {
+    "title": "Chats durchsuchen",
+    "placeholder": "Alle Chats durchsuchen",
+    "clear": "Suche leeren",
+    "close": "Suche schließen",
+    "searching": "Suche läuft",
+    "results": "Gefundene Chats und Nachrichten",
+    "recent": "Letzte Chats",
+    "user": "Du",
+    "system": "Systemnachricht",
+    "more": "{{count}} weitere Treffer anzeigen",
+    "moreOne": "1 weiteren Treffer anzeigen",
+    "moreChats": "Nur die Chats mit den neuesten Treffern sind aufgelistet. Mit einem weiteren Wort findest du ältere.",
+    "nothing": "Nichts gefunden für „{{query}}“",
+    "nothingHint": "Eine Nachricht muss jedes Wort enthalten. Setze Wörter, die zusammenstehen, in Anführungszeichen.",
+    "onDevice": "Der Server ist nicht erreichbar: Nur was dieses Gerät hat, wurde durchsucht.",
+    "failed": "Die Nachrichten konnten nicht durchsucht werden.",
+    "messageGone": "Die Nachricht gibt es nicht mehr."
+  },
   "Type your message...": "Schreib deine Nachricht…",
   "composer": {
     "message": "Nachricht",
@@ -29,6 +48,7 @@
     "fileTooLarge": "Nicht angehängt, größer als {{size}} MB: {{names}}",
     "dropFiles": "Dateien ablegen, um sie anzuhängen",
     "sendsAfterUpload": "Wird gesendet, sobald die Dateien hochgeladen sind",
+    "sendsAfterAnswer": "Wird gesendet, wenn die Antwort fertig ist",
     "stop": "Antwort abbrechen",
     "generate": "Antwort generieren",
     "generateMore": "Weitere Antwort generieren (der Agent schreibt weiter)",
@@ -175,6 +195,7 @@
   },
   "message": {
     "readOutLoud": "Vorlesen",
+    "audioReady": "Anhören (das Audio ist schon da)",
     "edit": "Bearbeiten",
     "save": "Speichern",
     "saveAndResend": "Speichern und neu beantworten",
@@ -284,6 +305,7 @@
     "capability": {
       "tools": "Werkzeuge",
       "vision": "Bildeingabe",
+      "audio": "Versteht Ton",
       "thinking": "Nachdenken",
       "thinkingOptional": "Nachdenken (optional)"
     },
@@ -429,6 +451,7 @@
         "tokensHint": "In Tokens",
         "passbackHint": "Kimi K3 und Qwen mit preserve_thinking brauchen ihren Gedankengang bei Werkzeugaufrufen zurück",
         "maxImagesHint": "So viele, wie der Anbieter annimmt. Leer: kein Limit; darüber werden die ältesten Bilder weggelassen",
+        "audioHint": "Für die Regie einer Geschichte: Mit diesem Modell kann sie sich die Stimmen anhören. Der Ton der Geschichte geht dann an diesen Anbieter, in den Chats, in denen jemand das Modell auswählt.",
         "scaleUploadsHint": "Wie die Bilder von Werkzeugen. Aus: wie hochgeladen, mit mehr Details und mehr Tokens bei Modellen, die sie nicht selbst verkleinern",
         "requestSection": "Anfrage-Einstellungen",
         "apiHint": "Die GPT-6-Modelle von OpenAI brauchen die Responses API für Werkzeuge",
@@ -1206,7 +1229,9 @@
       "tooFew": "Das reicht nicht für alle.",
       "refused": "Fertig, bis auf einen Teil von {{titles}}. Ohne ihn überspringt die Geschichte diese Stelle.",
       "ready": "Deine Geschichte ist fertig: etwa {{minutes}} Min.",
-      "alsoRefused": "Ein Teil von {{titles}} wurde abgelehnt."
+      "alsoRefused": "Ein Teil von {{titles}} wurde abgelehnt.",
+      "again": "Eine Zeile wird noch einmal gesprochen. Du kannst die Geschichte so lange anhören, wie sie ist.",
+      "againSome": "{{count}} Zeilen werden noch einmal gesprochen. Du kannst die Geschichte so lange anhören, wie sie ist."
     },
     "status": {
       "waiting": "Wartet",
@@ -1239,6 +1264,37 @@
     "editNotes": "Notizen bearbeiten",
     "writeNotes": "Notizen schreiben",
     "notesLater": "Sie gelten für Szenen, die ab jetzt geschrieben werden.",
+    "cast": {
+      "title": "Stimmen",
+      "for": "Stimme für {{name}}",
+      "change": "Eine andere Stimme wählen",
+      "player": "deine Figur",
+      "chosen": "für diese Geschichte gewählt",
+      "gone": "Diese Stimme gibt es nicht mehr",
+      "nobody": "Es spricht noch niemand.",
+      "search": "Suchen, z. B. young british",
+      "female": "Weiblich",
+      "male": "Männlich",
+      "none": "Keine Stimme hat alle diese Wörter.",
+      "now": "jetzt",
+      "speaks": "spricht {{names}}",
+      "try": "Mit {{voice}} anhören",
+      "tryFor": "Mit {{voice}} anhören, etwa {{credits}} Credits",
+      "refused": "Der Sprachdienst hat diese Zeile mit dieser Stimme abgelehnt.",
+      "counting": "Es wird gezählt, was das kostet…",
+      "free": "Dafür muss nichts neu gesprochen werden.",
+      "price": "Was {{name}} in {{scenes}} Szenen sagt, muss neu gesprochen werden: etwa {{credits}} Credits, sobald du die Stimmen erstellen lässt.",
+      "priceOne": "Was {{name}} in einer Szene sagt, muss neu gesprochen werden: etwa {{credits}} Credits, sobald du die Stimmen erstellen lässt.",
+      "takes": "Was {{name}} in {{scenes}} Szenen sagt, muss neu gesprochen werden.",
+      "takesOne": "Was {{name}} in einer Szene sagt, muss neu gesprochen werden.",
+      "mannerHint": "Für das Modell, das die Szenen schreibt. Es gilt für alles, was ab jetzt geschrieben wird, und ändert keine Stimme.",
+      "take": "Diese Stimme nehmen",
+      "changed": "{{name}} hat jetzt eine andere Stimme.",
+      "mannerChanged": "Gespeichert, wie {{name}} spricht.",
+      "agents": "Zurück zu den Stimmen des Agenten",
+      "agentsFor": "Zurück zu den Stimmen des Agenten, etwa {{credits}} Credits",
+      "agentsNow": "Die Geschichte hat wieder die Stimmen des Agenten."
+    },
     "goesOn": "geht nahtlos weiter",
     "message": "Nachricht {{messages}}",
     "messages": "Nachrichten {{messages}}",
@@ -1263,6 +1319,82 @@
     "rewrite": "Neu schreiben",
     "wish": "Was soll sich ändern?",
     "wishExample": "z. B. mehr Nervosität, weniger Smalltalk",
+    "changedMeanwhile": "Das wurde im selben Moment geändert, darum ist nichts passiert. Schau es dir an und versuch es noch einmal.",
+    "since": {
+      "title": "Seitdem geändert",
+      "what": "Das wurde danach noch einmal geändert: {{names}}.",
+      "ask": "Soll das bleiben, wie es jetzt ist, oder auch zurückgehen? Du kannst es wieder rückgängig machen.",
+      "all": "Mehr ist davon nicht übrig, also geht das mit zurück. Du kannst es danach wiederherstellen.",
+      "whole": "Seitdem kamen Szenen dazu, fielen weg oder wurden geändert. Darum kann nur die ganze Geschichte auf den Stand von damals zurück. Du kannst es wieder rückgängig machen.",
+      "keep": "So lassen",
+      "take": "Auch zurück",
+      "takeAll": "Ganze Geschichte zurück"
+    },
+    "again": {
+      "line": "Noch einmal sprechen",
+      "lines": "Diese {{count}} Zeilen noch einmal sprechen",
+      "price": "etwa {{credits}} Credits",
+      "together": "Die Zeile lässt sich nicht herausschneiden.",
+      "speaking": "Wird noch einmal gesprochen…",
+      "takes": "Aufnahmen",
+      "take": "Aufnahme {{number}} von {{count}}",
+      "before": "Die Aufnahme davor",
+      "after": "Die Aufnahme danach",
+      "refused": "Der Sprachdienst wollte sie nicht noch einmal sprechen. Die Aufnahme von vorher bleibt.",
+      "failed": "Das hat nicht geklappt. Die Aufnahme von vorher bleibt.",
+      "refusedBefore": "Der Sprachdienst hat diese Zeile schon einmal abgelehnt. Mit anderen Worten oder einer anderen Stimme nimmt er sie."
+    },
+    "line": {
+      "menu": "Was mit dieser Zeile geschehen soll",
+      "edit": "Ändern",
+      "ask": "Fragen",
+      "title": "Szene {{scene}}, Zeile {{line}}",
+      "hint": "Wörter in [eckigen Klammern] sagen, wie sie gesprochen wird, und werden nicht vorgelesen.",
+      "saveAndSpeak": "Speichern und sprechen",
+      "saveAndSpeakFor": "Speichern und sprechen, etwa {{credits}} Credits"
+    },
+    "mark": {
+      "set": "Markieren",
+      "remove": "Markierung entfernen",
+      "hint": "Die Zeile markieren, die du hörst. Es läuft weiter.",
+      "marked": "Markiert",
+      "of": "Markiert: „{{words}}“",
+      "before": "Ich meine die Zeile davor",
+      "after": "Ich meine die Zeile danach",
+      "why": "Was stimmt nicht?",
+      "loud": "Zu laut",
+      "quiet": "Zu leise",
+      "voice": "Falsche Stimme",
+      "tone": "Falscher Ton",
+      "words": "Falsche Wörter",
+      "one": "1 Markierung",
+      "some": "{{count}} Markierungen",
+      "list": "Deine Markierungen",
+      "give": "An die Regie geben",
+      "goThrough": "Geh meine Markierungen durch.",
+      "newTake": "Neue Aufnahme",
+      "newText": "Neuer Text"
+    },
+    "place": {
+      "scene": "Szene {{number}}",
+      "line": "Szene {{number}}, Zeile {{line}}",
+      "leave": "Die Nachricht meint nicht diese Stelle",
+      "gone": "Diese Stelle gibt es in der Geschichte nicht mehr."
+    },
+    "proposal": {
+      "title": "Diese Stimmen erstellen?",
+      "scene": "Szene {{scenes}}",
+      "scenes": "Szenen {{scenes}}",
+      "line": "Szene {{scene}}, noch einmal:",
+      "seconds": "Etwa {{seconds}} s Ton",
+      "minutes": "Etwa {{minutes}} Min. Ton",
+      "no": "Nein"
+    },
+    "newer": {
+      "scene": "Diese Szene wurde geändert, während du sie bearbeitet hast. Jetzt steht hier:",
+      "notes": "Die Notizen wurden geändert, während du sie bearbeitet hast. Jetzt steht hier:",
+      "saveMine": "Stattdessen meinen Text speichern"
+    },
     "builder": {
       "title": "Regie",
       "subtitle": "Kennt den Chat und die Geschichte. Sag, was sich ändern soll.",
@@ -1270,13 +1402,28 @@
       "placeholder": "Was soll sich ändern?",
       "askRefused": "Was hat der Sprachdienst in Szene {{number}}, „{{title}}“, abgelehnt?",
       "askNotWritten": "Szene {{number}}, „{{title}}“, wurde nicht geschrieben. Was können wir tun?",
+      "askNotAgain": "Der Sprachdienst wollte eine Zeile in Szene {{number}}, „{{title}}“, nicht noch einmal sprechen. Was können wir tun?",
+      "changed": "Geändert:",
+      "takenBack": "Zurückgenommen:",
+      "bringBack": "Wiederherstellen",
+      "new": "neu",
+      "gone": "entfernt",
+      "more": "{{count}} weitere",
+      "titleOf": "der Titel",
+      "voicesOf": "Stimme von {{names}}",
       "steps": {
         "read": "Geschichte lesen",
         "write": "Szenen schreiben",
         "edit": "Szene bearbeiten",
         "change": "Geschichte ändern",
         "voice": "Stimmen erstellen",
+        "cast": "Stimmen ansehen",
+        "listen": "Anhören",
         "result": "Ergebnis: {{title}}"
+      },
+      "progress": {
+        "written": "Szenen geschrieben: {{done}} von {{of}}",
+        "voiced": "Stimmen erstellt: {{done}} von {{of}}"
       }
     }
   }
