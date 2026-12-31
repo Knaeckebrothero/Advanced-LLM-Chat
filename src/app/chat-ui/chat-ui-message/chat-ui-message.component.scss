@@ -49,6 +49,12 @@
       justify-content: flex-end;
     }
 
+    // The versions stand at the edge the message stands at
+    .answer-versions {
+      order: 1;
+      margin: 0 0 0 4px;
+    }
+
     // Attachments should align right too
     .message-attachments {
       justify-content: flex-end;
@@ -91,6 +97,12 @@
   .message-row--user .message-content-wrapper {
     flex: 0 1 auto;
     max-width: min(85%, 640px);
+  }
+
+  // While a message is edited, its card has the width of the thread
+  .message-row--user .message-content-wrapper:has(.message-body--editing) {
+    flex: 1 1 auto;
+    max-width: 100%;
   }
 
   // The card is the bubble here, no second one inside it
@@ -146,6 +158,15 @@
     .message-row--user .message-actions {
       left: auto;
       right: 0;
+    }
+
+    // What saving an edit does is part of the card
+    .message-actions--visible {
+      position: static;
+      padding: 0;
+      background: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }
 
     // What is always shown has a backing of its own until the rest shows
@@ -1244,11 +1265,38 @@
   }
 }
 
-// ‹ 2/3 ›: which version of the answer is shown (docs/answer_versions.md)
+// ‹ 2/3 ›: which version of the message is shown (docs/answer_versions.md)
 .answer-versions {
   display: inline-flex;
   align-items: center;
   margin-right: 4px;
+
+  // The versions have messages of their own after them
+  &--forked {
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+
+    .answer-versions__count,
+    .action-btn mat-icon {
+      color: var(--theme-primary);
+    }
+
+    .action-btn {
+      border-radius: 999px;
+    }
+  }
+
+  &__branches {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin-left: 10px;
+    fill: none;
+    stroke: var(--theme-primary);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
 
   &__count {
     min-width: 2.4em;
@@ -1281,6 +1329,23 @@
     border-color: var(--theme-secondary);
     box-shadow: var(--theme-shadow-glow);
   }
+}
+
+// Under the edit field: what saving does
+.edit-note {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 4px 8px 4px 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--theme-text-secondary);
+}
+
+// While a message is edited, the field has the width of the thread
+.message-row .message-content-wrapper:has(.message-body--editing) {
+  flex: 1 1 auto;
+  align-items: stretch;
+  max-width: 100%;
 }
 
 .message-action-error {
@@ -1666,7 +1731,7 @@ em {
 
 // Touch screens: your own messages show edit and delete only after a tap on them
 @media (max-width: 768px) and (hover: none) {
-  .message-row--user:not(.message-row--actions-open) .message-actions:not(.message-actions--visible) .action-btn {
+  .message-row--user:not(.message-row--actions-open) .message-actions:not(.message-actions--visible) > .action-btn {
     display: none;
   }
 }

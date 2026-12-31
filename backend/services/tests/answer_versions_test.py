@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Test of the versions of an answer (docs/answer_versions.md), through the real app (FastAPI's test
+Test of the versions of a message (docs/answer_versions.md), through the real app (FastAPI's test
 client), a real Postgres and the fake OpenAI server as the model.
 
 Regenerate writes a new version of an answer: it keeps the answer's id (its place), gets the history
@@ -14,7 +14,10 @@ version keeps its rating and tool record); switching (everything swaps, the vers
 up so an edit of the old text is refused, a summary that covers the answer and the cached speech
 go); a third version; a failed version without text, which the next one replaces; deleting the
 version shown, down to one, and the whole answer with its versions; the export and import of a
-conversation with them; a regenerateId the server doesn't have and one of a user message; stopping
+conversation with them; edits as versions (in place, and with the messages after them staying with
+the version before), versions with messages of their own inside each other, showing a message that
+isn't shown, deleting such versions, what the memory review reads, 409 while an answer is written,
+and all of it in a conversation file; a regenerateId the server doesn't have and one of a user message; stopping
 a new answer and a regeneration with Stop (docs/background_answers.md), also before the model
 wrote anything; and that only the owner can switch or delete versions.
 
@@ -64,6 +67,9 @@ RECORD = [
     {"role": "tool", "tool_call_id": "call_1", "content": "a fact"},
     {"role": "assistant", "content": "The first story"},
 ]  # A record ends with the answer's text
+# The ids of chat()
+FIRST = QUESTION + 100_000
+Q1, A1, Q2, A2, Q3, A3 = (FIRST + index * 1000 for index in range(6))
 FILES_DIR = tempfile.mkdtemp(prefix="versions-test-files-")
 
 
@@ -151,6 +157,58 @@ class Browser:
                 "messageId": message_id,
                 "position": position,
             },
+        )
+
+    def show(self, conversation_id: str, message_id: int, position: int = None):
+        return self.post(
+            "/api/message/alternatives/show",
+            json={
+                "conversationId": conversation_id,
+                "messageId": message_id,
+                "position": position,
+            },
+        )
+
+    def edit(self, conversation_id: str, message_id: int, text: str, **options) -> dict:
+        """Edit a message as the browser does, on the version the server has."""
+        response = self.client.patch(
+            "/api/message/patch",
+            headers=self.headers(),
+            json={
+                "id": message_id,
+                "conversationId": conversation_id,
+                "content": text,
+                "version": row(message_id)["version"],
+                **options,
+            },
+        )
+        assert response.status_code == 200, f"{response.status_code} {response.text}"
+        return response.json()
+
+    def answered(self, conversation_id: str, text: str, **body) -> int:
+        """Answer the conversation as stored with this text; the answer's id."""
+        server.script(answer(text))
+        events = self.stream(conversation_id, **body)
+        assert "done" in events, events
+        return events["done"]["messageId"]
+
+    def shown(self, conversation_id: str) -> list[str]:
+        """The texts of the conversation as the browser gets it, with the place of a version."""
+        return [
+            m["content"]
+            + (
+                f" {m['alternativePosition']}/{m['alternativeCount']}"
+                if m["alternativeCount"]
+                else ""
+            )
+            for m in self.messages(conversation_id)
+        ]
+
+    def tails(self, conversation_id: str, message_id: int):
+        return next(
+            m["alternativeTails"]
+            for m in self.messages(conversation_id)
+            if m["id"] == message_id
         )
 
     def delete_version(self, conversation_id: str, message_id: int):
@@ -482,15 +540,363 @@ def test_export_and_import():
     ), imported[1]
     assert alternatives(imported[1]["id"])[0][1] == "The second story"
 
-    # Versions of a user message, and a version that isn't there, are refused
-    wrong = json.loads(json.dumps(exported))
-    wrong["messages"][0]["alternatives"] = [
-        {"time": "2026-01-01T00:00:00Z", "content": "x"}
-    ]
-    assert browser.post("/api/conversation/import", json=wrong).status_code == 400
+    # A version that isn't there is refused
     wrong = json.loads(json.dumps(exported))
     wrong["messages"][1]["alternativePosition"] = 3
     assert browser.post("/api/conversation/import", json=wrong).status_code == 400
+
+
+def chat(conversation_id: str) -> None:
+    """Three questions with their answers: Q1 A1 Q2 A2 Q3 A3."""
+    for index, text in enumerate(["Q1", "A1", "Q2", "A2", "Q3", "A3"]):
+        message_id = FIRST + index * 1000
+        if text.startswith("Q"):
+            db.create_message(
+                message_id, conversation_id, "user", text, message_id // 1000
+            )
+        else:
+            db.create_agent_message(
+                message_id, conversation_id, "Assistant", message_id // 1000, text
+            )
+
+
+def parked(conversation_id: str) -> dict:
+    """What isn't shown: {(message, branch): [texts]}."""
+    return {
+        (row(message_id)["content"], branch): [m["content"] for m in rows]
+        for (message_id, branch), rows in db.get_parked_messages(
+            conversation_id
+        ).items()
+    }
+
+
+def test_edits_in_place():
+    """Manual editing: any message's edit is a version, and the messages after it are shared."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+
+    edited = browser.edit(conversation_id, Q2, "Q2 b", newVersion=True)
+    assert (
+        edited["content"],
+        edited["version"],
+        edited["alternativePosition"],
+        edited["alternativeCount"],
+        edited["alternativeTails"],
+    ) == ("Q2 b", 2, 2, 2, None), edited
+    browser.edit(conversation_id, A2, "A2 b", newVersion=True)
+    assert browser.shown(conversation_id) == [
+        "Q1",
+        "A1",
+        "Q2 b 2/2",
+        "A2 b 2/2",
+        "Q3",
+        "A3",
+    ]
+    assert browser.switch(conversation_id, Q2, 1).status_code == 200
+    assert browser.shown(conversation_id) == [
+        "Q1",
+        "A1",
+        "Q2 1/2",
+        "A2 b 2/2",
+        "Q3",
+        "A3",
+    ]
+    assert parked(conversation_id) == {}
+
+    # Without newVersion (an older version of the app) the text is replaced, as before
+    browser.edit(conversation_id, Q3, "Q3 b")
+    assert browser.shown(conversation_id)[4] == "Q3 b"
+
+    # Deleting the version shown keeps the messages after it
+    shown = browser.delete_version(conversation_id, Q2).json()
+    assert (shown["content"], shown["alternativeCount"]) == ("Q2 b", None), shown
+    assert len(browser.messages(conversation_id)) == 6
+
+
+def test_an_edit_keeps_what_belongs_to_the_version():
+    """An edited answer: steps, model and record stay with the old text, the rating isn't the new one's."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    seed(conversation_id)
+    edited = browser.edit(conversation_id, ANSWER, "A better story", newVersion=True)
+    assert edited["rating"] is None, edited
+    stored = row(ANSWER)
+    assert stored["agent_steps"] and stored["model_name"] == "Old model", stored
+    record = db.get_tool_record(ANSWER)
+    assert record[0]["tool_calls"] == RECORD[0]["tool_calls"], record
+    assert record[-1]["content"] == "A better story", record
+    assert alternatives(ANSWER) == [(1, "The first story", 1, RECORD)]
+
+    # A message's attachments stay with each of its versions
+    attachment = {"fileId": "file_1_ab", "fileName": "a.txt"}
+    db.create_message(
+        ANSWER + 1000,
+        conversation_id,
+        "user",
+        json.dumps({"content": "Look", "attachments": [attachment]}),
+        SECOND + 1,
+    )
+    browser.edit(conversation_id, ANSWER + 1000, "Look here", newVersion=True)
+    message = browser.messages(conversation_id)[-1]
+    assert message["content"] == "Look here" and message["attachments"], message
+    shown = browser.switch(conversation_id, ANSWER + 1000, 1).json()
+    assert shown["content"] == "Look" and shown["attachments"], shown
+
+
+def test_forks():
+    """Guided editing: the messages after an edited one stay with the version they followed."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    before = [m["id"] for m in browser.messages(conversation_id)]
+
+    edited = browser.edit(conversation_id, Q2, "Q2 b", fork=True)
+    assert edited["alternativeTails"] == [3, None], edited
+    server.reset()
+    browser.answered(conversation_id, "A2 b")
+    request = sent_text(server.requests[0])
+    assert "Q2 b" in request and "A2" not in request and "Q3" not in request, request
+    assert browser.shown(conversation_id) == ["Q1", "A1", "Q2 b 2/2", "A2 b"]
+    assert parked(conversation_id) == {("Q2 b", 0): ["A2", "Q3", "A3"]}
+
+    # Back: the messages are the ones they were
+    shown = browser.switch(conversation_id, Q2, 1).json()
+    assert shown["alternativeTails"] == [None, 1], shown
+    assert [m["id"] for m in browser.messages(conversation_id)] == before
+    server.reset()
+    browser.answered(conversation_id, "More")
+    assert "Q3" in sent_text(server.requests[0]) and "Q2 b" not in sent_text(
+        server.requests[0]
+    )
+
+    # A fork in a fork, and one more version that shares the messages of the version it was made from
+    browser.edit(conversation_id, Q3, "Q3 b", fork=True)
+    browser.answered(conversation_id, "A3 b")
+    browser.edit(conversation_id, Q2, "Q2 c", newVersion=True)
+    assert browser.shown(conversation_id) == [
+        "Q1",
+        "A1",
+        "Q2 c 3/3",
+        "A2",
+        "Q3 b 2/2",
+        "A3 b",
+    ]
+    assert browser.tails(conversation_id, Q2) == [None, 1, None]
+    browser.switch(conversation_id, Q2, 2)
+    assert browser.shown(conversation_id) == ["Q1", "A1", "Q2 b 2/3", "A2 b"]
+    assert browser.tails(conversation_id, Q2) == [3, None, 3]
+    browser.switch(conversation_id, Q2, 1)
+    assert browser.shown(conversation_id)[3:] == ["A2", "Q3 b 2/2", "A3 b"]
+    browser.switch(conversation_id, Q3, 1)
+    assert browser.shown(conversation_id)[3:] == ["A2", "Q3 1/2", "A3", "More"]
+
+    # A hidden message can't be changed; a deleted one takes everything that follows it along
+    browser.switch(conversation_id, Q2, 2)
+    assert browser.switch(conversation_id, Q3, 2).status_code == 404
+    response = browser.client.delete(
+        f"/api/message/delete/{conversation_id}/{Q2}", headers=browser.headers()
+    )
+    assert response.status_code == 204, response.text
+    assert browser.shown(conversation_id) == ["Q1", "A1", "A2 b"]
+    assert parked(conversation_id) == {}
+
+
+def test_showing_a_hidden_message():
+    """What a search found is shown with the versions on the way to it."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    browser.edit(conversation_id, Q3, "Q3 b", fork=True)
+    browser.answered(conversation_id, "A3 b")
+    browser.edit(conversation_id, Q1, "Q1 b", fork=True)
+    browser.answered(conversation_id, "A1 b")
+    assert browser.shown(conversation_id) == ["Q1 b 2/2", "A1 b"]
+
+    assert browser.show(conversation_id, A3).status_code == 204
+    assert browser.shown(conversation_id) == [
+        "Q1 1/2",
+        "A1",
+        "Q2",
+        "A2",
+        "Q3 1/2",
+        "A3",
+    ]
+    # Another version of a message that is shown
+    assert browser.show(conversation_id, Q1, 2).status_code == 204
+    assert browser.shown(conversation_id) == ["Q1 b 2/2", "A1 b"]
+    # Shown already: nothing changes
+    versions = [m["version"] for m in browser.messages(conversation_id)]
+    assert browser.show(conversation_id, Q1).status_code == 204
+    assert [m["version"] for m in browser.messages(conversation_id)] == versions
+    # Nothing is changed for a message or version that doesn't exist
+    assert browser.show(conversation_id, Q3, 7).status_code == 404
+    assert browser.show(conversation_id, 12345).status_code == 404
+    assert browser.shown(conversation_id) == ["Q1 b 2/2", "A1 b"]
+
+
+def test_regenerating_as_a_fork():
+    """Regenerate in guided editing: what is written after the new answer belongs to it."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    browser.answered(conversation_id, "A3 b", regenerateId=A3, fork=True)
+    assert browser.tails(conversation_id, A3) == [0, None]
+    db.create_message(A3 + 1000, conversation_id, "user", "Q4", A3 // 1000 + 1)
+    browser.switch(conversation_id, A3, 1)
+    assert browser.shown(conversation_id)[-1] == "A3 1/2"
+    assert browser.tails(conversation_id, A3) == [None, 1]
+    browser.switch(conversation_id, A3, 2)
+    assert browser.shown(conversation_id)[-2:] == ["A3 b 2/2", "Q4"]
+
+
+def test_deleting_forks():
+    """Deleting a version deletes the messages only it has; the last branch is an ordinary one again."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    browser.edit(conversation_id, Q2, "Q2 b", fork=True)
+    gone = browser.answered(conversation_id, "A2 b")
+    browser.edit(conversation_id, Q2, "Q2 c", newVersion=True)
+
+    # Another version still has the messages: they stay with it
+    shown = browser.delete_version(conversation_id, Q2).json()
+    assert shown["content"] == "Q2 b" and shown["alternativeTails"] == [3, None], shown
+    assert browser.shown(conversation_id) == ["Q1", "A1", "Q2 b 2/2", "A2 b"]
+
+    shown = browser.delete_version(conversation_id, Q2).json()
+    assert (shown["content"], shown["alternativeCount"]) == ("Q2", None), shown
+    assert browser.shown(conversation_id) == ["Q1", "A1", "Q2", "A2", "Q3", "A3"]
+    assert db.get_message_by_id(gone, conversation_id) is None
+    assert row(Q2)["alternative_branch"] is None and parked(conversation_id) == {}
+
+
+def test_versions_and_the_memory_review():
+    """What the review hasn't read is read once it is shown; what it has read isn't read again."""
+    from sqlalchemy import update
+    from backend.database.tables import conversations
+
+    def reviewed(until: int = None):
+        with db.connection() as conn:
+            if until is not None:
+                conn.execute(
+                    update(conversations)
+                    .where(conversations.c.id == conversation_id)
+                    .values(memory_reviewed_until=until)
+                )
+        return db.get_conversation_by_id(conversation_id)["memory_reviewed_until"]
+
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    reviewed(Q3)
+    browser.edit(conversation_id, Q2, "Q2 b", fork=True)
+    assert reviewed() == Q2 - 1
+    new = browser.answered(conversation_id, "A2 b")
+    reviewed(new)
+    browser.switch(conversation_id, Q2, 1)
+    assert reviewed() == A3 - 1, reviewed()
+    reviewed(A3)
+    browser.switch(conversation_id, Q2, 2)
+    assert reviewed() == A3, reviewed()
+
+    # An edit in place is a correction: the review doesn't read the conversation again
+    reviewed(new)
+    browser.edit(conversation_id, Q1, "Q1 b", newVersion=True)
+    assert reviewed() == new
+
+
+def test_versions_wait_for_the_answer():
+    """While an answer is written, nothing changes which messages are shown (409)."""
+    from backend.services import answer_runs
+
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    browser.edit(conversation_id, Q2, "Q2 b", fork=True)
+    running = answer_runs.running
+    answer_runs.running = lambda asked: object() if asked == conversation_id else None
+    try:
+        assert browser.switch(conversation_id, Q2, 1).status_code == 409
+        assert browser.delete_version(conversation_id, Q2).status_code == 409
+        assert browser.show(conversation_id, A3).status_code == 409
+        for option in ("fork", "newVersion"):
+            response = browser.client.patch(
+                "/api/message/patch",
+                headers=browser.headers(),
+                json={
+                    "id": Q1,
+                    "conversationId": conversation_id,
+                    "content": "x",
+                    "version": 1,
+                    option: True,
+                },
+            )
+            assert response.status_code == 409, response.text
+    finally:
+        answer_runs.running = running
+    assert browser.shown(conversation_id) == ["Q1", "A1", "Q2 b 2/2"]
+
+
+def test_forks_in_a_conversation_file():
+    """A file keeps the messages of every version, also of forks in forks; wrong ones are refused."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    chat(conversation_id)
+    browser.edit(conversation_id, Q3, "Q3 b", fork=True)
+    browser.answered(conversation_id, "A3 b")
+    browser.edit(conversation_id, Q1, "Q1 b", fork=True)
+    browser.answered(conversation_id, "A1 b")
+
+    exported = browser.client.get(f"/api/conversation/{conversation_id}/export").json()
+    assert [m["content"] for m in exported["messages"]] == ["Q1 b", "A1 b"], exported
+    first = exported["messages"][0]
+    assert first["branch"] == 1 and first["alternatives"][0]["type"] == "text", first
+    hidden = first["branches"][0]["messages"]
+    assert [m["content"] for m in hidden] == ["A1", "Q2", "A2", "Q3 b", "A3 b"], hidden
+
+    response = browser.post("/api/conversation/import", json=exported)
+    assert response.status_code == 201, response.text
+    copy = response.json()["id"]
+    assert browser.shown(copy) == ["Q1 b 2/2", "A1 b"]
+    first_id = browser.messages(copy)[0]["id"]
+    assert browser.tails(copy, first_id) == [5, None]
+    browser.switch(copy, first_id, 1)
+    assert browser.shown(copy) == ["Q1 1/2", "A1", "Q2", "A2", "Q3 b 2/2", "A3 b"]
+    third_id = browser.messages(copy)[4]["id"]
+    browser.switch(copy, third_id, 1)
+    assert browser.shown(copy)[-2:] == ["Q3 1/2", "A3"]
+    ids = [m["id"] for m in browser.messages(copy)]
+    assert ids == sorted(ids)
+
+    def refused(change) -> None:
+        wrong = json.loads(json.dumps(exported))
+        change(wrong["messages"][0])
+        response = browser.post("/api/conversation/import", json=wrong)
+        assert response.status_code in (400, 422), response.text
+
+    refused(lambda m: m["branches"][0].update(branch=1))  # The branch that is shown
+    refused(lambda m: m["branches"][0].update(branch=5))  # Of no version
+    refused(lambda m: m["branches"].append(m["branches"][0]))  # Twice
+    refused(lambda m: m.pop("alternatives"))  # Of a message without versions
+    refused(lambda m: m["branches"][0]["messages"][0].update(roleName="nobody"))
+
+    # Forks in forks without end: refused, not an error of the server
+    deep = {"messages": []}
+    for _ in range(400):
+        version = {"type": "text", "time": "2026-01-01T00:00:00Z", "content": "x"}
+        deep = {
+            "messages": [
+                {
+                    **version,
+                    "roleName": "user",
+                    "branch": 1,
+                    "alternatives": [version],
+                    "branches": [{"branch": 0, "messages": deep["messages"]}],
+                }
+            ]
+        }
+    refused(lambda m: m["branches"][0].update(messages=deep["messages"]))
 
 
 def test_what_can_be_regenerated():
@@ -606,6 +1012,7 @@ def test_only_the_owner():
     stranger = Browser(TEST_EMAILS[1])
     assert stranger.switch(conversation_id, ANSWER, 1).status_code == 403
     assert stranger.delete_version(conversation_id, ANSWER).status_code == 403
+    assert stranger.show(conversation_id, ANSWER, 1).status_code == 403
     response = stranger.post(
         "/api/message/stream-generate",
         json={"conversationId": conversation_id, "regenerateId": ANSWER},
@@ -620,6 +1027,15 @@ TESTS = [
     test_more_versions_and_failed_ones,
     test_deleting_versions,
     test_export_and_import,
+    test_edits_in_place,
+    test_an_edit_keeps_what_belongs_to_the_version,
+    test_forks,
+    test_showing_a_hidden_message,
+    test_regenerating_as_a_fork,
+    test_deleting_forks,
+    test_versions_and_the_memory_review,
+    test_versions_wait_for_the_answer,
+    test_forks_in_a_conversation_file,
     test_what_can_be_regenerated,
     test_stopped_answers_are_kept,
     test_only_the_owner,

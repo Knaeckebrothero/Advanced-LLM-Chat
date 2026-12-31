@@ -105,11 +105,20 @@ export class ChatSearchService {
     this.showChat();
   }
 
-  /** Open a chat at a message, with the words marked in it. */
-  async openMessage(conversationId: string, messageId: number, terms: string[]): Promise<void> {
+  /**
+   * Open a chat at a message, with the words marked in it. A match in a version that isn't shown
+   * (docs/answer_versions.md) is shown first.
+   */
+  async openMessage(conversationId: string, hit: Pick<IChatSearchHit, 'messageId' | 'version' | 'position'>,
+                    terms: string[]): Promise<void> {
     this.showChat();
-    if (!await this.chatState.openMessage({ conversationId, messageId, terms })) {
-      this.snackBar.open(this.translate.instant('chatSearch.messageGone'), undefined, { duration: 5000 });
+    const result = await this.chatState.openMessage(
+      { conversationId, messageId: hit.messageId, terms },
+      hit.version != null ? { position: hit.position ?? null } : undefined
+    );
+    if (result !== 'shown') {
+      this.snackBar.open(this.translate.instant(result === 'gone' ? 'chatSearch.messageGone' : 'chatSearch.answering'),
+        undefined, { duration: 5000 });
     }
   }
 

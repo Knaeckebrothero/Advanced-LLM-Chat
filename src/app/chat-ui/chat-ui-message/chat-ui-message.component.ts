@@ -29,6 +29,7 @@ import { IMessageUsage, IPublicModel } from '../../data/models/catalog.model';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { Observable } from 'rxjs';
 import { describeHttpError } from '../../catalog-admin/catalog-admin.utils';
+import { confirmDialog } from '../../knowledge-base/kb-confirm';
 import { NOTE_ROUTE, noteMarkdown, noteSlugFromHref } from '../../knowledge-base/kb-markdown';
 import { FilePreviewsService } from '../../services/file-previews.service';
 import { ConversationFilesService } from '../../services/conversation-files.service';
@@ -530,10 +531,43 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     // Backup the current content
     this.backupContent = this.editableText;
     this.editError = null;
+    this.alternativeError = null;
 
-    // Enable editing
+    // Enable editing, with the cursor at the end of the text
     this.editing = true;
-    setTimeout(() => this.editableDiv?.nativeElement.focus());
+    setTimeout(() => {
+      const field = this.editableDiv?.nativeElement;
+      if (!field) return;
+      field.focus({ preventScroll: true });
+      const selection = window.getSelection();
+      selection?.selectAllChildren(field);
+      selection?.collapseToEnd();
+    });
+  }
+
+  /** In the edit field, Ctrl or ⌘ and Enter saves, Escape cancels. */
+  onEditKeydown(event: KeyboardEvent): void {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.abortEditing();
+    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void this.doneEditing();
+    }
+  }
+
+  /** What saving the edit does: a new version, and where the messages after this one stay. */
+  get editNote(): string {
+    const versions = this.message.alternatives;
+    const count = this.chatUI.countMessagesAfter(this.message);
+    const mode = this.resendsOnEdit ? 'guided' : 'manual';
+    const note = this.translate.instant(`message.editNote.${mode}`, { version: (versions?.count ?? 1) + 1 });
+    if (!count) return note;
+    const after = this.translate.instant(`message.editNote.${mode}After${count === 1 ? 'One' : ''}`,
+      { count, shown: versions?.position ?? 1 });
+    return `${note} ${after}`;
   }
 
   /** The text an edit changes. */
@@ -557,21 +591,57 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     this.actionsOpen = !this.actionsOpen;
   }
 
-  // Delete message button: of an answer with other versions only the version shown
+  // Delete message button: of a message with other versions only the version shown
   deleteMessage() {
     if (this.message.alternatives && !this.message.isLocal) {
-      this.alternativeError = null;
-      this.chatUI.deleteAlternative(this.message).catch(error => {
-        console.error('Failed to delete the version:', error);
-        this.alternativeError = this.translate.instant('message.deleteVersionFailed',
-          { error: describeHttpError(error, this.translate) });
-      });
+      void this.deleteVersion();
       return;
     }
     this.chatUI.deleteMessage(this.message.id!);
   }
 
-  // ===== Versions of an answer (docs/answer_versions.md) =====
+  // ===== Versions of a message (docs/answer_versions.md) =====
+
+  /** Delete the version shown; asked first when messages after it belong to it alone. */
+  private async deleteVersion(): Promise<void> {
+    const versions = this.message.alternatives;
+    if (!versions || this.alternativeBusy || this.chatUI.isStreaming) {
+      return;
+    }
+    const shared = !versions.tails || versions.tails.some((own, index) => own === null && index !== versions.position - 1);
+    const lost = shared ? 0 : this.chatUI.countMessagesAfter(this.message);
+    if (lost && !await confirmDialog(this.dialog, {
+      title: this.translate.instant('message.deleteVersionTitle', { version: versions.position }),
+      message: [
+        this.translate.instant(lost === 1 ? 'message.deleteVersionTextOne' : 'message.deleteVersionText', { count: lost }),
+        versions.position < versions.count
+          ? this.translate.instant('message.deleteVersionThenNext')
+          : this.translate.instant('message.deleteVersionThen', { version: versions.position - 1 })
+      ].join(' '),
+      confirmLabel: this.translate.instant(
+        lost === 1 ? 'message.deleteVersionConfirmOne' : 'message.deleteVersionConfirm', { count: lost }),
+      danger: true
+    })) {
+      return;
+    }
+    await this.changeVersion('message.deleteVersionFailed', () => this.chatUI.deleteAlternative(this.message));
+  }
+
+  /** The versions differ in the messages after them: the chat can go back and forth between them. */
+  get forked(): boolean {
+    return !!this.message.alternatives?.tails;
+  }
+
+  /** The tooltip of the arrows: the version they lead to, and how many messages of its own it has. */
+  versionTitle(position: number): string {
+    const versions = this.message.alternatives;
+    if (!versions || position < 1 || position > versions.count) {
+      return this.translate.instant(position < 1 ? 'message.previousVersion' : 'message.nextVersion');
+    }
+    const own = versions.tails?.[position - 1];
+    return this.translate.instant(
+      !own ? 'message.version' : own === 1 ? 'message.versionWithOne' : 'message.versionWith', { version: position, count: own });
+  }
 
   /** A version is being switched to. */
   alternativeBusy = false;
@@ -583,7 +653,7 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     return this.chatUI.isStreaming;
   }
 
-  /** Show the previous (-1) or the next (+1) version of the answer, which the next answers get. */
+  /** Show the previous (-1) or the next (+1) version of the message, which the next answers get. */
   async showAlternative(step: -1 | 1): Promise<void> {
     const versions = this.message.alternatives;
     if (!versions || this.alternativeBusy || this.chatUI.isStreaming) {
@@ -593,14 +663,17 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     if (position < 1 || position > versions.count) {
       return;
     }
+    await this.changeVersion('message.switchFailed', () => this.chatUI.switchAlternative(this.message, position));
+  }
+
+  private async changeVersion(failure: string, change: () => Promise<void>): Promise<void> {
     this.alternativeBusy = true;
     this.alternativeError = null;
     try {
-      await this.chatUI.switchAlternative(this.message, position);
+      await change();
     } catch (error) {
-      console.error('Failed to show the other version:', error);
-      this.alternativeError = this.translate.instant('message.switchFailed',
-        { error: describeHttpError(error, this.translate) });
+      console.error('Failed to change the version shown:', error);
+      this.alternativeError = this.translate.instant(failure, { error: describeHttpError(error, this.translate) });
     } finally {
       this.alternativeBusy = false;
     }
@@ -636,25 +709,19 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
   }
 
   /**
-   * Save the edit. Manual editing only changes the text; guided editing answers your
-   * message again, which deletes the messages after it (asked first if more than its answer).
+   * Save the edit as a new version of the message (docs/answer_versions.md). Guided editing answers
+   * it again, and the messages after it stay with the version before; manual editing leaves them as
+   * they are.
    */
   async doneEditing() {
-    const content = this.editableDiv?.nativeElement.innerText ?? this.backupContent;
-    if (content === undefined || content === this.editableText) {
-      this.editing = false;
+    if (!this.editing) return;
+    const content = (this.editableDiv?.nativeElement.innerText ?? this.backupContent ?? '').trim();
+    this.editing = false;
+    if (!content || content === this.editableText.trim()) {
       return;
     }
 
     const resend = this.resendsOnEdit;
-    if (resend) {
-      const following = this.chatUI.countMessagesAfter(this.message);
-      if (following > 1 && !confirm(this.translate.instant('message.resendConfirm', { count: following }))) {
-        return;
-      }
-    }
-
-    this.editing = false;
     this.editError = null;
     try {
       if (resend) {

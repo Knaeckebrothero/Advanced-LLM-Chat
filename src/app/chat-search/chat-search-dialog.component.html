@@ -70,6 +70,9 @@
                 }
               </span>
               <span class="chat-search-details">{{ hit.who }} · {{ hit.date }}</span>
+              @if (hit.version !== null) {
+                <span class="chat-search-version">{{ 'chatSearch.inVersion' | translate: { version: hit.version } }}</span>
+              }
             </button>
           }
           @if (hasMore(row)) {

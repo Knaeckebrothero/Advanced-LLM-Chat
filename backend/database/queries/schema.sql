@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS conversations (
 -- name: create_messages_table
 CREATE TABLE IF NOT EXISTS messages (
     id BIGINT PRIMARY KEY,
-    "conversationId" TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    -- NULL for a message that isn't shown (parked_in below), so that nothing that reads a conversation finds it
+    "conversationId" TEXT REFERENCES conversations(id) ON DELETE CASCADE,
     "roleName" TEXT NOT NULL,
     content TEXT NOT NULL,
     time BIGINT NOT NULL,
@@ -64,8 +65,17 @@ CREATE TABLE IF NOT EXISTS messages (
     -- The memory the message belongs to, set when it is stored (docs/past_chats.md): NULL none, 0 the shared
     -- knowledge base, else the personas.id of an agent with its own (no FK)
     memory_vault INTEGER,
-    -- An answer with other versions (message_alternatives): the place of the one shown, NULL = it has none
-    alternative_position INTEGER
+    -- A message with other versions (message_alternatives): the place of the one shown, NULL = it has none
+    alternative_position INTEGER,
+    -- The branch of the version shown (docs/answer_versions.md): versions of the same branch share the messages
+    -- after them, those of another have their own. NULL = 0, the first
+    alternative_branch INTEGER,
+    -- A message that follows a version that isn't shown now: its conversation, and the message and branch it
+    -- follows. parked_reviewed: the memory review had read it
+    parked_in TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    parked_message_id BIGINT REFERENCES messages(id) ON DELETE CASCADE,
+    parked_branch INTEGER,
+    parked_reviewed BOOLEAN
 );
 
 -- name: create_message_tool_records_table
@@ -80,12 +90,12 @@ CREATE TABLE IF NOT EXISTS message_tool_records (
 CREATE INDEX IF NOT EXISTS idx_message_tool_records_conversation ON message_tool_records(conversation_id);
 
 -- name: create_message_alternatives_table
--- The versions of an answer that are not shown (docs/answer_versions.md). Regenerate keeps the version it
--- replaces here, and switching swaps a version with the messages row, which always holds the one shown.
--- A version keeps the columns it had as the answer, and its tool record while it is not shown.
+-- The versions of a message that are not shown (docs/answer_versions.md). Regenerate and an edit keep the
+-- version they replace here, and switching swaps a version with the messages row, which always holds the one
+-- shown. A version keeps the columns it had as the message, and its tool record while it is not shown.
 CREATE TABLE IF NOT EXISTS message_alternatives (
     message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL,   -- its place among the answer's versions, from 1 (the oldest)
+    position INTEGER NOT NULL,   -- its place among the message's versions, from 1 (the oldest)
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     type TEXT NOT NULL DEFAULT 'agent',
     content TEXT NOT NULL,
@@ -98,6 +108,7 @@ CREATE TABLE IF NOT EXISTS message_alternatives (
     model_name TEXT,
     usage JSONB,
     tool_record JSONB,           -- its tool calls and results (as in message_tool_records), NULL = none
+    branch INTEGER,              -- as messages.alternative_branch
     PRIMARY KEY (message_id, position)
 );
 CREATE INDEX IF NOT EXISTS idx_message_alternatives_conversation ON message_alternatives(conversation_id);
@@ -341,6 +352,16 @@ ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS auto_hide_prompt TEXT;
 -- name: add_message_alternatives
 -- Databases from before answers kept their versions (the CREATE TABLE above has the column)
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS alternative_position INTEGER;
+
+-- name: add_message_branches
+-- Databases from before versions had messages of their own (the CREATE TABLEs above have the columns)
+ALTER TABLE messages ALTER COLUMN "conversationId" DROP NOT NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS alternative_branch INTEGER;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_in TEXT REFERENCES conversations(id) ON DELETE CASCADE;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_message_id BIGINT REFERENCES messages(id) ON DELETE CASCADE;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_branch INTEGER;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_reviewed BOOLEAN;
+ALTER TABLE message_alternatives ADD COLUMN IF NOT EXISTS branch INTEGER;
 
 -- name: add_conversation_system_prompt
 -- The conversation's own system prompt, set in manual editing (docs/model_catalog_api.md)
@@ -681,6 +702,8 @@ CREATE TABLE IF NOT EXISTS kb_files (
 
 -- name: create_indexes
 CREATE INDEX IF NOT EXISTS idx_conversation_time ON messages("conversationId", time);
+CREATE INDEX IF NOT EXISTS idx_messages_parked_in ON messages(parked_in) WHERE parked_in IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_messages_parked_message ON messages(parked_message_id, parked_branch) WHERE parked_message_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations("userId");
 CREATE INDEX IF NOT EXISTS idx_conversations_parent ON conversations(parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);

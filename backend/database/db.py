@@ -151,7 +151,7 @@ def _message_attachments(content: str) -> list[dict]:
     )
 
 
-# The columns of an answer that are one version of it: in messages for the version shown, in
+# The columns of a message that are one version of it: in messages for the version shown, in
 # message_alternatives for the others (docs/answer_versions.md)
 ANSWER_VERSION_COLUMNS = (
     "type",
@@ -168,7 +168,7 @@ ANSWER_VERSION_COLUMNS = (
 
 
 def _version_values(row) -> dict:
-    """The columns of one version of an answer, from a messages or a message_alternatives row."""
+    """The columns of one version of a message, from a messages or a message_alternatives row."""
     return {
         column: _jsonb(row[column])
         if column in ("agent_steps", "usage")
@@ -184,7 +184,7 @@ def _failed_without_text(row) -> bool:
 
 def _renumber_alternatives(conn: Connection, message_id: int) -> list[int]:
     """
-    Close the gaps in the positions of an answer's other versions (1, 2, ... in their order).
+    Close the gaps in the positions of a message's other versions (1, 2, ... in their order).
 
     Returns:
         The positions they had, in their order: the new position of each is its index + 1.
@@ -209,6 +209,197 @@ def _renumber_alternatives(conn: Connection, message_id: int) -> list[int]:
                 .values(position=index + 1)
             )
     return old_positions
+
+
+# ----- Branches (docs/answer_versions.md, "Versions with messages of their own") -----
+#
+# Versions of a message with the same branch share the messages after it; a version of another branch
+# has its own. The messages after a version that isn't shown are parked: they stay in messages, with
+# their ids and all that belongs to them, but in no conversation ("conversationId" NULL), at the
+# message and branch they follow. Nothing is ever parked at the branch that is shown.
+
+
+def _park_following(
+    conn: Connection, conversation_id: str, message_id: int, branch: int
+) -> int:
+    """Hide the messages after this one: they stay with this branch of its versions."""
+    following = (messages.c.conversationId == conversation_id) & (
+        messages.c.id > message_id
+    )
+    # A side chat forked from a message that was deleted since goes on at the one before it: later
+    # its place could be among the messages of another branch
+    conn.execute(
+        text("""
+            UPDATE conversations side
+            SET fork_message_id = (SELECT max(m.id) FROM messages m
+                                   WHERE m."conversationId" = :conversation_id AND m.id <= side.fork_message_id),
+                "updatedAt" = side."updatedAt"
+            WHERE side.parent_id = :conversation_id AND side.side_chat AND side.fork_message_id > :message_id
+              AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = side.fork_message_id)
+        """),
+        {"conversation_id": conversation_id, "message_id": message_id},
+    )
+    reviewed_until = (
+        conn.execute(
+            select(conversations.c.memory_reviewed_until).where(
+                conversations.c.id == conversation_id
+            )
+        ).scalar()
+        or 0
+    )
+    return conn.execute(
+        update(messages)
+        .where(following)
+        .values(
+            conversationId=None,
+            parked_in=conversation_id,
+            parked_message_id=message_id,
+            parked_branch=branch,
+            parked_reviewed=messages.c.id <= reviewed_until,
+            updated_at=messages.c.updated_at,
+        )
+    ).rowcount
+
+
+def _show_parked(
+    conn: Connection, conversation_id: str, message_id: int, branch: int
+) -> int:
+    """Show the messages of this branch again, after their message."""
+    parked = (messages.c.parked_message_id == message_id) & (
+        messages.c.parked_branch == branch
+    )
+    unread = conn.execute(
+        select(func.min(messages.c.id)).where(
+            parked & messages.c.parked_reviewed.is_not(True)
+        )
+    ).scalar()
+    shown = conn.execute(
+        update(messages)
+        .where(parked)
+        .values(
+            conversationId=conversation_id,
+            parked_in=None,
+            parked_message_id=None,
+            parked_branch=None,
+            parked_reviewed=None,
+            updated_at=messages.c.updated_at,
+        )
+    ).rowcount
+    if unread is not None:
+        _review_again_from(conn, conversation_id, unread)
+    return shown
+
+
+def _review_again_from(
+    conn: Connection, conversation_id: str, message_id: int
+) -> None:
+    """The memory review reads the conversation again from this message on, if it had read it."""
+    conn.execute(
+        update(conversations)
+        .where(
+            (conversations.c.id == conversation_id)
+            & (conversations.c.memory_reviewed_until >= message_id)
+        )
+        .values(
+            memory_reviewed_until=message_id - 1, updatedAt=conversations.c.updatedAt
+        )
+    )
+
+
+def _with_parked(conn: Connection, message_ids: Iterable[int]) -> list[int]:
+    """These messages and all that are parked at them, also at further ones in between."""
+    ids = list(message_ids)
+    if not ids:
+        return []
+    return [
+        row.id
+        for row in conn.execute(
+            text("""
+                WITH RECURSIVE gone AS (
+                    SELECT id FROM messages WHERE id = ANY(:ids)
+                    UNION
+                    SELECT m.id FROM messages m JOIN gone ON m.parked_message_id = gone.id
+                )
+                SELECT id FROM gone ORDER BY id
+            """),
+            {"ids": ids},
+        )
+    ]
+
+
+def _delete_messages(
+    conn: Connection,
+    conversation_id: str,
+    message_ids: Iterable[int],
+    side_chats_go_to: Optional[int] = None,
+) -> list[int]:
+    """
+    Delete messages of a conversation with everything that is parked at them. Their files leave the
+    conversation. With side_chats_go_to (a message before them), their side chats go on from there.
+
+    Returns:
+        The ids of all messages that are gone, for their speech.
+    """
+    gone = _with_parked(conn, message_ids)
+    if not gone:
+        return []
+    if side_chats_go_to is not None:
+        conn.execute(
+            update(conversations)
+            .where(
+                conversations.c.parent_id == conversation_id,
+                conversations.c.side_chat.is_(True),
+                conversations.c.fork_message_id.in_(gone),
+            )
+            .values(
+                fork_message_id=side_chats_go_to,
+                updatedAt=conversations.c.updatedAt,
+            )
+        )
+    _unlink_message_files(conn, conversation_id, uploaded_files.c.message_id.in_(gone))
+    conn.execute(delete(messages).where(messages.c.id.in_(gone)))
+    return gone
+
+
+def _path_to(conn: Connection, conversation_id: str, message_id: int) -> list[tuple]:
+    """
+    The way to a message that isn't shown: the messages with versions on it and the branch it takes
+    at each, from the one that is shown: [(message id, branch), ...]. [] for a message that is shown,
+    or gone.
+    """
+    return [
+        (row.message_id, row.branch)
+        for row in conn.execute(
+            text("""
+                WITH RECURSIVE way AS (
+                    SELECT parked_message_id AS message_id, parked_branch AS branch, 1 AS step
+                    FROM messages WHERE id = :message_id AND parked_in = :conversation_id
+                    UNION ALL
+                    SELECT m.parked_message_id, m.parked_branch, way.step + 1
+                    FROM messages m JOIN way ON m.id = way.message_id
+                    WHERE m.parked_message_id IS NOT NULL
+                )
+                SELECT message_id, branch FROM way ORDER BY step DESC
+            """),
+            {"message_id": message_id, "conversation_id": conversation_id},
+        )
+    ]
+
+
+def _on_path(conversation_id: str, until_id: int, path: list[tuple]):
+    """The condition for the messages up to until_id on the way path (_path_to()) to it."""
+    shown = messages.c.conversationId == conversation_id
+    if not path:
+        return shown & (messages.c.id <= until_id)
+    parts = [shown & (messages.c.id <= path[0][0])]
+    for index, (message_id, branch) in enumerate(path):
+        last = path[index + 1][0] if index + 1 < len(path) else until_id
+        parts.append(
+            (messages.c.parked_message_id == message_id)
+            & (messages.c.parked_branch == branch)
+            & (messages.c.id <= last)
+        )
+    return or_(*parts)
 
 
 def _note_new_message(conn: Connection, conversation_id: str, message_id: int) -> None:
@@ -1243,16 +1434,16 @@ class Database:
             created_at: When the conversation was created (naive UTC).
             updated_at: When the conversation was last changed (naive UTC).
             message_rows: Column values of the messages in conversation order; 'id' is
-                the wanted id (the message's time in milliseconds). An answer's other versions
-                are in 'alternatives' (message_alternatives columns with their position), the place
-                of the one shown in 'alternative_position'.
+                the wanted id (the message's time in milliseconds). A message's other versions
+                are in 'alternatives' (message_alternatives columns with their position and branch),
+                the place of the one shown in 'alternative_position', its branch in
+                'alternative_branch'. 'branches' has the messages after the versions of other
+                branches: {branch: message rows}.
             hidden: Hidden.
 
         Returns:
             The created conversation dictionary.
         """
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
         with self.connection() as conn:
             result = conn.execute(
                 insert(conversations)
@@ -1271,54 +1462,7 @@ class Database:
                 .returning(conversations)
             ).fetchone()
 
-            previous_id = 0
-            for row in message_rows:
-                values = {
-                    key: _jsonb(value) if key in ("agent_steps", "usage") else value
-                    for key, value in row.items()
-                    if key != "alternatives"
-                }
-                alternatives = row.get("alternatives") or []
-                if not alternatives:
-                    values.pop("alternative_position", None)
-                message_id = max(values.pop("id"), previous_id + 1)
-                while True:
-                    stmt = (
-                        pg_insert(messages)
-                        .values(
-                            **values,
-                            id=message_id,
-                            conversationId=conversation_id,
-                            time=message_id // 1000,
-                            version=1,
-                            lastModified=message_id // 1000,
-                        )
-                        .on_conflict_do_nothing(index_elements=["id"])
-                    )
-                    if conn.execute(stmt).rowcount:
-                        break
-                    message_id += 1
-                previous_id = message_id
-                for alternative in alternatives:
-                    conn.execute(
-                        insert(message_alternatives).values(
-                            message_id=message_id,
-                            conversation_id=conversation_id,
-                            position=alternative["position"],
-                            tool_record=null(),
-                            **_version_values(
-                                {
-                                    column: alternative.get(column)
-                                    for column in ANSWER_VERSION_COLUMNS
-                                }
-                            ),
-                        )
-                    )
-                # Attachments in no conversation yet (the file's first conversation keeps it)
-                _link_message_files(
-                    conn, conversation_id, message_id, values.get("content") or ""
-                )
-
+            previous_id = self._import_messages(conn, conversation_id, message_rows)
             if previous_id:
                 _note_new_message(conn, conversation_id, previous_id)
                 result = conn.execute(
@@ -1329,6 +1473,78 @@ class Database:
                 f"Imported conversation {conversation_id} with {len(message_rows)} messages"
             )
             return self._row_to_dict(result)
+
+    @staticmethod
+    def _import_messages(
+        conn: Connection,
+        conversation_id: str,
+        message_rows: list[dict],
+        previous_id: int = 0,
+    ) -> int:
+        """
+        Store messages after previous_id, see import_conversation(), and what follows the versions
+        that aren't shown.
+
+        Returns:
+            The id of the last one (previous_id without any).
+        """
+        for row in message_rows:
+            values = {
+                key: _jsonb(value) if key in ("agent_steps", "usage") else value
+                for key, value in row.items()
+                if key not in ("alternatives", "branches")
+            }
+            alternatives = row.get("alternatives") or []
+            if not alternatives:
+                values.pop("alternative_position", None)
+                values.pop("alternative_branch", None)
+            message_id = max(values.pop("id"), previous_id + 1)
+            while True:
+                stmt = (
+                    pg_insert(messages)
+                    .values(
+                        **values,
+                        id=message_id,
+                        conversationId=conversation_id,
+                        time=message_id // 1000,
+                        version=1,
+                        lastModified=message_id // 1000,
+                    )
+                    .on_conflict_do_nothing(index_elements=["id"])
+                )
+                if conn.execute(stmt).rowcount:
+                    break
+                message_id += 1
+            previous_id = message_id
+            for alternative in alternatives:
+                conn.execute(
+                    insert(message_alternatives).values(
+                        message_id=message_id,
+                        conversation_id=conversation_id,
+                        position=alternative["position"],
+                        branch=alternative.get("branch"),
+                        tool_record=null(),
+                        **_version_values(
+                            {
+                                column: alternative.get(column)
+                                for column in ANSWER_VERSION_COLUMNS
+                            }
+                        ),
+                    )
+                )
+            # Attachments in no conversation yet (the file's first conversation keeps it)
+            _link_message_files(
+                conn, conversation_id, message_id, row.get("content") or ""
+            )
+            # Nothing follows this message yet: a branch's messages are stored after it, then parked
+            for branch, rows in (
+                (row.get("branches") or {}).items() if alternatives else ()
+            ):
+                Database._import_messages(
+                    conn, conversation_id, rows, message_id
+                )
+                _park_following(conn, conversation_id, message_id, branch)
+        return previous_id
 
     # ==================== Side chats (docs/side_chats.md) ====================
 
@@ -1347,8 +1563,9 @@ class Database:
 
     def get_fork(self, conversation_id: str) -> Optional[dict]:
         """
-        Where a side chat was forked from: {'parent_id', 'fork_message_id'}, or None for a conversation
-        that isn't a side chat (any more), or whose conversation is gone.
+        Where a side chat was forked from: {'parent_id', 'fork_message_id', 'path'}, or None for a
+        conversation that isn't a side chat (any more), or whose conversation is gone. path is the way
+        to that message if it isn't shown now (_path_to()): the side chat keeps the messages it had.
         """
         with self.connection() as conn:
             row = conn.execute(
@@ -1361,34 +1578,155 @@ class Database:
                     conversations.c.fork_message_id.is_not(None),
                 )
             ).fetchone()
-            return (
-                {"parent_id": row.parent_id, "fork_message_id": row.fork_message_id}
-                if row
-                else None
-            )
+            if row is None:
+                return None
+            return {
+                "parent_id": row.parent_id,
+                "fork_message_id": row.fork_message_id,
+                "path": _path_to(conn, row.parent_id, row.fork_message_id),
+            }
 
-    def get_files_until(
-        self, conversation_id: str, user_id: int, until_id: int
-    ) -> list[dict]:
-        """A conversation's files that came with its messages up to until_id (a side chat's fork), oldest first."""
+    @staticmethod
+    def _files_of_fork(fork: dict):
+        """The condition for the files a side chat has from its conversation, up to where it was forked."""
+        files = uploaded_files.c
+        if fork["path"]:
+            at = files.message_id.in_(
+                select(messages.c.id).where(
+                    _on_path(fork["parent_id"], fork["fork_message_id"], fork["path"])
+                )
+            )
+        else:
+            at = (files.message_id <= fork["fork_message_id"]) & ~Database._parked_file()
+        return (files.conversation_id == fork["parent_id"]) & at
+
+    @staticmethod
+    def _parked_file():
+        """The condition for a file of a message that isn't shown now."""
+        return (
+            select(messages.c.id)
+            .where(
+                messages.c.id == uploaded_files.c.message_id,
+                messages.c.parked_in.is_not(None),
+            )
+            .exists()
+        )
+
+    def get_files_of_fork(self, fork: dict, user_id: int) -> list[dict]:
+        """The files that came with the messages a side chat has from its conversation, oldest first."""
         with self.connection() as conn:
             stmt = (
                 select(uploaded_files)
-                .where(
-                    uploaded_files.c.conversation_id == conversation_id,
-                    uploaded_files.c.user_id == user_id,
-                    uploaded_files.c.message_id <= until_id,
-                )
+                .where(self._files_of_fork(fork), uploaded_files.c.user_id == user_id)
                 .order_by(uploaded_files.c.created_at, uploaded_files.c.file_id)
             )
             return [self._row_to_dict(row) for row in conn.execute(stmt)]
+
+    def get_messages_of_fork(
+        self, fork: dict, limit: Optional[int] = None, role: Optional[str] = None
+    ) -> list[dict]:
+        """
+        The messages a side chat has from its conversation (get_fork()): up to the one it was forked
+        from, oldest first, with limit only the last ones. A message whose version on the way there
+        isn't the one shown has that version's columns, and its tool record in 'tool_record'. With
+        role only the messages of that roleName.
+        """
+        with self.connection() as conn:
+            return [
+                message
+                for message, _ in self._fork_messages(
+                    conn, fork, limit, role, versions=False
+                )
+            ]
+
+    def get_fork_with_versions(self, fork: dict) -> list[tuple[dict, list[dict]]]:
+        """
+        The messages of get_messages_of_fork(), each with its other versions (message_alternatives
+        columns). They all share the messages after them: what followed the other ones isn't part
+        of the side chat.
+        """
+        with self.connection() as conn:
+            return self._fork_messages(conn, fork)
+
+    def _fork_messages(
+        self,
+        conn: Connection,
+        fork: dict,
+        limit: Optional[int] = None,
+        role: Optional[str] = None,
+        versions: bool = True,
+    ) -> list[tuple[dict, list[dict]]]:
+        """See get_messages_of_fork() and get_fork_with_versions()."""
+        path = dict(fork["path"])
+        condition = _on_path(fork["parent_id"], fork["fork_message_id"], fork["path"])
+        if role is not None:
+            condition &= messages.c.roleName == role
+        rows = [
+            self._row_to_dict(row)
+            for row in conn.execute(
+                select(messages)
+                .where(condition)
+                .order_by(messages.c.id.desc())
+                .limit(limit)
+            )
+        ]
+        rows.reverse()
+        wanted = [
+            row["id"]
+            for row in rows
+            if row["id"] in path or (versions and row["alternative_position"])
+        ]
+        others: dict = {}
+        for row in conn.execute(
+            select(message_alternatives)
+            .where(message_alternatives.c.message_id.in_(wanted))
+            .order_by(message_alternatives.c.message_id, message_alternatives.c.position)
+        ):
+            others.setdefault(row.message_id, []).append(self._row_to_dict(row))
+
+        found = []
+        for row in rows:
+            alternatives = others.get(row["id"], [])
+            branch = path.get(row["id"])
+            taken = [
+                version for version in alternatives if (version["branch"] or 0) == branch
+            ]
+            if taken:
+                # The version that is shown now is one of the others here
+                shown = {
+                    **{column: row[column] for column in ANSWER_VERSION_COLUMNS},
+                    "position": row["alternative_position"],
+                    "tool_record": conn.execute(
+                        select(message_tool_records.c.record).where(
+                            message_tool_records.c.message_id == row["id"]
+                        )
+                    ).scalar(),
+                }
+                alternatives = sorted(
+                    [version for version in alternatives if version is not taken[-1]]
+                    + [shown],
+                    key=lambda version: version["position"],
+                )
+                row = {
+                    **row,
+                    **{column: taken[-1][column] for column in ANSWER_VERSION_COLUMNS},
+                    "alternative_position": taken[-1]["position"],
+                    "tool_record": taken[-1]["tool_record"],
+                }
+            found.append(
+                (
+                    {**row, "alternative_branch": None},
+                    [{**version, "branch": None} for version in alternatives],
+                )
+            )
+        return found
 
     def promote_side_chat(
         self, conversation_id: str, file_ids: Optional[dict] = None
     ) -> Optional[dict]:
         """
         Make a side chat a conversation of its own: copy the messages of its parent up to the one
-        it was forked from into it, with their tool records and the other versions of answers, and
+        it was forked from into it, with their tool records and their other versions, and
         the files of those messages (file_ids: {the parent's file id: the id of its copy}, whose
         stored bytes the caller has copied already; the copies' rows are made here, and the copied
         messages refer to them). The copies get ids as import_conversation() picks them: the
@@ -1414,43 +1752,40 @@ class Database:
             parent_id, fork = conv.parent_id, conv.fork_message_id
             copied = {}  # The parent's message id: the copy's
             if parent_id is not None and fork is not None:
-                rows = conn.execute(
-                    select(messages)
-                    .where(
-                        messages.c.conversationId == parent_id, messages.c.id <= fork
-                    )
-                    .order_by(messages.c.id)
-                ).fetchall()
+                rows = self._fork_messages(
+                    conn,
+                    {
+                        "parent_id": parent_id,
+                        "fork_message_id": fork,
+                        "path": _path_to(conn, parent_id, fork),
+                    },
+                )
                 records = {
                     row.message_id: row.record
                     for row in conn.execute(
                         select(message_tool_records).where(
-                            message_tool_records.c.conversation_id == parent_id,
-                            message_tool_records.c.message_id <= fork,
+                            message_tool_records.c.message_id.in_(
+                                [row["id"] for row, _ in rows]
+                            )
                         )
                     )
                 }
-                versions: dict = {}
-                for row in conn.execute(
-                    select(message_alternatives)
-                    .where(
-                        message_alternatives.c.conversation_id == parent_id,
-                        message_alternatives.c.message_id <= fork,
-                    )
-                    .order_by(
-                        message_alternatives.c.message_id,
-                        message_alternatives.c.position,
-                    )
-                ):
-                    versions.setdefault(row.message_id, []).append(
-                        self._row_to_dict(row)
-                    )
 
                 previous_id = 0
-                for row in rows:
-                    values = self._row_to_dict(row)
+                for row, versions in rows:
+                    values = dict(row)
                     original_id = values.pop("id")
-                    for column in ("conversationId", "updated_at", "memory_vault"):
+                    if "tool_record" in values:  # Of the version the side chat has
+                        records[original_id] = values.pop("tool_record")
+                    for column in (
+                        "conversationId",
+                        "updated_at",
+                        "memory_vault",
+                        "parked_in",
+                        "parked_message_id",
+                        "parked_branch",
+                        "parked_reviewed",
+                    ):
                         values.pop(column, None)
                     values = {
                         key: _jsonb(_with_file_ids(value, file_ids))
@@ -1467,7 +1802,7 @@ class Database:
                         message_id += 1
                     previous_id = message_id
                     copied[original_id] = message_id
-                    if original_id in records:
+                    if records.get(original_id):
                         conn.execute(
                             insert(message_tool_records).values(
                                 message_id=message_id,
@@ -1475,7 +1810,7 @@ class Database:
                                 record=_with_file_ids(records[original_id], file_ids),
                             )
                         )
-                    for version in versions.get(original_id, []):
+                    for version in versions:
                         conn.execute(
                             insert(message_alternatives).values(
                                 message_id=message_id,
@@ -2291,7 +2626,9 @@ class Database:
         last_modified: int = None,
         delete_following: bool = False,
         tool_record: list = None,
-    ) -> Optional[dict]:
+        new_version: bool = False,
+        fork: bool = False,
+    ) -> tuple[Optional[dict], list[int]]:
         """
         Update a message's content with optimistic locking.
 
@@ -2305,64 +2642,87 @@ class Database:
                 in the same transaction.
             tool_record: An answer's tool record for the new text (tool_record.with_text()).
                 Without it the answer's record is deleted: it belongs to the text it had.
+            new_version: Keep the text it had as another version (docs/answer_versions.md).
+            fork: With new_version: the messages after it stay with the version they followed, and
+                nothing follows the new one.
 
         Returns:
-            Updated message dictionary or None if version mismatch/not found.
+            (the updated message, None on a version mismatch or if it isn't found; the ids of the
+            messages that were deleted)
         """
         log.debug(f"Updating message {message_id}: version={version}")
         with self.connection() as conn:
-            values = {
-                "content": content,
-                "version": version + 1,
-            }
-            if last_modified is not None:
-                values["lastModified"] = last_modified
-
-            stmt = (
-                update(messages)
+            row = conn.execute(
+                select(messages)
                 .where(
                     (messages.c.id == message_id)
                     & (messages.c.conversationId == conversation_id)
                     & (messages.c.version == version)
                 )
-                .values(**values)
-                .returning(messages)
-            )
-            result = conn.execute(stmt).fetchone()
-            if result:
-                log.debug(f"Updated message: {message_id}")
-                if result.roleName != "system":
-                    self._drop_summary_covering(conn, conversation_id, message_id)
-                if tool_record:
-                    conn.execute(
-                        update(message_tool_records)
-                        .where(message_tool_records.c.message_id == message_id)
-                        .values(record=tool_record)
-                    )
-                else:
-                    conn.execute(
-                        delete(message_tool_records).where(
-                            message_tool_records.c.message_id == message_id
-                        )
-                    )
-                if delete_following:
-                    deleted = conn.execute(
-                        delete(messages).where(
-                            (messages.c.conversationId == conversation_id)
-                            & (messages.c.id > message_id)
-                        )
-                    ).rowcount
-                    _unlink_message_files(
-                        conn, conversation_id, uploaded_files.c.message_id > message_id
-                    )
-                    log.info(
-                        f"Deleted {deleted} message(s) after edited message {message_id}"
-                    )
-            else:
+                .with_for_update()
+            ).fetchone()
+            if row is None:
                 log.warning(
                     f"Message update failed (version mismatch or not found): {message_id}"
                 )
-            return self._row_to_dict(result)
+                return None, []
+            values = {"content": content, "version": version + 1}
+            if last_modified is not None:
+                values["lastModified"] = last_modified
+            if new_version:
+                values.update(self._keep_version(conn, row._mapping, fork), rating=None)
+
+            result = conn.execute(
+                update(messages)
+                .where(messages.c.id == message_id)
+                .values(**values)
+                .returning(messages)
+            ).fetchone()
+            log.debug(f"Updated message: {message_id}")
+            if result.roleName != "system" or fork:
+                self._drop_summary_covering(conn, conversation_id, message_id)
+            if tool_record:
+                conn.execute(
+                    update(message_tool_records)
+                    .where(message_tool_records.c.message_id == message_id)
+                    .values(record=tool_record)
+                )
+            else:
+                conn.execute(
+                    delete(message_tool_records).where(
+                        message_tool_records.c.message_id == message_id
+                    )
+                )
+            deleted = []
+            if delete_following:
+                deleted = self._delete_following(conn, conversation_id, message_id)
+                log.info(
+                    f"Deleted {len(deleted)} message(s) after edited message {message_id}"
+                )
+            return self._row_to_dict(result), deleted
+
+    @staticmethod
+    def _delete_following(
+        conn: Connection, conversation_id: str, message_id: int
+    ) -> list[int]:
+        """Delete the messages after this one, and what is parked at them. Returns the ids of all."""
+        following = conn.execute(
+            select(messages.c.id).where(
+                (messages.c.conversationId == conversation_id)
+                & (messages.c.id > message_id)
+            )
+        ).scalars()
+        deleted = _delete_messages(conn, conversation_id, list(following), message_id)
+        # Also the files of answers after it that were never stored
+        stored = (
+            select(messages.c.id)
+            .where(messages.c.id == uploaded_files.c.message_id)
+            .exists()
+        )
+        _unlink_message_files(
+            conn, conversation_id, (uploaded_files.c.message_id > message_id) & ~stored
+        )
+        return deleted
 
     def insert_message_next_to(
         self,
@@ -2486,38 +2846,33 @@ class Database:
                 log.info(f"Updated message rating: {message_id} -> {rating}")
             return self._row_to_dict(result)
 
-    def delete_message(self, message_id: int, conversation_id: str) -> bool:
+    def delete_message(self, message_id: int, conversation_id: str) -> list[int]:
         """
-        Delete a message.
+        Delete a message with all its versions, and the messages that only follow the ones that
+        aren't shown (docs/answer_versions.md).
 
         Args:
             message_id: The message's ID.
             conversation_id: The conversation's UUID.
 
         Returns:
-            True if deleted, False if not found.
+            The ids of the messages deleted, [] if it isn't found.
         """
         log.debug(f"Deleting message: {message_id}")
         with self.connection() as conn:
-            stmt = (
-                delete(messages)
-                .where(
+            row = conn.execute(
+                select(messages.c.roleName).where(
                     (messages.c.id == message_id)
                     & (messages.c.conversationId == conversation_id)
                 )
-                .returning(messages.c.roleName)
-            )
-            role_name = conn.execute(stmt).scalar()
-            deleted = role_name is not None
-            if deleted:
-                log.info(f"Deleted message: {message_id}")
-                _unlink_message_files(
-                    conn, conversation_id, uploaded_files.c.message_id == message_id
-                )
-                if role_name != "system":
-                    self._drop_summary_covering(conn, conversation_id, message_id)
-            else:
+            ).fetchone()
+            if row is None:
                 log.debug(f"Message not found for deletion: {message_id}")
+                return []
+            deleted = _delete_messages(conn, conversation_id, [message_id])
+            log.info(f"Deleted message: {message_id}")
+            if row.roleName != "system":
+                self._drop_summary_covering(conn, conversation_id, message_id)
             return deleted
 
     # The speech of messages (docs/read_aloud.md, backend/services/speech/runs.py)
@@ -2585,20 +2940,14 @@ class Database:
             return result.rowcount > 0
 
     def delete_message_speech(
-        self, conversation_id: str, message_id: int = None, following: bool = False
+        self, conversation_id: str, message_ids: Iterable[int] = ()
     ) -> None:
-        """
-        Delete the speech of a message, with `following` also of the later ones; without a
-        message, of the whole conversation.
-        """
+        """Delete the speech of these messages; without any, of the whole conversation."""
         stmt = delete(message_speech).where(
             message_speech.c.conversation_id == conversation_id
         )
-        if message_id is not None:
-            column = message_speech.c.message_id
-            stmt = stmt.where(
-                column >= message_id if following else column == message_id
-            )
+        if message_ids:
+            stmt = stmt.where(message_speech.c.message_id.in_(list(message_ids)))
         with self.connection() as conn:
             conn.execute(stmt)
 
@@ -3049,7 +3398,12 @@ class Database:
         """
         log.debug(f"Deleting all messages for conversation: {conversation_id}")
         with self.connection() as conn:
-            stmt = delete(messages).where(messages.c.conversationId == conversation_id)
+            stmt = delete(messages).where(
+                or_(
+                    messages.c.conversationId == conversation_id,
+                    messages.c.parked_in == conversation_id,
+                )
+            )
             result = conn.execute(stmt)
             count = result.rowcount
             conn.execute(
@@ -3217,7 +3571,52 @@ class Database:
             ).fetchone()
             return row.record if row else None
 
-    # ==================== The versions of an answer (docs/answer_versions.md) ====================
+    # ==================== The versions of a message (docs/answer_versions.md) ====================
+
+    @staticmethod
+    def _keep_version(conn: Connection, row, fork: bool) -> dict:
+        """
+        A new version takes the place of the one a message shows (row): keep that one among the
+        others, unless it failed without any text. With fork the messages after it stay with it,
+        and the new version begins without any.
+
+        Returns:
+            The new version's alternative_position and alternative_branch.
+        """
+        message_id, conversation_id = row["id"], row["conversationId"]
+        branch = row["alternative_branch"]
+        if not _failed_without_text(row):
+            conn.execute(
+                insert(message_alternatives).values(
+                    message_id=message_id,
+                    position=row["alternative_position"] or 1,
+                    conversation_id=conversation_id,
+                    tool_record=select(message_tool_records.c.record)
+                    .where(message_tool_records.c.message_id == message_id)
+                    .scalar_subquery(),
+                    branch=branch,
+                    **_version_values(row),
+                )
+            )
+        others = len(_renumber_alternatives(conn, message_id))
+        if fork:
+            branches = {
+                other or 0
+                for other in conn.execute(
+                    select(message_alternatives.c.branch).where(
+                        message_alternatives.c.message_id == message_id
+                    )
+                ).scalars()
+            }
+            if (branch or 0) in branches:
+                _park_following(conn, conversation_id, message_id, branch or 0)
+                branch = max(branches) + 1
+                _review_again_from(conn, conversation_id, message_id)
+            # Otherwise the version it replaces wasn't kept: the new one has its messages
+        return {
+            "alternative_position": others + 1 if others else None,
+            "alternative_branch": branch if others else None,
+        }
 
     def store_answer_version(
         self,
@@ -3232,6 +3631,7 @@ class Database:
         model_name: str = None,
         usage: dict = None,
         tool_record: list = None,
+        fork: bool = False,
     ) -> Optional[dict]:
         """
         Store a new version of an answer (Regenerate): it becomes the version shown, the one shown
@@ -3248,6 +3648,7 @@ class Database:
             time: When the new version began (unix seconds).
             content, status, error, steps, model_id, model_name, usage, tool_record: As for
                 create_agent_message().
+            fork: The messages after the answer stay with the version they followed (guided editing).
 
         Returns:
             The stored message, None if the conversation has no such message.
@@ -3263,25 +3664,7 @@ class Database:
             ).fetchone()
             if row is None:
                 return None
-            row = row._mapping
-            shown = row["alternative_position"] or 1
-            if not _failed_without_text(row):
-                record = conn.execute(
-                    select(message_tool_records.c.record).where(
-                        message_tool_records.c.message_id == message_id
-                    )
-                ).scalar()
-                conn.execute(
-                    insert(message_alternatives).values(
-                        message_id=message_id,
-                        position=shown,
-                        conversation_id=conversation_id,
-                        tool_record=_jsonb(record),
-                        **_version_values(row),
-                    )
-                )
-            others = len(_renumber_alternatives(conn, message_id))
-
+            place = self._keep_version(conn, row._mapping, fork)
             result = conn.execute(
                 update(messages)
                 .where(messages.c.id == message_id)
@@ -3298,7 +3681,7 @@ class Database:
                     usage=_jsonb(usage),
                     version=messages.c.version + 1,
                     lastModified=int(datetime.now(timezone.utc).timestamp()),
-                    alternative_position=others + 1 if others else None,
+                    **place,
                 )
                 .returning(messages)
             ).fetchone()
@@ -3322,32 +3705,25 @@ class Database:
             )
             self._drop_summary_covering(conn, conversation_id, message_id)
             # The review has read the old text: it reads the new one too
-            conn.execute(
-                update(conversations)
-                .where(
-                    (conversations.c.id == conversation_id)
-                    & (conversations.c.memory_reviewed_until >= message_id)
-                )
-                .values(
-                    memory_reviewed_until=message_id - 1,
-                    updatedAt=conversations.c.updatedAt,
-                )
-            )
+            _review_again_from(conn, conversation_id, message_id)
             log.info(
-                f"Stored version {others + 1} of answer {message_id} in conversation {conversation_id}"
+                f"Stored version {place['alternative_position'] or 1} of answer {message_id} in "
+                f"conversation {conversation_id}"
             )
             return self._row_to_dict(result)
 
-    def switch_answer_alternative(
+    def switch_alternative(
         self, message_id: int, conversation_id: str, position: int
     ) -> Optional[dict]:
         """
-        Show another version of an answer: it takes the place of the one shown, which is kept
-        as another version. The answer's version counter goes up (an edit of the text shown
-        before is refused), and a summary that covers it is dropped.
+        Show another version of a message: it takes the place of the one shown, which is kept
+        as another version. The message's version counter goes up (an edit of the text shown
+        before is refused), and a summary that covers it is dropped. If the version has messages
+        of its own after it, they are shown instead of the ones that are shown now, which stay
+        with the version they follow.
 
         Args:
-            message_id: The answer's id.
+            message_id: The message's id.
             conversation_id: The conversation's UUID.
             position: The version to show.
 
@@ -3355,87 +3731,154 @@ class Database:
             The stored message, None if there is no such message or version.
         """
         with self.connection() as conn:
-            row = conn.execute(
-                select(messages)
-                .where(
-                    (messages.c.id == message_id)
-                    & (messages.c.conversationId == conversation_id)
-                )
-                .with_for_update()
-            ).fetchone()
-            chosen = (
-                conn.execute(
-                    select(message_alternatives).where(
-                        (message_alternatives.c.message_id == message_id)
-                        & (message_alternatives.c.position == position)
-                    )
-                ).fetchone()
-                if row is not None
-                else None
-            )
-            if chosen is None:
-                return None
-            row, chosen = row._mapping, chosen._mapping
-            record = conn.execute(
-                select(message_tool_records.c.record).where(
-                    message_tool_records.c.message_id == message_id
-                )
-            ).scalar()
+            return self._switch_alternative(conn, message_id, conversation_id, position)
+
+    def _switch_alternative(
+        self, conn: Connection, message_id: int, conversation_id: str, position: int
+    ) -> Optional[dict]:
+        """See switch_alternative()."""
+        row = self._shown_message(conn, message_id, conversation_id)
+        chosen = (
             conn.execute(
-                delete(message_alternatives).where(
+                select(message_alternatives).where(
                     (message_alternatives.c.message_id == message_id)
                     & (message_alternatives.c.position == position)
                 )
+            ).fetchone()
+            if row is not None
+            else None
+        )
+        if chosen is None:
+            return None
+        chosen = chosen._mapping
+        record = conn.execute(
+            select(message_tool_records.c.record).where(
+                message_tool_records.c.message_id == message_id
             )
-            conn.execute(
-                insert(message_alternatives).values(
-                    message_id=message_id,
-                    position=row["alternative_position"] or 1,
-                    conversation_id=conversation_id,
-                    tool_record=_jsonb(record),
-                    **_version_values(row),
-                )
+        ).scalar()
+        conn.execute(
+            delete(message_alternatives).where(
+                (message_alternatives.c.message_id == message_id)
+                & (message_alternatives.c.position == position)
             )
-            result = self._show_version(
-                conn, message_id, conversation_id, chosen, position
+        )
+        conn.execute(
+            insert(message_alternatives).values(
+                message_id=message_id,
+                position=row["alternative_position"] or 1,
+                conversation_id=conversation_id,
+                tool_record=_jsonb(record),
+                branch=row["alternative_branch"],
+                **_version_values(row),
             )
-            log.info(f"Answer {message_id} shows its version {position}")
-            return result
+        )
+        shown, branch = row["alternative_branch"] or 0, chosen["branch"] or 0
+        if branch != shown:
+            _park_following(conn, conversation_id, message_id, shown)
+        result = self._show_version(conn, row, chosen, position)
+        if branch != shown:
+            _show_parked(conn, conversation_id, message_id, branch)
+        log.info(f"Message {message_id} shows its version {position}")
+        return result
 
-    def delete_answer_alternative(
-        self, message_id: int, conversation_id: str
-    ) -> Optional[dict]:
+    @staticmethod
+    def _shown_message(conn: Connection, message_id: int, conversation_id: str):
+        """A message of the conversation, locked until its version is changed; None without one."""
+        row = conn.execute(
+            select(messages)
+            .where(
+                (messages.c.id == message_id)
+                & (messages.c.conversationId == conversation_id)
+            )
+            .with_for_update()
+        ).fetchone()
+        return row._mapping if row is not None else None
+
+    def show_message(
+        self, message_id: int, conversation_id: str, position: Optional[int] = None
+    ) -> Optional[list[int]]:
         """
-        Delete the version of an answer that is shown: the next one is shown in its place (the
-        previous one, if it was the last), and the others close the gap. Files its tools made stay
-        in the conversation.
+        Show a message that isn't shown, as it follows another version of a message before it: each
+        message on the way to it shows the (newest) version with the branch it is in.
 
         Args:
-            message_id: The answer's id.
+            message_id: The message.
             conversation_id: The conversation's UUID.
+            position: Also show this version of it.
 
         Returns:
-            The stored message, None if there is no such message or it has no other version.
+            The ids of the messages that show another version now; None if there is no such message
+            or version.
         """
         with self.connection() as conn:
+            # Checked before anything is switched: a request that can't be fulfilled changes nothing
             row = conn.execute(
-                select(messages)
-                .where(
-                    (messages.c.id == message_id)
-                    & (messages.c.conversationId == conversation_id)
+                select(messages.c.alternative_position).where(
+                    messages.c.id == message_id,
+                    or_(
+                        messages.c.conversationId == conversation_id,
+                        messages.c.parked_in == conversation_id,
+                    ),
                 )
-                .with_for_update()
             ).fetchone()
             if row is None:
                 return None
-            shown = row._mapping["alternative_position"] or 1
+            if position == (row.alternative_position or 1):
+                position = None
+            if position is not None:
+                version = conn.execute(
+                    select(message_alternatives.c.position).where(
+                        message_alternatives.c.message_id == message_id,
+                        message_alternatives.c.position == position,
+                    )
+                ).scalar()
+                if version is None:
+                    return None
+
+            changed = []
+            for at, branch in _path_to(conn, conversation_id, message_id):
+                version = conn.execute(
+                    select(func.max(message_alternatives.c.position)).where(
+                        (message_alternatives.c.message_id == at)
+                        & (func.coalesce(message_alternatives.c.branch, 0) == branch)
+                    )
+                ).scalar()
+                self._switch_alternative(conn, at, conversation_id, version)
+                changed.append(at)
+            if position is not None:
+                self._switch_alternative(conn, message_id, conversation_id, position)
+                changed.append(message_id)
+            return changed
+
+    def delete_alternative(
+        self, message_id: int, conversation_id: str
+    ) -> tuple[Optional[dict], list[int]]:
+        """
+        Delete the version of a message that is shown: the next one is shown in its place (the
+        previous one, if it was the last), and the others close the gap. The messages after it are
+        deleted with it if no other version shares them. Files an answer's tools made stay in the
+        conversation.
+
+        Args:
+            message_id: The message's id.
+            conversation_id: The conversation's UUID.
+
+        Returns:
+            (the stored message, None if there is no such message or it has no other version; the
+            ids of the messages that were deleted with the version)
+        """
+        with self.connection() as conn:
+            row = self._shown_message(conn, message_id, conversation_id)
+            if row is None:
+                return None, []
+            shown = row["alternative_position"] or 1
             others = conn.execute(
                 select(message_alternatives)
                 .where(message_alternatives.c.message_id == message_id)
                 .order_by(message_alternatives.c.position)
             ).fetchall()
             if not others:
-                return None
+                return None, []
             later = [other for other in others if other.position > shown]
             chosen = (later[0] if later else others[-1])._mapping
             conn.execute(
@@ -3447,18 +3890,40 @@ class Database:
             old_positions = _renumber_alternatives(conn, message_id)
             # Its place among the others, now that the deleted one is gone
             position = 1 + sum(1 for old in old_positions if old < chosen["position"])
-            result = self._show_version(
-                conn, message_id, conversation_id, chosen, position
-            )
-            log.info(
-                f"Deleted the version shown of answer {message_id}; it shows another one now"
-            )
-            return result
 
-    def _show_version(
-        self, conn, message_id: int, conversation_id: str, version, position: int
-    ) -> dict:
-        """Write a version (a message_alternatives row) into its answer's messages row, at this position."""
+            deleted = []
+            branches = {other.branch or 0 for other in others}
+            old_branch, branch = row["alternative_branch"] or 0, chosen["branch"] or 0
+            if branch != old_branch:
+                if old_branch in branches:
+                    _park_following(conn, conversation_id, message_id, old_branch)
+                else:
+                    deleted = self._delete_following(conn, conversation_id, message_id)
+            result = self._show_version(conn, row, chosen, position)
+            if branch != old_branch:
+                _show_parked(conn, conversation_id, message_id, branch)
+            if len(branches) == 1 and branch:
+                # All versions left share the messages after them, as versions do from the start
+                conn.execute(
+                    update(message_alternatives)
+                    .where(message_alternatives.c.message_id == message_id)
+                    .values(branch=None)
+                )
+                conn.execute(
+                    update(messages)
+                    .where(messages.c.id == message_id)
+                    .values(alternative_branch=None)
+                )
+                result["alternative_branch"] = None
+            log.info(
+                f"Deleted the version shown of message {message_id} and {len(deleted)} message(s) "
+                f"after it; it shows another one now"
+            )
+            return result, deleted
+
+    def _show_version(self, conn: Connection, row, version, position: int) -> dict:
+        """Write a version (a message_alternatives row) into its message's row, at this position."""
+        message_id, conversation_id = row["id"], row["conversationId"]
         others = conn.execute(
             select(func.count())
             .select_from(message_alternatives)
@@ -3471,6 +3936,7 @@ class Database:
                 version=messages.c.version + 1,
                 lastModified=int(datetime.now(timezone.utc).timestamp()),
                 alternative_position=position if others else None,
+                alternative_branch=version["branch"] if others else None,
                 **_version_values(version),
             )
             .returning(messages)
@@ -3488,30 +3954,57 @@ class Database:
                     record=version["tool_record"],
                 )
             )
-        self._drop_summary_covering(conn, conversation_id, message_id)
+        if row["roleName"] != "system" or (row["alternative_branch"] or 0) != (
+            version["branch"] or 0
+        ):
+            self._drop_summary_covering(conn, conversation_id, message_id)
         return self._row_to_dict(result)
 
-    def get_alternative_counts(self, message_ids: Iterable[int]) -> dict:
+    def get_alternative_places(self, message_ids: Iterable[int]) -> dict:
         """
-        How many other versions these answers have.
+        The versions of these messages that aren't shown, and how many messages of their own follow
+        them: those a version of another branch than the one shown has.
 
         Returns:
-            {message id: number of versions not shown}, only for answers that have some.
+            {message id: {position: (branch, messages parked at that branch)}}, only for messages
+            with other versions.
         """
         ids = list(message_ids)
         if not ids:
             return {}
         with self.connection() as conn:
+            parked = {
+                (row.parked_message_id, row.parked_branch): row.count
+                for row in conn.execute(
+                    select(
+                        messages.c.parked_message_id,
+                        messages.c.parked_branch,
+                        func.count().label("count"),
+                    )
+                    .where(messages.c.parked_message_id.in_(ids))
+                    .group_by(messages.c.parked_message_id, messages.c.parked_branch)
+                )
+            }
             rows = conn.execute(
-                select(message_alternatives.c.message_id, func.count())
-                .where(message_alternatives.c.message_id.in_(ids))
-                .group_by(message_alternatives.c.message_id)
+                select(
+                    message_alternatives.c.message_id,
+                    message_alternatives.c.position,
+                    message_alternatives.c.branch,
+                ).where(message_alternatives.c.message_id.in_(ids))
             ).fetchall()
-            return {row[0]: row[1] for row in rows}
+        places: dict = {}
+        for row in rows:
+            branch = row.branch or 0
+            places.setdefault(row.message_id, {})[row.position] = (
+                branch,
+                parked.get((row.message_id, branch), 0),
+            )
+        return places
 
     def get_conversation_alternatives(self, conversation_id: str) -> dict:
         """
-        The versions not shown of a conversation's answers (export).
+        The versions not shown of a conversation's messages (export), also of messages that aren't
+        shown themselves.
 
         Returns:
             {message id: [message_alternatives rows as dicts, in the order of their positions]}.
@@ -3527,6 +4020,26 @@ class Database:
         result: dict = {}
         for row in rows:
             result.setdefault(row.message_id, []).append(self._row_to_dict(row))
+        return result
+
+    def get_parked_messages(self, conversation_id: str) -> dict:
+        """
+        The messages of a conversation that aren't shown, as they follow another version (export).
+
+        Returns:
+            {(message id, branch) they follow: [messages rows as dicts, oldest first]}.
+        """
+        with self.connection() as conn:
+            rows = conn.execute(
+                select(messages)
+                .where(messages.c.parked_in == conversation_id)
+                .order_by(messages.c.id)
+            ).fetchall()
+        result: dict = {}
+        for row in rows:
+            result.setdefault((row.parked_message_id, row.parked_branch), []).append(
+                self._row_to_dict(row)
+            )
         return result
 
     def update_agent_message(
@@ -4159,7 +4672,9 @@ class Database:
             ).fetchone()
             return self._row_to_dict(row)
 
-    def get_conversation_files(self, conversation_id: str, user_id: int) -> list[dict]:
+    def get_conversation_files(
+        self, conversation_id: str, user_id: int, hidden_too: bool = False
+    ) -> list[dict]:
         """
         The files of a conversation, oldest first: what its messages attach and what tools
         created in it. Only the user's own files. A side chat also has those of its parent's
@@ -4168,15 +4683,15 @@ class Database:
         Args:
             conversation_id: The conversation's UUID.
             user_id: The conversation's owner.
+            hidden_too: Also those of messages that aren't shown, as they follow another version
+                of a message (docs/answer_versions.md).
         """
-        fork = self.get_fork(conversation_id)
         condition = uploaded_files.c.conversation_id == conversation_id
+        if not hidden_too:
+            condition &= ~self._parked_file()
+        fork = self.get_fork(conversation_id)
         if fork:
-            condition = or_(
-                condition,
-                (uploaded_files.c.conversation_id == fork["parent_id"])
-                & (uploaded_files.c.message_id <= fork["fork_message_id"]),
-            )
+            condition = or_(condition, self._files_of_fork(fork))
         with self.connection() as conn:
             stmt = (
                 select(uploaded_files)

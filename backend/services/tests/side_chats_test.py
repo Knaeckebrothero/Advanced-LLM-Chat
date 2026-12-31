@@ -16,7 +16,8 @@ beginning as the parent's does, the parent's summary only when it covers no late
 summary of its own); answering while the parent's answer runs; the files it sees; deleting the
 fork message and editing an earlier one; making it a conversation (copies with their tool
 records, versions and files, ids before its own messages, independent of the parent from then
-on); deleting a conversation with its side chats kept or deleted; the export; the search over
+on); a side chat at a message that isn't shown any more, as another version of a message before
+it is (docs/answer_versions.md); deleting a conversation with its side chats kept or deleted; the export; the search over
 past chats naming the parent; hidden with the parent; and that only the owner can do any of it.
 
 It creates the database <POSTGRES_DB>_side_test if needed (or --database, whose name must contain
@@ -163,6 +164,11 @@ class Browser:
             events[event] = data if event == "token" else json.loads(data)
         assert "done" in events, events
         return events
+
+    def stream_answer(self, conversation_id: str, text: str) -> int:
+        """Answer the conversation as stored with this text; the answer's id."""
+        server.script(answer(text))
+        return self.stream(conversation_id)["done"]["messageId"]
 
 
 def sse_events(text: str) -> list[tuple[str, str]]:
@@ -499,6 +505,89 @@ def test_fork_message_deleted_and_earlier_edited():
     assert "consequence argument" not in history
 
 
+def test_other_versions_in_the_parent():
+    """A side chat keeps the messages it had, whichever versions its conversation shows now."""
+    me = Browser(TEST_EMAILS[0])
+    parent = me.conversation()
+    files = seed(parent, me.user_id())
+    side = me.side_chat(parent, A2)
+    db.save_conversation_summary(parent, A1, 3, "SUMMARY of the first question")
+    before = history_text(ask(me, side, "On the side"))
+    assert "SUMMARY of the first question" in before and "laws" in before
+
+    # The first question is asked anew: all that followed isn't shown in the main chat any more
+    db.update_message(
+        Q1, parent, "What is a trolley problem?", 1, new_version=True, fork=True
+    )
+    trolley = me.stream_answer(parent, "It is about a tram")
+    photo_later = file_ids(me, parent)
+    assert files["later"] not in photo_later, "a file of a message that isn't shown"
+    assert conversation_row(side)["fork_message_id"] == A2
+
+    request = ask(me, side, "Still on the side")
+    history = history_text(request)
+    assert "What is a Frankfurt case?" in history and "trolley" not in history, history
+    assert "a fact from the lookup" in history and "laws" in history
+    assert "On the side" in history and "tram" not in history
+    assert "patient teacher" in system_text(request), "its system messages too"
+    assert "rhymes" not in system_text(request)
+    assert file_ids(me, side) >= {files["photo"], files["later"]}
+    exported = me.client.get(f"/api/conversation/{side}/export").json()["messages"]
+    assert exported[0]["content"] == "What is a Frankfurt case?", exported[0]
+    assert "branch" not in exported[0] and "branches" not in exported[0], exported[0]
+
+    # The answer before its fork gets another version, with messages of its own, while it is hidden
+    db.switch_alternative(Q1, parent, 1)
+    db.store_answer_version(A1, parent, SECOND + 5, "Other ideas", fork=True)
+    history = history_text(ask(me, side, "And now?"))
+    assert "pull apart two ideas" in history and "Other ideas" not in history, history
+    assert "a fact from the lookup" in history, "the tool calls of the version it has"
+
+    # Made a conversation, it has copies of the messages it had
+    assert me.post(f"/api/conversation/{side}/promote").status_code == 200
+    messages = me.messages(side)
+    texts = [m.get("finalResponse") or m.get("content") for m in messages]
+    assert texts[:5] == [
+        "What is a Frankfurt case?",
+        "Answer like a patient teacher.",
+        "Frankfurt cases pull apart two ideas",
+        "And the consequence argument?",
+        "It goes from the past and the laws",
+    ], texts
+    assert messages[0]["alternativeCount"] == 2 and messages[2]["alternativeCount"] == 2
+    assert messages[0]["alternativeTails"] is None, "its versions share the messages"
+    assert db.get_tool_record(messages[2]["id"]) == RECORD
+    assert db.get_message_by_id(trolley, parent) is None, "not shown in the parent"
+
+
+def test_side_chats_of_deleted_versions():
+    """Their messages are deleted with a version: the side chats go on from the message before."""
+    me = Browser(TEST_EMAILS[0])
+    parent = me.conversation()
+    seed(parent, me.user_id())
+    db.update_message(
+        Q2, parent, "And another argument?", 1, new_version=True, fork=True
+    )
+    other = me.stream_answer(parent, "Another one")
+    side = me.side_chat(parent, other)
+    _, deleted = db.delete_alternative(Q2, parent)
+    assert deleted == [other], deleted
+    assert conversation_row(side)["fork_message_id"] == Q2
+    history = history_text(ask(me, side, "Go on"))
+    assert "And the consequence argument?" in history and "laws" not in history
+
+    # A side chat at a message that was deleted goes on from the one before it, also once a version
+    # with other messages is shown
+    late = me.side_chat(parent, A2)
+    db.delete_message(A2, parent)
+    db.update_message(
+        Q1, parent, "Something else", 1, new_version=True, fork=True
+    )
+    assert conversation_row(late)["fork_message_id"] == Q2
+    history = history_text(ask(me, late, "Go on"))
+    assert "consequence argument" in history and "Something else" not in history
+
+
 def test_made_a_conversation():
     from backend.services import file_store
 
@@ -671,6 +760,8 @@ TESTS = [
     test_summary,
     test_files_of_a_side_chat,
     test_fork_message_deleted_and_earlier_edited,
+    test_other_versions_in_the_parent,
+    test_side_chats_of_deleted_versions,
     test_made_a_conversation,
     test_deleting_a_conversation_with_side_chats,
     test_export_and_past_chats,

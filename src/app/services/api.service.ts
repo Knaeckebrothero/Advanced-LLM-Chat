@@ -352,10 +352,13 @@ export class ApiService {
     }
   }
 
-  // Patch an existing message (its text; an agent message keeps its steps), with deleteFollowing
-  // also deleting the messages after it, so it can be answered again
+  /**
+   * Save a new text of a message as a new version of it (docs/answer_versions.md); an agent message
+   * keeps its steps. With fork the messages after it stay with the version it had, so that the new
+   * one can be answered.
+   */
   async patchMessage(
-    conversationId: string | number, messageId: number, content: string, version: number, deleteFollowing = false
+    conversationId: string | number, messageId: number, content: string, version: number, fork = false
   ): Promise<Message> {
     const endpoint = `${this.baseUrl}/api/message/patch`;
     const body = {
@@ -363,7 +366,8 @@ export class ApiService {
       conversationId: conversationId,
       content: content,
       version: version,
-      ...(deleteFollowing && { deleteFollowing })
+      newVersion: true,
+      ...(fork && { fork })
     };
 
     try {
@@ -428,7 +432,7 @@ export class ApiService {
   }
 
   /**
-   * Show another version of an answer (docs/answer_versions.md); the answer as the server now has it.
+   * Show another version of a message (docs/answer_versions.md); the message as the server now has it.
    */
   async switchAlternative(conversationId: string, messageId: number, position: number): Promise<Message> {
     const response = await lastValueFrom(this.http.post<any>(
@@ -440,7 +444,19 @@ export class ApiService {
   }
 
   /**
-   * Delete the version of an answer that is shown: the server shows the next one (docs/answer_versions.md).
+   * Show a message that isn't shown, as it follows another version of a message before it, or with
+   * position another version of it (docs/answer_versions.md).
+   */
+  async showMessage(conversationId: string, messageId: number, position: number | null): Promise<void> {
+    await lastValueFrom(this.http.post<void>(
+      `${this.baseUrl}/api/message/alternatives/show`,
+      { conversationId, messageId, position },
+      this.getHttpOptions()
+    ));
+  }
+
+  /**
+   * Delete the version of a message that is shown: the server shows the next one (docs/answer_versions.md).
    */
   async deleteAlternative(conversationId: string, messageId: number): Promise<Message> {
     const response = await lastValueFrom(this.http.post<any>(

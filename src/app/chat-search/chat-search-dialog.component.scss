@@ -197,6 +197,18 @@
   padding: 6px 12px 6px 52px;
 }
 
+// The match is in a version of a message that isn't shown (docs/answer_versions.md)
+.chat-search-version {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+  color: var(--theme-primary);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 .chat-search-snippet {
   display: -webkit-box;
   overflow: hidden;

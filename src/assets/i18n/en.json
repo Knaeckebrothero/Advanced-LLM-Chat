@@ -35,7 +35,9 @@
     "nothingHint": "A message must contain every word. Put quotes around words that stand together.",
     "onDevice": "The server can't be reached: only what this device has was searched.",
     "failed": "The messages could not be searched.",
-    "messageGone": "The message isn't there any more."
+    "messageGone": "The message isn't there any more.",
+    "inVersion": "In version {{version}}, not shown now",
+    "answering": "The message is in another version. It can be shown once the answer in this chat is complete."
   },
   "Type your message...": "Type your message...",
   "composer": {
@@ -200,7 +202,15 @@
     "save": "Save",
     "saveAndResend": "Save and answer again",
     "cancelEdit": "Cancel editing",
-    "resendConfirm": "Answering it again deletes the {{count}} messages after it. Continue?",
+    "editField": "Text of the message, edited",
+    "editNote": {
+      "guided": "Becomes version {{version}} and is answered again.",
+      "guidedAfterOne": "The message after it stays with version {{shown}}.",
+      "guidedAfter": "The {{count}} messages after it stay with version {{shown}}.",
+      "manual": "Becomes version {{version}}.",
+      "manualAfterOne": "The message after it stays as it is.",
+      "manualAfter": "The {{count}} messages after it stay as they are."
+    },
     "editFailed": "The message couldn't be saved: {{error}}",
     "insert": "Insert a message",
     "insertAs": "Written by",
@@ -222,7 +232,17 @@
     "badResponse": "Bad response",
     "delete": "Delete",
     "deleteVersion": "Delete this version",
-    "versionOf": "Answer {{position}} of {{count}}",
+    "deleteVersionTitle": "Delete version {{version}}?",
+    "deleteVersionTextOne": "The message after it belongs only to this version and is deleted with it.",
+    "deleteVersionText": "The {{count}} messages after it belong only to this version and are deleted with it.",
+    "deleteVersionThen": "The chat then shows version {{version}}.",
+    "deleteVersionThenNext": "The chat then shows the next version.",
+    "deleteVersionConfirmOne": "Delete version and 1 message",
+    "deleteVersionConfirm": "Delete version and {{count}} messages",
+    "versionOf": "Version {{position}} of {{count}}",
+    "version": "Version {{version}}",
+    "versionWithOne": "Version {{version}}, with 1 message of its own",
+    "versionWith": "Version {{version}}, with {{count}} messages of its own",
     "previousVersion": "Previous version",
     "nextVersion": "Next version",
     "switchFailed": "The other version couldn't be shown: {{error}}",
@@ -630,8 +650,8 @@
     "title": "Editing",
     "guided": "Guided",
     "manual": "Manual",
-    "guidedHint": "You edit your own messages, and an edited message is answered again.",
-    "manualHint": "You edit any message, the answers too, and insert messages anywhere, and none of that is answered on its own. “Generate an answer” in the empty input field answers the chat as it stands, also after an answer."
+    "guidedHint": "You edit your own messages, and an edited message is answered again. It becomes a new version: the arrows under it lead back to the one before, with the messages that came after it.",
+    "manualHint": "You edit any message, the answers too, and insert messages anywhere, and none of that is answered on its own. An edited message becomes a new version, and the messages after it stay as they are. “Generate an answer” in the empty input field answers the chat as it stands, also after an answer."
   },
   "hide": {
     "familyMode": "Family mode",

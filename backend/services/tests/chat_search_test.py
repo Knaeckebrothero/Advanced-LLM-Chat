@@ -237,6 +237,44 @@ def test_snippets():
     assert "needle" in part and len(part) <= SNIPPET_CHARS + 2, part
 
 
+def test_messages_that_are_not_shown():
+    """Other versions and the messages that follow them are found, each message once."""
+    browser = Browser(EMAILS[0])
+    chat = browser.chat("Birds", "a plover", "an avocet", "a dunlin", "a curlew")
+    first = _last_id[0] - 3000
+
+    def hits(query: str) -> list[tuple]:
+        found = browser.search(query, conversation=chat)["conversations"]
+        return [
+            (hit["messageId"], hit["snippet"], hit["version"], hit["position"])
+            for hit in (found[0]["hits"] if found else [])
+        ]
+
+    db.update_message(first + 1000, chat, "a godwit", 1, new_version=True)
+    assert hits("avocet") == [(first + 1000, "an avocet", 1, 1)]
+    assert hits("godwit") == [(first + 1000, "a godwit", None, None)]
+
+    db.update_message(first, chat, "a plover and a ruff", 1, new_version=True, fork=True)
+    assert hits("plover") == [(first, "a plover and a ruff", None, None)], (
+        "one hit for a message, the version that is shown if it matches"
+    )
+    assert hits("curlew") == [(first + 3000, "a curlew", 1, None)]
+    assert hits("avocet") == [(first + 1000, "an avocet", 1, 1)]
+    found = browser.search("ov")["conversations"][0]  # Both versions have it
+    assert found["matches"] == 1 and len(found["hits"]) == 1, found
+
+    # Behind two versions: the one that has to be switched first is named
+    db.switch_alternative(first, chat, 1)
+    db.update_message(first + 2000, chat, "a knot", 1, new_version=True, fork=True)
+    assert hits("curlew") == [(first + 3000, "a curlew", 1, None)]
+    db.switch_alternative(first, chat, 2)
+    assert hits("curlew") == [(first + 3000, "a curlew", 1, None)]
+    assert hits("knot") == [(first + 2000, "a knot", 1, None)]
+    execute("UPDATE conversations SET hidden = true WHERE id = :id", id=chat)
+    assert browser.found("curlew", family_mode=True) == []
+    assert Browser(EMAILS[1]).found("curlew") == []
+
+
 def test_side_chats_and_builders():
     browser = Browser(EMAILS[0])
     main_chat = browser.chat("Main", "a story about storks")
@@ -320,6 +358,7 @@ TESTS = [
     test_order_and_numbers,
     test_more_chats_than_shown,
     test_snippets,
+    test_messages_that_are_not_shown,
     test_side_chats_and_builders,
     test_family_mode,
     test_limits,

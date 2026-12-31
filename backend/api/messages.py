@@ -27,6 +27,7 @@ from backend.models.message import (
     StopAnswerResponse,
     AlternativeSwitchRequest,
     AlternativeDeleteRequest,
+    MessageShowRequest,
     SummarizeRequest,
     ContextSizeRequest,
     ContextSize,
@@ -91,6 +92,7 @@ from backend.services.mcp.tools import (
     tools_for_answer as mcp_tools_for_answer,
 )
 from backend.services.llm import generate_reply
+from backend.services.message_versions import NO_VERSIONS, versions_for_client
 from backend.llm.images import image_limit, limit_images, reads_files
 from backend.llm.tool_record import with_text as record_with_text
 from backend.services.conversation_history import (
@@ -612,7 +614,8 @@ async def _fold_into_summary(
     conversation's summary and store it; on_request as for summarize().
 
     :return: The stored summary row and the usage of its model calls.
-    :raises SummaryFailed: No summary could be written; nothing is stored.
+    :raises SummaryFailed: No summary could be written, or the messages it covers were replaced
+        meanwhile ("changed"); nothing is stored.
     """
     content, usage = await summarize(
         config,
@@ -621,9 +624,17 @@ async def _fold_into_summary(
         token_budget,
         on_request,
     )
+    covers_until = entries[fold_count - 1][0]
+    fork = db.get_fork(conversation_id)
+    of_parent = fork and covers_until <= fork["fork_message_id"]
+    if not of_parent and db.get_message_by_id(covers_until, conversation_id) is None:
+        # Another version of an earlier message is shown now, with other messages after it
+        failed = SummaryFailed("changed", "the messages it covers are no longer shown")
+        failed.usage = usage
+        raise failed
     stored = db.save_conversation_summary(
         conversation_id,
-        covers_until=entries[fold_count - 1][0],
+        covers_until=covers_until,
         message_count=(summary["message_count"] if summary else 0) + fold_count,
         content=content,
         model_name=config.display_name,
@@ -1023,8 +1034,9 @@ async def patch_message(
 
     The content is the message's text: a text message keeps its attachments, an
     agent message keeps its steps and its tool record (only the answer text changes). With
-    deleteFollowing, the later messages are deleted too, so the edited message
-    can be answered again (stream-generate).
+    newVersion, the text it had stays as another version (docs/answer_versions.md); with fork
+    the later messages stay with that version, so the edited message can be answered again
+    (stream-generate). Not while an answer is written in the conversation (409).
     """
     crud_logger.info(
         f"Patch message called - User: {current_user['user_id']}, Message: {request_body.id}, Conversation: {request_body.conversationId}"
@@ -1044,6 +1056,10 @@ async def patch_message(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied to this conversation",
             )
+
+        new_version = request_body.newVersion or request_body.fork
+        if new_version:
+            _refuse_while_answering(request_body.conversationId)
 
         current = db.get_message_by_id(request_body.id, request_body.conversationId)
 
@@ -1079,16 +1095,18 @@ async def patch_message(
         )
 
         # Update with version increment
-        updated_message = db.update_message(
+        updated_message, deleted = db.update_message(
             message_id=request_body.id,
             conversation_id=request_body.conversationId,
             content=content,
             version=request_body.version,
             last_modified=int(time.time()),
-            delete_following=request_body.deleteFollowing,
+            delete_following=request_body.deleteFollowing and not new_version,
             tool_record=record_with_text(stored_record, request_body.content)
             if stored_record
             else None,
+            new_version=new_version,
+            fork=request_body.fork,
         )
 
         if not updated_message:
@@ -1096,11 +1114,8 @@ async def patch_message(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Version conflict during update",
             )
-        speech_runs.forget(  # Speech of the old text, and of the messages deleted after it
-            request_body.conversationId,
-            request_body.id,
-            following=request_body.deleteFollowing,
-        )
+        # Speech of the old text, and of the messages deleted after it
+        speech_runs.forget(request_body.conversationId, request_body.id, *deleted)
 
         # Parse content based on type
         message_type = updated_message.get("type") or "text"
@@ -1128,6 +1143,9 @@ async def patch_message(
             version=updated_message["version"],
             lastModified=updated_message["lastModified"],
             rating=updated_message.get("rating"),
+            **versions_for_client([updated_message]).get(
+                updated_message["id"], NO_VERSIONS
+            ),
         )
 
     except HTTPException:
@@ -1195,7 +1213,7 @@ async def delete_message(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
             )
 
-        speech_runs.forget(conversation_id, message_id)
+        speech_runs.forget(conversation_id, *deleted)
         crud_logger.info(f"Message deleted successfully - Message ID: {message_id}")
         return None
 
@@ -1385,11 +1403,21 @@ async def rate_message(
         )
 
 
-def _alternative_response(row: Optional[dict], what: str) -> dict:
-    """The answer as stored after a switch or delete of a version, as the sync sends it."""
+def _refuse_while_answering(conversation_id: str) -> None:
+    """Versions stay as they are while an answer is written: its messages could stop being the ones shown."""
+    if answer_runs.running(conversation_id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=ANSWER_RUNNING_MESSAGE
+        )
+
+
+def _alternative_response(
+    row: Optional[dict], what: str, deleted: Iterable[int] = ()
+) -> dict:
+    """The message as stored after a switch or delete of a version, as the sync sends it."""
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=what)
-    speech_runs.forget(row["conversationId"], row["id"])
+    speech_runs.forget(row["conversationId"], row["id"], *deleted)
     format_messages_for_client([row])
     return row
 
@@ -1404,7 +1432,11 @@ def _alternative_response(row: Optional[dict], what: str) -> dict:
         },
         status.HTTP_404_NOT_FOUND: {
             "model": ErrorResponse,
-            "description": "No such answer or version",
+            "description": "No such message or version",
+        },
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": "An answer is being written in the conversation",
         },
     },
 )
@@ -1413,11 +1445,12 @@ async def switch_alternative(
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Show another version of an answer (docs/answer_versions.md): it takes the answer's place in
+    Show another version of a message (docs/answer_versions.md): it takes the message's place in
     the conversation, so the next answers get it, and the version shown so far is kept. The
-    answer keeps its id; its version counter goes up.
+    message keeps its id; its version counter goes up. With messages of its own after it, those
+    are the conversation's now, instead of the ones that follow the version shown so far.
 
-    :return: The answer as now stored.
+    :return: The message as now stored.
     """
     if not verify_conversation_ownership(
         request_body.conversationId, current_user["user_id"]
@@ -1426,14 +1459,65 @@ async def switch_alternative(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this conversation",
         )
-    row = db.switch_answer_alternative(
+    _refuse_while_answering(request_body.conversationId)
+    row = db.switch_alternative(
         request_body.messageId, request_body.conversationId, request_body.position
     )
     crud_logger.info(
-        f"Answer {request_body.messageId} switched to version {request_body.position} - "
+        f"Message {request_body.messageId} switched to version {request_body.position} - "
         f"User: {current_user['user_id']}"
     )
-    return _alternative_response(row, "The answer has no such version")
+    return _alternative_response(row, "The message has no such version")
+
+
+@router.post(
+    "/alternatives/show",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        },
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "No such message or version",
+        },
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": "An answer is being written in the conversation",
+        },
+    },
+)
+async def show_message(
+    request_body: MessageShowRequest,
+    current_user: dict = Depends(get_current_user),
+) -> None:
+    """
+    Show a message that a search found and that isn't shown, as it follows another version of a
+    message before it (docs/answer_versions.md): the versions on the way to it are switched to.
+    A message that is shown stays as it is, unless another version of it is asked for.
+    """
+    conversation_id = request_body.conversationId
+    if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
+    _refuse_while_answering(conversation_id)
+    changed = db.show_message(
+        request_body.messageId, conversation_id, request_body.position
+    )
+    if changed is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The conversation has no such message or version",
+        )
+    if changed:
+        speech_runs.forget(conversation_id, *changed)
+        crud_logger.info(
+            f"Message {request_body.messageId} shown with the versions before it - "
+            f"User: {current_user['user_id']}"
+        )
 
 
 @router.post(
@@ -1446,7 +1530,11 @@ async def switch_alternative(
         },
         status.HTTP_404_NOT_FOUND: {
             "model": ErrorResponse,
-            "description": "No such answer, or it has no other version",
+            "description": "No such message, or it has no other version",
+        },
+        status.HTTP_409_CONFLICT: {
+            "model": ErrorResponse,
+            "description": "An answer is being written in the conversation",
         },
     },
 )
@@ -1455,11 +1543,12 @@ async def delete_alternative(
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Delete the version of an answer that is shown (docs/answer_versions.md): the next one is
-    shown in its place, the previous one if it was the last. An answer without other versions
-    is deleted with DELETE /api/message/delete.
+    Delete the version of a message that is shown (docs/answer_versions.md): the next one is
+    shown in its place, the previous one if it was the last. The messages after it go with it
+    if no other version shares them. A message without other versions is deleted with
+    DELETE /api/message/delete.
 
-    :return: The answer as now stored.
+    :return: The message as now stored.
     """
     if not verify_conversation_ownership(
         request_body.conversationId, current_user["user_id"]
@@ -1468,13 +1557,15 @@ async def delete_alternative(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this conversation",
         )
-    row = db.delete_answer_alternative(
+    _refuse_while_answering(request_body.conversationId)
+    row, deleted = db.delete_alternative(
         request_body.messageId, request_body.conversationId
     )
     crud_logger.info(
-        f"Deleted the version shown of answer {request_body.messageId} - User: {current_user['user_id']}"
+        f"Deleted the version shown of message {request_body.messageId} and {len(deleted)} "
+        f"message(s) after it - User: {current_user['user_id']}"
     )
-    return _alternative_response(row, "The answer has no other version")
+    return _alternative_response(row, "The message has no other version", deleted)
 
 
 @router.post(
@@ -1556,7 +1647,7 @@ async def regenerate_message(
 
         # Update the message with new content
         current_version = message["version"] or 1
-        updated_message = db.update_message(
+        updated_message, _ = db.update_message(
             message_id=request_body.id,
             conversation_id=request_body.conversationId,
             content=ai_response_content,
@@ -1817,13 +1908,11 @@ async def send_and_generate_message(
 
 def _versions_of(row: Optional[dict]) -> dict:
     """An answer's version counter and its versions, for the browser (docs/answer_versions.md)."""
-    row = row or {}
-    position = row.get("alternative_position")
-    others = db.get_alternative_counts([row["id"]]).get(row["id"], 0) if position else 0
+    if not row:
+        return {"version": 1, **NO_VERSIONS}
     return {
-        "version": row.get("version") or 1,
-        "alternativePosition": position if others else None,
-        "alternativeCount": others + 1 if others else None,
+        "version": row["version"] or 1,
+        **versions_for_client([row]).get(row["id"], NO_VERSIONS),
     }
 
 
@@ -1859,12 +1948,15 @@ async def stream_generate(
       before the answer when the history nearly fills the model's context window;
       a step shows it being written
     - done: Signals completion with the message ID, the model, the token usage and the
-      answer's version counter and versions (version, alternativePosition, alternativeCount)
+      answer's version counter and versions (version, alternativePosition, alternativeCount,
+      alternativeTails)
     - error: An error occurred during processing; with messageId (and the version fields) when
       the failed answer was stored
 
     With regenerateId, the answer is a new version of that answer (docs/answer_versions.md): it
-    keeps the answer's id, its history ends before it, and the version shown so far is kept.
+    keeps the answer's id, its history ends before it, and the version shown so far is kept. With
+    fork the messages after the answer stay with that version. The chat with a story's builder has
+    no versions of that kind: what its answers changed in the story stays.
 
     The answer runs on the server on its own (docs/background_answers.md): a closed stream only
     stops watching it, and GET /api/message/stream/{conversationId} follows it again. Every event
@@ -1905,6 +1997,10 @@ async def stream_generate(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Only answers can be regenerated",
             )
+    fork = request_body.fork and regenerated is not None
+    if fork:
+        conversation = db.get_conversation_by_id(request_body.conversationId)
+        fork = not (conversation or {}).get("story_of")
 
     # Resolve the model before the stream starts, so a model the user may not use is a 403
     try:
@@ -1977,7 +2073,7 @@ async def stream_generate(
             row = None
             if regenerated is not None:
                 row = db.store_answer_version(
-                    message_id, request_body.conversationId, **fields
+                    message_id, request_body.conversationId, fork=fork, **fields
                 )
                 speech_runs.forget(request_body.conversationId, message_id)
             story_told.answer_ended(request_body.conversationId, message_id)
@@ -2473,6 +2569,11 @@ async def summarize_conversation(
             f"Summary of {conversation_id} on request failed ({e.reason}): {e}; "
             f"tokens in/out: {e.usage.input_tokens}/{e.usage.output_tokens}"
         )
+        if e.reason == "changed":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The conversation changed while it was summarized. Try again.",
+            )
         if e.reason in ("too_short", "not_smaller"):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

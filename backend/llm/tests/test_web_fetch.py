@@ -213,7 +213,7 @@ class FakeFiles:
     def delete_uploaded_file(self, file_id):
         self.rows.pop(file_id, None)
 
-    def get_conversation_files(self, conversation_id, user_id):
+    def get_conversation_files(self, conversation_id, user_id, hidden_too=False):
         return [
             row
             for row in self.rows.values()

@@ -247,6 +247,29 @@ def test_what_a_message_looks_like():
     assert "agent_steps" not in answer and "memory_vault" not in answer, answer
 
 
+def test_the_message_before_a_page():
+    """The first message of a page names the one before it, so a browser sees if its copy fits."""
+    browser = Browser(TEST_EMAILS[0])
+    conversation_id = browser.conversation()
+    all_ids = [i for number in range(3) for i in exchange(conversation_id, number)]
+    db.update_message(all_ids[2], conversation_id, "Message 1, edited", 1)
+
+    page = browser.messages(conversation_id, limit=3)
+    assert page[0]["previous"] == {"id": all_ids[2], "version": 2}, page[0]
+    assert all(message["previous"] is None for message in page[1:]), page
+    whole = browser.messages(conversation_id, limit=6)
+    assert whole[0]["previous"] is None and len(whole) == 6, whole
+
+    # The messages of another version are shown: the page before is the same, the message isn't
+    db.update_message(
+        all_ids[2], conversation_id, "Asked anew", 2, new_version=True, fork=True
+    )
+    page = browser.messages(conversation_id, limit=1)
+    assert [m["id"] for m in page] == [all_ids[2]] and page[0]["version"] == 3, page
+    assert page[0]["alternativeTails"] == [3, None], page
+    assert page[0]["previous"]["id"] == all_ids[1], page
+
+
 def test_empty_conversation():
     browser = Browser(TEST_EMAILS[0])
     assert browser.messages(browser.conversation()) == []
@@ -296,6 +319,7 @@ TESTS = [
     test_newest_by_id_and_the_page_before,
     test_number_of_messages,
     test_what_a_message_looks_like,
+    test_the_message_before_a_page,
     test_empty_conversation,
     test_only_the_owner,
     test_older_app_versions_still_get_messages,
