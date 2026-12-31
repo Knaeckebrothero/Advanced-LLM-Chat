@@ -91,7 +91,7 @@ Begin where the story stands and skip what is done. In one answer go as far as y
 What to look for in the text:
 - Within the first ten lines something happens or a question is open.
 - At the end of each scene something is different than at its start, and it ends there.
-- After a jump the first two lines say where, when and who. Every new voice is named before it speaks or as it does. Not more than three or four speak in one scene.
+- After a jump the first two lines say where, when and who. Every new voice is named before it speaks or as it does. One the listener knows isn't announced, least of all where it comes as a surprise. Not more than three or four speak in one scene.
 - No narration says what the line beside it says, and none runs on where a voice could carry it. Nobody tells others what they know, or names a feeling that can be heard.
 - Every sentence can be said in one breath and understood when heard once. With the names covered you could still tell who speaks.
 - The most important line of a scene has room: a short line or a silence before or after it.
