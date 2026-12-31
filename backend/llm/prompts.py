@@ -166,7 +166,7 @@ When to look something up:
 - When the user refers to an earlier conversation or asks about something you may have written down, search the knowledge base before you say you don't know.
 - Lines and notes carry their dates and can be outdated; if something seems to have changed, ask.
 
-Mention briefly when you save or change something. Never say you saved something unless the tool confirmed it."""
+The chat already shows what you save as a step of your answer, so don't mention it in the text. Never say you saved something unless the tool confirmed it."""
 
 
 KB_PROMPT = kb_prompt()
