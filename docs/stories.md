@@ -233,6 +233,7 @@ The scenes stand where a chat has its messages, in the same column and on the sa
 | Invented chat, 16 messages, 2 scenes, Kimi K3.1 Pro | about 3 min for the text, 24 s for the voices (2:20 min of audio) | about 460 |
 | The text of a long chat, 9 scenes, Kimi K3.1 Pro | one after the other about 5 min; at once 70 s, and the transitions about half a minute | |
 | Its voices | 31 parts, 58 min of audio, none refused | 0.22 per character of the script, as measured then |
+| Two invented plays of 3 scenes, 7 to 8 min each, by the builder from "make it great" to all voices (GPT-6.3 Astra, medium effort, 2026-12-31) | 3:37 and 4:37 min, with two or three "yes" of the user | about 3,000 and 3,500, for 7,500 and 8,800 characters |
 | Three lines of an invented scene spoken again, one by one (12 lines, 3 voices, 260 credits for all) | 2 to 3 s each | 18, 18 and 26 |
 
 The joints of that scene are at −61 dB or quieter, and the new lines as loud as those beside them.
