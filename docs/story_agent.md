@@ -289,7 +289,11 @@ Still open: how a listener takes an explicit scene. OpenAI keeps inputs up to 30
 
 ## Out of scope
 
-- **Sounds and music.** So that they need no rebuild: a place is a scene and a line, never a second; one function (`scene_audio()`) makes a scene's sound; takes aren't only for speech; a line's number isn't only for spoken lines. Today "Sound: a door" would become a character with a voice, and the writers' rules allow only tags about the voice. [V] The voice service's older sound model ends on 2027-03-01 and its older music model on 2027-01-31 (Q9 [P]).
+- **Sounds and music.** So that they need no rebuild: a place is a scene and a line, never a second; one function (`scene_audio()`) makes a scene's sound; takes aren't only for speech; a line's number isn't only for spoken lines. Today "Sound: a door" would become a character with a voice, and the writers' rules allow only tags about the voice. [V] The voice service's older sound model ends on 2027-03-01 and its older music model on 2027-01-31 (Q9 [P]). What the research for this note found on the way, as a start for the next one:
+    - `POST /v1/sound-generation` makes a sound from a description, at $0.12 per minute, and can loop it. `POST /v1/music` makes music from a plan, at $0.15 per minute (Q7 [P], prices of 2026-12-30).
+    - Nobody showed that music and effects make a story better, they only raise predicted "richness" (Q10 [P]). So let the owner hear a scene with and without them, blind, before building: package 7 showed that a judge model's opinion isn't enough.
+    - The one audio format is mono (`speech/audio.py`), so music would be mono as well, and files are joined byte by byte. A sound under a voice has to be mixed before that (Adversary, section 19).
+    - WavJourney's script is a list of elements with type, foreground or background, and a description, which a compiler written by hand turns into audio (Q10 [P]).
 - **Later, if wanted:** the page shows findings beside the lines; the agent sees the chat's pictures; searching and designing voices; acting a line oneself with the voice changer; the hearing agent gets the audio itself; a listener at home.
 
 ## Corrections to the draft
