@@ -882,22 +882,25 @@ def test_forks_in_a_conversation_file():
     refused(lambda m: m.pop("alternatives"))  # Of a message without versions
     refused(lambda m: m["branches"][0]["messages"][0].update(roleName="nobody"))
 
-    # Forks in forks without end: refused, not an error of the server
-    deep = {"messages": []}
-    for _ in range(400):
-        version = {"type": "text", "time": "2026-01-01T00:00:00Z", "content": "x"}
-        deep = {
-            "messages": [
-                {
-                    **version,
-                    "roleName": "user",
-                    "branch": 1,
-                    "alternatives": [version],
-                    "branches": [{"branch": 0, "messages": deep["messages"]}],
-                }
-            ]
-        }
-    refused(lambda m: m["branches"][0].update(messages=deep["messages"]))
+    # Forks in forks without end: refused, not an error of the server. As text, since older Pythons
+    # can't write JSON that deep themselves
+    version = '{"type": "text", "time": "2026-01-01T00:00:00Z", "content": "x"}'
+    opened = (
+        version[:-1]
+        + ', "roleName": "user", "branch": 1, "alternatives": ['
+        + version
+        + '], "branches": [{"branch": 0, "messages": ['
+    )
+    wrong = json.loads(json.dumps(exported))
+    wrong["messages"][0]["branches"][0]["messages"] = "DEEP"
+    for depth in (400, 5000):
+        deep = "[" + opened * depth + "]}]}" * depth + "]"
+        response = browser.client.post(
+            "/api/conversation/import",
+            content=json.dumps(wrong).replace('"DEEP"', deep),
+            headers={**browser.headers(), "Content-Type": "application/json"},
+        )
+        assert response.status_code in (400, 422), response.text[:500]
 
 
 def test_what_can_be_regenerated():

@@ -749,7 +749,8 @@ async def test_roleplay_with_other_providers():
         path, body, headers = speech.requests[0]
         assert path == "/v1/audio/speech" and body["response_format"] == "mp3"
         # Never the OpenAI key
-        assert headers["Authorization"] == f"Bearer {LOCAL_KEY}", headers
+        sent = {name.lower(): value for name, value in headers.items()}
+        assert sent["authorization"] == f"Bearer {LOCAL_KEY}", headers
     finally:
         config.TTS_BASE_URL = config.SPEECH_PROVIDER = None
         config.ELEVENLABS_API_KEY = ELEVENLABS_KEY

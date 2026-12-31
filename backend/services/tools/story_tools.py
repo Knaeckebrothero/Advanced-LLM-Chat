@@ -305,9 +305,8 @@ def story_tools(
                     *(["refused"] if refused else []),
                     *([marked[n]] if n in marked else []),
                 ]
-                said.append(
-                    f"{n + 1}{f' ({", ".join(about)})' if about else ''}| {marks.said(line)}"
-                )
+                note = f" ({', '.join(about)})" if about else ""
+                said.append(f"{n + 1}{note}| {marks.said(line)}")
             said += [*about_takes(scene), *worth_a_look(scene), ""]
         return "\n".join(said).strip()
 
