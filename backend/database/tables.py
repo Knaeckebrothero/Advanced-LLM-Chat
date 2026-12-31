@@ -91,7 +91,8 @@ messages = Table(
     "messages",
     metadata,
     Column("id", BigInteger, primary_key=True),  # Millisecond timestamp-based ID
-    Column("conversationId", Text, ForeignKey("conversations.id"), nullable=False),
+    # None for a message that isn't shown (parked_in), so that nothing that reads a conversation finds it
+    Column("conversationId", Text, ForeignKey("conversations.id")),
     Column("roleName", Text, nullable=False),
     Column("content", Text, nullable=False),
     Column("time", BigInteger, nullable=False),  # Unix timestamp
@@ -118,8 +119,19 @@ messages = Table(
     # The memory it belongs to, set by a trigger when it is stored (docs/past_chats.md): None none,
     # 0 the shared knowledge base, else the personas.id of an agent with its own
     Column("memory_vault", Integer),
-    # An answer with other versions (message_alternatives): the place of the one shown, None = it has none
+    # A message with other versions (message_alternatives): the place of the one shown, None = it has none
     Column("alternative_position", Integer),
+    # The branch of the version shown (docs/answer_versions.md): versions of the same branch share the
+    # messages after them, those of another have their own. None = 0, the first
+    Column("alternative_branch", Integer),
+    # A message that follows a version that isn't shown now: its conversation, and the message and branch
+    # it follows. parked_reviewed: the memory review had read it
+    Column("parked_in", Text, ForeignKey("conversations.id", ondelete="CASCADE")),
+    Column(
+        "parked_message_id", BigInteger, ForeignKey("messages.id", ondelete="CASCADE")
+    ),
+    Column("parked_branch", Integer),
+    Column("parked_reviewed", Boolean),
 )
 
 # The tool record of an answer: its tool calls and their results as the model got them
@@ -142,8 +154,8 @@ message_tool_records = Table(
     Column("record", JSONB, nullable=False),  # Messages in the OpenAI format
 )
 
-# The versions of an answer that are not shown (docs/answer_versions.md): the messages row holds the
-# one shown, a version here keeps the columns it had as the answer and its tool record
+# The versions of a message that are not shown (docs/answer_versions.md): the messages row holds the
+# one shown, a version here keeps the columns it had as the message and its tool record
 message_alternatives = Table(
     "message_alternatives",
     metadata,
@@ -155,7 +167,7 @@ message_alternatives = Table(
     ),
     Column(
         "position", Integer, primary_key=True
-    ),  # Its place among the answer's versions, from 1
+    ),  # Its place among the message's versions, from 1
     Column(
         "conversation_id",
         Text,
@@ -175,6 +187,7 @@ message_alternatives = Table(
     Column(
         "tool_record", JSONB
     ),  # Its tool calls and results (as in message_tool_records), None = none
+    Column("branch", Integer),  # As messages.alternative_branch
 )
 
 # The summary the model gets instead of a conversation's oldest messages (one per conversation)
@@ -901,6 +914,17 @@ mcp_auto_accept = Table(
 # Define indexes
 idx_conversation_time = Index(
     "idx_conversation_time", messages.c.conversationId, messages.c.time
+)
+idx_messages_parked_in = Index(
+    "idx_messages_parked_in",
+    messages.c.parked_in,
+    postgresql_where=messages.c.parked_in.is_not(None),
+)
+idx_messages_parked_message = Index(
+    "idx_messages_parked_message",
+    messages.c.parked_message_id,
+    messages.c.parked_branch,
+    postgresql_where=messages.c.parked_message_id.is_not(None),
 )
 idx_message_tool_records_conversation = Index(
     "idx_message_tool_records_conversation", message_tool_records.c.conversation_id

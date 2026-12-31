@@ -13,7 +13,7 @@
 import {
   IMessage,
   IMessageMetadata,
-  IAnswerAlternatives,
+  IMessageAlternatives,
   IMessageContent,
   ITextContent,
   IAgentContent,
@@ -152,7 +152,7 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
   get version() { return this.metadata.version || 1; }
   get lastModified() { return this.metadata.lastModified || Math.floor(this.time.getTime() / 1000); }
   get rating() { return this.metadata.rating; }
-  /** The versions of an answer (docs/answer_versions.md), null for a message without others. */
+  /** The versions of the message (docs/answer_versions.md), null for a message without others. */
   get alternatives() { return this.metadata.alternatives ?? null; }
   /** What a message in the chat with a story's builder points at, null for any other. */
   get story() { return this.metadata.story ?? null; }
@@ -251,7 +251,8 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
       version: data.version || 1,
       lastModified: data.lastModified || data.time,
       rating: data.rating !== undefined ? data.rating : null,
-      alternatives: Message.readAlternatives(data.alternativePosition, data.alternativeCount),
+      alternatives: Message.readAlternatives(data.alternativePosition, data.alternativeCount, data.alternativeTails),
+      ...(data.previous !== undefined && { previous: data.previous }),
       ...(data.story && { story: data.story })
     };
 
@@ -288,12 +289,12 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
     }
   }
 
-  /** The versions of an answer from the server's two fields; null unless it has others. */
-  static readAlternatives(position: unknown, count: unknown): IAnswerAlternatives | null {
+  /** The versions of a message from the server's fields; null unless it has others. */
+  static readAlternatives(position: unknown, count: unknown, tails?: unknown): IMessageAlternatives | null {
     if (typeof position !== 'number' || typeof count !== 'number' || count < 2) {
       return null;
     }
-    return { position, count };
+    return { position, count, ...(Array.isArray(tails) && tails.length === count && { tails }) };
   }
 
   /**
@@ -548,7 +549,8 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
       version: data.version || 1,
       lastModified: data.lastModified || Math.floor(new Date(data.time).getTime() / 1000),
       rating: data.rating !== undefined ? data.rating : null,
-      alternatives: data.alternatives ? Message.readAlternatives(data.alternatives.position, data.alternatives.count) : null
+      alternatives: data.alternatives
+        ? Message.readAlternatives(data.alternatives.position, data.alternatives.count, data.alternatives.tails) : null
     };
 
     if (data.content) {

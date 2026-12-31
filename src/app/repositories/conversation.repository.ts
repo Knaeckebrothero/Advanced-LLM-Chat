@@ -27,6 +27,26 @@ export function removedOnServer(knownIds: number[], serverMessages: Message[]): 
 }
 
 /**
+ * The ids of the messages in this browser that the server no longer shows: the ones after the
+ * message it names before its oldest one (`previous`) that it didn't return. They were deleted,
+ * or follow a version of a message that isn't shown any more (docs/answer_versions.md). Without
+ * `previous` (an older server) nothing is known. What only this browser has stays: messages that
+ * were not sent, and an answer that an older version of the app stopped (it has no usage, and the
+ * server never named it), unless it follows a message whose versions have messages of their own.
+ */
+export function notShownOnServer(knownIds: number[], serverMessages: Message[], local: Message[]): number[] {
+  const previous = serverMessages[0]?.metadata.previous;
+  if (previous === undefined) return [];
+  const serverIds = new Set(serverMessages.map(m => m.id));
+  const known = new Set(knownIds);
+  const firstFork = serverMessages.find(m => m.alternatives?.tails)?.id ?? Number.POSITIVE_INFINITY;
+  return local
+    .filter(m => !m.isLocal && m.id > (previous?.id ?? 0) && !serverIds.has(m.id))
+    .filter(m => !m.isAgent() || !!m.content.usage || known.has(m.id) || m.id > firstFork)
+    .map(m => m.id);
+}
+
+/**
  * What to store in this browser for a message the server returned: the server's copy, or null
  * if the browser's copy says the same (nothing is written then, so the chat doesn't render it
  * again). The server's copy keeps what only this browser has of an attachment: a voice
@@ -93,6 +113,9 @@ function stableStringify(value: unknown): string {
     return item;
   });
 }
+
+/** How many pages of 50 a sync fetches to join the messages this browser has. */
+const MAX_JOINING_PAGES = 10;
 
 @Injectable({
   providedIn: 'root'
@@ -521,41 +544,98 @@ export class ConversationRepository extends BaseRepository<Conversation> {
         await this.save(localConv);
       }
 
-      const requestedAt = Date.now();
-      const serverMessages = await this.apiService.getConversationMessages(conversationId, messageLimit);
-
-      // What this browser changed itself while the request ran is newer than the answer: the
-      // next sync merges, this one would put back a deleted message or an edited one's old text
-      if (this.messageRepository.changedLocallySince(conversationId, requestedAt)) {
+      const changed = await this.mergeMessages(conversationId, messageLimit);
+      if (changed === null) {
         console.log(`Skipping the merge for ${conversationId} - messages changed here meanwhile`);
         return false;
       }
-
-      const removedIds = removedOnServer(metadata?.serverMessageIds ?? [], serverMessages);
-      const changed = await this.dbService.applyServerMessages(
-        conversationId, serverMessages, removedIds, mergeServerMessage
-      );
-
-      const updatedMetadata: ConversationSyncMetadata = {
-        id: conversationId,
-        lastSynced: new Date(),
-        serverMessageIds: serverMessages.map(m => m.id),
-        expiresAt: this.calculateExpirationDate(),
-        // Read again: a message may have been sent while the request ran
-        lastMessageSent: this.syncMetadata.get(conversationId)?.lastMessageSent
-      };
-      this.syncMetadata.set(conversationId, updatedMetadata);
-      await this.dbService.saveSyncMetadata(updatedMetadata);
-
       if (changed) {
         await this.updateConversationExpiration(conversationId, true);
-        await this.messageRepository.refreshConversationCache(conversationId);
       }
       return changed;
     } catch (error) {
       // Nothing was written: the merge is one transaction
       console.error(`Failed to sync conversation ${conversationId}:`, error);
       return false;
+    }
+  }
+
+  /**
+   * Show what the server shows of a conversation now, right after this browser had it change which
+   * messages that are (another version of a message, docs/answer_versions.md). Throws when the
+   * server can't be asked: the chat then shows what it did until the next sync.
+   */
+  async refreshMessages(conversationId: string): Promise<void> {
+    // A message may be changed here while the server is asked: its answer is older then
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (await this.mergeMessages(conversationId, 20) !== null) return;
+    }
+  }
+
+  /**
+   * Merge the server's newest messages into this browser's, in one transaction, so that a message's
+   * version and the messages after it change together.
+   * @returns whether anything was written; null if a message was changed here while the server was
+   *   asked: that is newer than its answer, which would put back a deleted message or an old text
+   */
+  private async mergeMessages(conversationId: string, messageLimit: number): Promise<boolean | null> {
+    const requestedAt = Math.max(Date.now(), this.messageRepository.lastLocalChange(conversationId) + 1);
+    const local = (await this.dbService.getMessagesByConversationId(conversationId)).filter(m => !m.isLocal);
+    const { messages, fits } = await this.fetchNewest(conversationId, messageLimit, local);
+    if (this.messageRepository.changedLocallySince(conversationId, requestedAt)) {
+      return null;
+    }
+
+    const known = this.syncMetadata.get(conversationId)?.serverMessageIds ?? [];
+    const removedIds = new Set([...removedOnServer(known, messages), ...notShownOnServer(known, messages, local)]);
+    if (!fits) {
+      // Too far apart to fetch all in between: the older ones are loaded again when they are scrolled to
+      local.filter(m => m.id < messages[0].id).forEach(m => removedIds.add(m.id));
+    }
+    const changed = await this.dbService.applyServerMessages(
+      conversationId, messages, [...removedIds], mergeServerMessage
+    );
+
+    const updatedMetadata: ConversationSyncMetadata = {
+      id: conversationId,
+      lastSynced: new Date(),
+      serverMessageIds: messages.map(m => m.id),
+      expiresAt: this.calculateExpirationDate(),
+      // Read again: a message may have been sent while the request ran
+      lastMessageSent: this.syncMetadata.get(conversationId)?.lastMessageSent
+    };
+    this.syncMetadata.set(conversationId, updatedMetadata);
+    await this.dbService.saveSyncMetadata(updatedMetadata);
+
+    if (changed) {
+      await this.messageRepository.refreshConversationCache(conversationId);
+    }
+    return changed;
+  }
+
+  /**
+   * The server's newest messages, and the pages before them until they join the older ones this
+   * browser has: until the message before them is here, in the version the server has. So there is
+   * no gap, and no older message of a version that isn't shown any more.
+   * @returns the messages, oldest first; fits: whether they join (or there is nothing older here)
+   */
+  private async fetchNewest(
+    conversationId: string, count: number, local: Message[]
+  ): Promise<{ messages: Message[]; fits: boolean }> {
+    const versions = new Map(local.map(m => [m.id, m.version ?? 1]));
+    let messages = await this.apiService.getConversationMessages(conversationId, count);
+    for (let page = 0; ; page++) {
+      const first = messages[0];
+      const previous = first?.metadata.previous;
+      if (!previous || versions.get(previous.id) === previous.version || !local.some(m => m.id < first.id)) {
+        return { messages, fits: true };
+      }
+      if (page === MAX_JOINING_PAGES) {
+        return { messages, fits: false };
+      }
+      const older = await this.apiService.getConversationMessages(conversationId, 50, first.id);
+      if (!older.length) return { messages, fits: true };
+      messages = [...older, ...messages];
     }
   }
 

@@ -527,7 +527,7 @@ class ConversationHistoryBuilder:
         file_ids |= {
             image_info(part).get("id")
             for record in tool_records.values()
-            for message in record
+            for message in record or []
             if isinstance(message.get("content"), list)
             for part in message["content"]
             if is_image(part)
@@ -745,11 +745,10 @@ class ConversationHistoryBuilder:
         fork = self.db.get_fork(conversation_id)
         if fork:
             summary = self.db.get_conversation_summary(fork["parent_id"])
-            return (
-                summary
-                if summary and summary["covers_until"] <= fork["fork_message_id"]
-                else None
-            )
+            # On the way to a message that isn't shown now it holds up to the first message there that
+            # shows another version (docs/answer_versions.md)
+            until = fork["path"][0][0] - 1 if fork["path"] else fork["fork_message_id"]
+            return summary if summary and summary["covers_until"] <= until else None
         summary = self.db.get_conversation_summary(conversation_id)
         if (
             summary
@@ -821,9 +820,7 @@ class ConversationHistoryBuilder:
         if fork:
             # A side chat: its parent's messages up to the fork come first, chosen by id (a regenerated
             # answer keeps its id and place, but its time is when it was written again)
-            parent_messages = self.db.get_newest_messages(
-                fork["parent_id"], limit=limit, before_id=fork["fork_message_id"] + 1
-            )
+            parent_messages = self.db.get_messages_of_fork(fork, limit=limit)
             if summary:
                 parent_messages = [
                     msg
@@ -867,6 +864,15 @@ class ConversationHistoryBuilder:
             if settings.HISTORY_TOOL_CALLS
             else {}
         )
+        if settings.HISTORY_TOOL_CALLS:
+            # A message of a side chat's parent with another version than the one it shows now
+            tool_records.update(
+                {
+                    msg["id"]: msg["tool_record"]
+                    for msg in raw_messages
+                    if "tool_record" in msg
+                }
+            )
         readable_file_ids = self._readable_file_ids(
             conversation_id, raw_messages, tool_records
         )
@@ -966,9 +972,7 @@ class ConversationHistoryBuilder:
         rows = []
         fork = self.db.get_fork(conversation_id)
         if fork:
-            rows += self.db.get_system_messages(
-                fork["parent_id"], before_id=fork["fork_message_id"] + 1
-            )
+            rows += self.db.get_messages_of_fork(fork, role="system")
         rows += self.db.get_system_messages(
             conversation_id,
             before_id=before_message["id"] if before_message is not None else None,

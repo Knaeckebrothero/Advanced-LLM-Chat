@@ -39,7 +39,8 @@ export class BuilderChat {
         },
         conversationRepository: {
           recordMessage: async () => undefined,
-          syncConversation: async () => this.load()
+          syncConversation: async () => this.load(),
+          refreshMessages: async () => void await this.load()
         }
       },
       { storedMessages: async () => this.messages, canFollow: () => !this.closed }

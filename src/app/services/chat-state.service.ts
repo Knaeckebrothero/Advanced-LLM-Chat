@@ -14,6 +14,7 @@ import { SettingsStateService } from './settings-state.service';
 import { UIStateService } from './ui-state.service';
 import { NotificationService } from './notification.service';
 import { StreamingService } from './streaming.service';
+import { ConversationFilesService } from './conversation-files.service';
 import { CatalogService } from './catalog.service';
 import { AnswerFollower } from './answer-follower';
 import { FamilyModeService } from './family-mode.service';
@@ -291,7 +292,8 @@ export class ChatStateService implements OnDestroy {
     private dbService: DBService,
     private catalogService: CatalogService,
     private translate: TranslateService,
-    private familyMode: FamilyModeService
+    private familyMode: FamilyModeService,
+    private conversationFiles: ConversationFilesService
   ) {
     this.initializeService();
     this.listenToAuthChanges();
@@ -415,6 +417,13 @@ export class ChatStateService implements OnDestroy {
     }
   }
 
+  /** The server may have dropped the summary: the open conversation asks for it again. */
+  private dropSummaryOf(conversationId: string): void {
+    if (this.activeConversationId$.getValue() !== conversationId) return;
+    this.summary$.next(null);
+    void this.loadSummary(conversationId);
+  }
+
   /** Whether a summary of this conversation is being written at the user's request. */
   isSummarizing(conversationId: string): boolean {
     return this.summaryRequests.has(conversationId);
@@ -472,15 +481,33 @@ export class ChatStateService implements OnDestroy {
 
   /**
    * Open a conversation at one of its messages instead of its end.
-   * @returns false if the message isn't there (any more): the conversation is open at its end
+   * @param hidden - The message isn't shown now (docs/answer_versions.md): the versions on the way
+   *   to it are switched to, and with position to that version of it
+   * @returns 'gone' if the message isn't there (any more), 'answering' if the versions can't be
+   *   switched while an answer is written: the conversation is then open at its end
    */
-  async openMessage(message: IMessageToShow): Promise<boolean> {
+  async openMessage(
+    message: IMessageToShow, hidden?: { position: number | null }
+  ): Promise<'shown' | 'gone' | 'answering'> {
+    const { conversationId, messageId } = message;
+    if (hidden) {
+      try {
+        await this.messageRepository.changing(conversationId, () =>
+          this.apiService.showMessage(conversationId, messageId, hidden.position));
+        await this.showChangedMessages(conversationId);
+        this.dropSummaryOf(conversationId);
+      } catch (error) {
+        console.warn('Could not show the message:', error);
+        await this.loadConversation(conversationId);
+        return error instanceof HttpErrorResponse && error.status === 409 ? 'answering' : 'gone';
+      }
+    }
     // Before the conversation opens, so the view doesn't go to its end first
     this.messageToShow$.next(message);
-    await this.openConversation(message.conversationId);
-    if (await this.conversationRepository.loadThrough(message.conversationId, message.messageId)) return true;
+    await this.openConversation(conversationId);
+    if (await this.conversationRepository.loadThrough(conversationId, messageId)) return 'shown';
     if (this.messageToShow$.getValue() === message) this.messageToShow$.next(null);
-    return false;
+    return 'gone';
   }
 
   /**
@@ -801,9 +828,13 @@ export class ChatStateService implements OnDestroy {
     await this.answers.cancel();
   }
 
-  /** Start an answer in a conversation (a new version of regenerate, with modelId: by that model). */
+  /**
+   * Start an answer in a conversation (a new version of regenerate, with modelId: by that model). In
+   * guided editing the messages after the answer stay with the version it had.
+   */
   private async _streamResponse(conversationId: string, modelId?: number, regenerate?: Message): Promise<void> {
-    this.answers.start(conversationId, modelId, regenerate);
+    const fork = this.settingsState.getCurrentSettings()?.editingMode !== 'manual';
+    this.answers.start(conversationId, modelId, regenerate, fork);
   }
 
   /**
@@ -900,12 +931,12 @@ export class ChatStateService implements OnDestroy {
   }
 
   /**
-   * Save the edited text of a stored message: a text message keeps its attachments, an agent
-   * message its steps. Throws when the server doesn't take the edit (MessageRepository.patch());
-   * the message then stays as it was.
-   * @param deleteFollowing - Also delete the messages after it on the server, so it can be answered again
+   * Save the edited text of a stored message as a new version of it (docs/answer_versions.md): a
+   * text message keeps its attachments, an agent message its steps. Throws when the server doesn't
+   * take the edit (MessageRepository.patch()); the message then stays as it was.
+   * @param fork - The messages after it stay with the version it had, so the new one can be answered
    */
-  async patchMessage(messageId: number, content: string, deleteFollowing = false): Promise<void> {
+  async patchMessage(messageId: number, content: string, fork = false): Promise<void> {
     const messages = await firstValueFrom(this.messages$);
     const message = messages.find(m => m.id === messageId);
 
@@ -913,7 +944,7 @@ export class ChatStateService implements OnDestroy {
       throw new Error('Message not found or not a text or agent message');
     }
 
-    await this.messageRepository.patch(message, content, deleteFollowing);
+    await this.messageRepository.patch(message, content, fork);
     this.dropSummaryCovering(messageId, message.roleName);
   }
 
@@ -927,29 +958,48 @@ export class ChatStateService implements OnDestroy {
   }
 
   /**
-   * Show another version of an answer (docs/answer_versions.md): the server swaps it in, so the
-   * next answers get it; the answer keeps its place and id.
+   * Show another version of a message (docs/answer_versions.md): the server swaps it in, so the next
+   * answers get it; the message keeps its place and id. A version with messages of its own brings
+   * them along, in place of the ones shown now.
    * @param position - The version to show, 1 for the first
    */
   async switchAlternative(message: Message, position: number): Promise<void> {
-    const shown = await this.apiService.switchAlternative(message.conversationId, message.id, position);
-    await this.messageRepository.save(shown, true);  // The server's copy: nothing to send
-    this.dropSummaryCovering(message.id, message.roleName);
+    await this.changeVersion(message, () =>
+      this.apiService.switchAlternative(message.conversationId, message.id, position));
   }
 
   /**
-   * Delete the version of an answer that is shown: the server shows the next one in its place
-   * (the previous one after the last). An answer without other versions is deleted with deleteMessage().
+   * Delete the version of a message that is shown, with the messages that only it has after it: the
+   * server shows the next one in its place (the previous one after the last). A message without
+   * other versions is deleted with deleteMessage().
    */
   async deleteAlternative(message: Message): Promise<void> {
-    const shown = await this.apiService.deleteAlternative(message.conversationId, message.id);
-    await this.messageRepository.save(shown, true);  // The server's copy: nothing to send
-    this.dropSummaryCovering(message.id, message.roleName);
+    await this.changeVersion(message, () => this.apiService.deleteAlternative(message.conversationId, message.id));
+  }
+
+  private async changeVersion(message: Message, change: () => Promise<Message>): Promise<void> {
+    const shown = await this.messageRepository.changing(message.conversationId, change);
+    if (message.alternatives?.tails || shown.alternatives?.tails) {
+      await this.showChangedMessages(message.conversationId);
+      this.dropSummaryCovering(message.id);
+    } else {
+      await this.messageRepository.save(shown, true);  // The server's copy: nothing to send
+      this.dropSummaryCovering(message.id, message.roleName);
+    }
+  }
+
+  /** The server shows other messages of a conversation now: so does this browser. */
+  private async showChangedMessages(conversationId: string): Promise<void> {
+    await this.conversationRepository.refreshMessages(conversationId);
+    this.conversationFiles.reload(conversationId);
+    if (this.activeConversationId$.getValue() === conversationId) {
+      this.hasReachedEnd$.next(false);  // Its older messages may not be here any more
+    }
   }
 
   /**
-   * Save the edited text of one of the user's messages and answer it again (guided editing):
-   * the messages after it are deleted, then a new answer streams in.
+   * Save the edited text of one of the user's messages as a new version and answer it (guided
+   * editing): the messages after it stay with the version it had, then the answer streams in.
    */
   async resendEditedMessage(messageId: number, content: string): Promise<void> {
     if (this.isStreaming$.getValue()) {
@@ -960,10 +1010,12 @@ export class ChatStateService implements OnDestroy {
 
     await this.patchMessage(messageId, content, true);
 
-    // The server deleted the later messages; so does this browser (also the ones it only has itself)
+    // The server no longer shows the later messages; neither does this browser. A message of the
+    // user that was never sent is only here, so it stays
     const messages = await firstValueFrom(this.messages$);
     const edited = messages.find(m => m.id === messageId);
-    const following = edited ? messages.filter(m => Message.compare(m, edited) > 0) : [];
+    const following = edited
+      ? messages.filter(m => Message.compare(m, edited) > 0 && !(m.isLocal && m.roleName === 'user')) : [];
     await this.messageRepository.removeLocally(conversationId, following.map(m => m.id));
 
     await this._streamResponse(conversationId);

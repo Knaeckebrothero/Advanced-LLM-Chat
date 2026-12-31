@@ -192,7 +192,9 @@
 
         <!-- Edit mode -->
         <div *ngIf="editing" contenteditable="true" class="editable-message" #editableDiv
-          [innerText]="message.textContent" (blur)="updateContent(editableDiv.innerText)">
+          role="textbox" aria-multiline="true" [attr.aria-label]="'message.editField' | translate"
+          [innerText]="message.textContent" (blur)="updateContent(editableDiv.innerText)"
+          (keydown)="onEditKeydown($event)">
         </div>
       </ng-container>
 
@@ -230,7 +232,9 @@
 
           <!-- Edit mode (manual editing): only the answer text, the steps stay -->
           <div *ngIf="editing" contenteditable="true" class="editable-message" #editableDiv
-            [innerText]="message.content.content" (blur)="updateContent(editableDiv.innerText)">
+            role="textbox" aria-multiline="true" [attr.aria-label]="'message.editField' | translate"
+            [innerText]="message.content.content" (blur)="updateContent(editableDiv.innerText)"
+            (keydown)="onEditKeydown($event)">
           </div>
 
           <!-- Error display -->
@@ -269,18 +273,25 @@
           <span>{{ (count === 1 ? 'sideChat.countOne' : 'sideChat.count') | translate: { count: count } }}</span>
         </button>
 
-        <!-- The versions of an answer (docs/answer_versions.md), shown without hovering -->
+        <!-- The versions of a message (docs/answer_versions.md), shown without hovering. Tinted, with the
+             branches, when the versions have messages of their own after them -->
         <div *ngIf="message.alternatives as versions" class="answer-versions always-shown" role="group"
-          [attr.aria-label]="'message.versionOf' | translate: versions">
+          [class.answer-versions--forked]="forked" [attr.aria-label]="'message.versionOf' | translate: versions">
+          <svg *ngIf="forked" class="answer-versions__branches" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="6" cy="5" r="2.5"></circle>
+            <circle cx="6" cy="19" r="2.5"></circle>
+            <circle cx="18" cy="8" r="2.5"></circle>
+            <path d="M6 7.5v9M18 10.5c0 4-8 3-11 6"></path>
+          </svg>
           <button mat-icon-button class="action-btn" (click)="showAlternative(-1)"
             [disabled]="versions.position <= 1 || alternativeBusy || streaming"
-            [title]="'message.previousVersion' | translate" [attr.aria-label]="'message.previousVersion' | translate">
+            [title]="versionTitle(versions.position - 1)" [attr.aria-label]="versionTitle(versions.position - 1)">
             <mat-icon>chevron_left</mat-icon>
           </button>
           <span class="answer-versions__count" aria-hidden="true">{{ versions.position }}/{{ versions.count }}</span>
           <button mat-icon-button class="action-btn" (click)="showAlternative(1)"
             [disabled]="versions.position >= versions.count || alternativeBusy || streaming"
-            [title]="'message.nextVersion' | translate" [attr.aria-label]="'message.nextVersion' | translate">
+            [title]="versionTitle(versions.position + 1)" [attr.aria-label]="versionTitle(versions.position + 1)">
             <mat-icon>chevron_right</mat-icon>
           </button>
         </div>
@@ -354,6 +365,7 @@
 
         <!-- Delete button -->
         <button mat-icon-button class="action-btn action-btn--danger" (click)="deleteMessage()"
+          [disabled]="alternativeBusy"
           [title]="(message.alternatives ? 'message.deleteVersion' : 'message.delete') | translate"
           [attr.aria-label]="(message.alternatives ? 'message.deleteVersion' : 'message.delete') | translate">
           <mat-icon>delete_outline</mat-icon>
@@ -362,6 +374,7 @@
 
       <!-- Edit mode actions -->
       <ng-container *ngIf="editing">
+        <p class="edit-note">{{ editNote }}</p>
         <!-- Guided editing answers your message again -->
         <button mat-icon-button class="action-btn action-btn--confirm" (click)="doneEditing()"
           [title]="(resendsOnEdit ? 'message.saveAndResend' : 'message.save') | translate"
@@ -375,7 +388,7 @@
       </ng-container>
 
       <!-- Timestamp -->
-      <span class="message-timestamp">{{ message.time | date:'shortTime' }}</span>
+      <span *ngIf="!editing" class="message-timestamp">{{ message.time | date:'shortTime' }}</span>
     </div>
   </div>
 </div>

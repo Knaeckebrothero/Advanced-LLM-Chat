@@ -465,6 +465,9 @@ class EndpointDB(FakeDB):
     def get_conversation_summary(self, conversation_id):
         return self.summary
 
+    def get_message_by_id(self, message_id, conversation_id):
+        return next((row for row in self.rows if row["id"] == message_id), None)
+
     def save_conversation_summary(
         self, conversation_id, covers_until, message_count, content, model_name=None
     ):

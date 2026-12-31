@@ -51,7 +51,8 @@ describe('MessageRepository - editing and rating a stored message', () => {
     id: stored.id, conversationId: stored.conversationId, roleName: stored.roleName, content: stored.content,
     time: stored.time, type: stored.type, version: stored.version, lastModified: stored.lastModified,
     rating: stored.rating, attachments: null, steps: null, finalResponse: null, status: null, error: null,
-    modelId: null, modelName: null, usage: null
+    modelId: null, modelName: null, usage: null, alternativePosition: stored.alternativePosition ?? null,
+    alternativeCount: stored.alternativeCount ?? null, alternativeTails: stored.alternativeTails ?? null
   });
   const httpError = (status: number, detail?: string) =>
     new HttpErrorResponse({ status, error: detail ? { detail } : null });
@@ -72,8 +73,8 @@ describe('MessageRepository - editing and rating a stored message', () => {
   };
   const shownMessage = async (id: number) => (await shown()).find(m => m.id === id)!;
   /** As the chat does: the message it shows, with a new text. */
-  const edit = async (id: number, content: string, deleteFollowing = false) =>
-    repository.patch(await shownMessage(id), content, deleteFollowing);
+  const edit = async (id: number, content: string, fork = false) =>
+    repository.patch(await shownMessage(id), content, fork);
 
   beforeEach(async () => {
     conversationId = `edit-test-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -85,7 +86,7 @@ describe('MessageRepository - editing and rating a stored message', () => {
     const api = {
       // PATCH /api/message/patch
       patchMessage: async (_conversationId: string, id: number, content: string, version: number,
-                           deleteFollowing = false) => {
+                           fork = false) => {
         sentVersions.push(version);
         if (unreachable) throw httpError(0);
         const stored = server.get(id);
@@ -97,9 +98,14 @@ describe('MessageRepository - editing and rating a stored message', () => {
         if (stored.type === 'agent') stored.finalResponse = content;
         stored.version += 1;
         stored.lastModified += 100;
-        if (deleteFollowing) {
-          [...server.keys()].filter(other => other > id).forEach(other => server.delete(other));
-        }
+        // The text before is a version of the message now; with fork the messages after it stay with that one
+        const count = (stored.alternativeCount ?? 1) + 1;
+        const following = [...server.keys()].filter(other => other > id);
+        Object.assign(stored, {
+          alternativePosition: count, alternativeCount: count, rating: null,
+          alternativeTails: fork ? [...Array(count - 2).fill(null), following.length, null] : null
+        });
+        if (fork) following.forEach(other => server.delete(other));
         return shortResponse(stored);
       },
       // POST /api/message/rate: the version stays
@@ -165,7 +171,7 @@ describe('MessageRepository - editing and rating a stored message', () => {
     expect(stored.isAgent() && stored.content.modelName).toBe('Model');
   });
 
-  it('saves the edit of a message that was rated before', async () => {
+  it('saves the edit of a message that was rated before: the rating stays with the version it was for', async () => {
     server.set(ANSWER, answer(ANSWER, 'Hi there'));
     await syncAll();
 
@@ -175,8 +181,9 @@ describe('MessageRepository - editing and rating a stored message', () => {
     expect(sentVersions).toEqual([1]);
     const stored = (await dbService.getMessage(ANSWER))!;
     expect(stored.getDisplayContent()).toBe('Hi');
-    expect(stored.rating).toBe(1);
+    expect(stored.rating).toBeNull();
     expect(stored.version).toBe(2);
+    expect(stored.alternatives).toEqual({ position: 2, count: 2 });
   });
 
   it('keeps the steps, model and usage of an answer that is rated', async () => {
@@ -202,8 +209,8 @@ describe('MessageRepository - editing and rating a stored message', () => {
     server.set(USER, text(USER, 'See this', { attachments: [attachment] }));
     await syncAll();
 
-    await repository.rateMessage(USER, conversationId, 0);
     await edit(USER, 'See that');
+    await repository.rateMessage(USER, conversationId, 0);
 
     const stored = (await dbService.getMessage(USER))!;
     expect(stored.getDisplayContent()).toBe('See that');
@@ -258,7 +265,7 @@ describe('MessageRepository - editing and rating a stored message', () => {
     expect(server.has(LATER)).toBe(true);
   });
 
-  it('deletes the later messages on the server when asked to, also on the second try', async () => {
+  it('leaves the later messages with the version before when asked to, also on the second try', async () => {
     server.set(USER, text(USER, 'Hello', { version: 2 }));
     server.set(ANSWER, answer(ANSWER, 'Hi there'));
     await dbService.saveMessage(Message.fromApiResponse(text(USER, 'Hello', { version: 3 })));
@@ -267,6 +274,7 @@ describe('MessageRepository - editing and rating a stored message', () => {
 
     expect([...server.keys()]).toEqual([USER]);
     expect(server.get(USER).content).toBe('Hello again');
+    expect((await shownMessage(USER)).alternatives).toEqual({ position: 2, count: 2, tails: [1, null] });
   });
 
   it('leaves the message as it was when the server cannot be reached', async () => {

@@ -149,8 +149,8 @@ export class MessageRepository extends BaseRepository<MessageWithSyncStatus> {
   }
 
   /**
-   * Save the edited text of a stored message on the server and in this browser. A text message
-   * keeps its attachments, an answer its steps.
+   * Save the edited text of a stored message on the server and in this browser, as a new version of
+   * it (docs/answer_versions.md). A text message keeps its attachments, an answer its steps.
    *
    * The server counts a version per message and takes an edit only of the version it has. It
    * answers with the new version, which this browser's copy takes. The browser never counts
@@ -161,27 +161,28 @@ export class MessageRepository extends BaseRepository<MessageWithSyncStatus> {
    * once more on the version the server has: the text the user just wrote is the newest.
    *
    * Throws when the server doesn't take the edit; the message then stays as it was.
-   * @param deleteFollowing - Also delete the messages after it on the server, so it can be answered again
+   * @param fork - The messages after it stay with the version it had, so the new one can be answered
    */
-  async patch(
-    message: MessageWithSyncStatus, content: string, deleteFollowing = false
-  ): Promise<MessageWithSyncStatus> {
+  async patch(message: MessageWithSyncStatus, content: string, fork = false): Promise<MessageWithSyncStatus> {
     const { conversationId, id } = message;
     this.noteLocalChange(conversationId);
     try {
       let stored: Message;
       try {
-        stored = await this.apiService.patchMessage(conversationId, id, content, message.version, deleteFollowing);
+        stored = await this.apiService.patchMessage(conversationId, id, content, message.version, fork);
       } catch (error: any) {
         if (error?.status !== 409) throw error;
         // The newest message up to this one: the message itself, as the server has it
         const [current] = await this.apiService.getConversationMessages(conversationId, 1, id + 1);
         if (current?.id !== id) throw error;
-        stored = await this.apiService.patchMessage(conversationId, id, content, current.version, deleteFollowing);
+        stored = await this.apiService.patchMessage(conversationId, id, content, current.version, fork);
       }
 
       const updated: MessageWithSyncStatus = new Message(
-        { ...message.metadata, version: stored.version, lastModified: stored.lastModified },
+        {
+          ...message.metadata, version: stored.version, lastModified: stored.lastModified,
+          rating: stored.rating, alternatives: stored.alternatives
+        },
         { ...message.content, content }
       );
       await this.dbService.saveMessage(updated);
@@ -368,6 +369,21 @@ export class MessageRepository extends BaseRepository<MessageWithSyncStatus> {
     return (this.localChanges.get(conversationId) ?? 0) >= time;
   }
 
+  /** When this browser last changed a message of the conversation itself (0: not since it was opened). */
+  lastLocalChange(conversationId: string): number {
+    return this.localChanges.get(conversationId) ?? 0;
+  }
+
+  /** Change a conversation's messages on the server: no sync that asked it before then takes effect. */
+  async changing<T>(conversationId: string, change: () => Promise<T>): Promise<T> {
+    this.noteLocalChange(conversationId);
+    try {
+      return await change();
+    } finally {
+      this.noteLocalChange(conversationId);
+    }
+  }
+
   /** A message of the conversation is being changed here, or the server just took the change. */
   private noteLocalChange(conversationId: string): void {
     this.localChanges.set(conversationId, Date.now());
@@ -402,9 +418,14 @@ export class MessageRepository extends BaseRepository<MessageWithSyncStatus> {
   async refreshConversationCache(conversationId: string): Promise<void> {
     const cache = this.conversationCaches.get(conversationId);
     if (cache) {
-      // Reload messages from database
+      // Reload messages from database. One that is as it was keeps its object: the chat then
+      // doesn't draw it again, and an open edit field stays
       const messages = await this.dbService.getMessagesByConversationId(conversationId);
-      cache.next(messages as MessageWithSyncStatus[]);
+      const shown = new Map(cache.getValue().map(message => [message.id, message]));
+      cache.next(messages.map(message => {
+        const before = shown.get(message.id);
+        return before && JSON.stringify(before.toJSON()) === JSON.stringify(message.toJSON()) ? before : message;
+      }));
     }
   }
 

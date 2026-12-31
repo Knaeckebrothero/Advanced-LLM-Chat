@@ -3,6 +3,10 @@ export interface IChatSearchHit {
   messageId: number;
   role: 'user' | 'assistant' | 'system';
   snippet: string;
+  // Not shown now (docs/answer_versions.md): the version it is in, or behind
+  version?: number | null;
+  // The match is in another version of the message itself: the one to show for it
+  position?: number | null;
 }
 
 /** A chat with messages that match a search: some of them, newest first, and how many there are. */

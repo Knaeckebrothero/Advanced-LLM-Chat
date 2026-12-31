@@ -68,6 +68,7 @@ export interface AnswerVersionsData {
   version?: number;
   alternativePosition?: number | null;
   alternativeCount?: number | null;
+  alternativeTails?: (number | null)[] | null;
 }
 
 /**
@@ -129,13 +130,15 @@ export class StreamingService {
    * @param aiParticipant - The name of the AI participant (default: 'Assistant')
    * @param modelId - Optional catalog model to answer with instead of the conversation's model
    * @param regenerateId - Write a new version of this stored answer (Regenerate, docs/answer_versions.md)
+   * @param fork - With regenerateId: the messages after it stay with the version it had
    * @returns An Observable that emits StreamEvent objects
    */
   streamAgentResponse(
     conversationId: string,
     aiParticipant: string = 'Assistant',
     modelId?: number,
-    regenerateId?: number
+    regenerateId?: number,
+    fork = false
   ): Observable<StreamEvent> {
     return this.stream(`${this.apiUrl}/api/message/stream-generate?ngsw-bypass=true`, {
       method: 'POST',
@@ -145,7 +148,7 @@ export class StreamingService {
         aiParticipant,
         // Only sent to answer with another model than the conversation's
         ...(modelId !== undefined && { modelId }),
-        ...(regenerateId !== undefined && { regenerateId })
+        ...(regenerateId !== undefined && { regenerateId, ...(fork && { fork }) })
       })
     });
   }

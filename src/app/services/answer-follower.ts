@@ -36,7 +36,7 @@ interface Following {
 export interface AnswerFollowerDeps {
   streamingService: StreamingService;
   messageRepository: Pick<MessageRepository, 'save' | 'removeLocally'>;
-  conversationRepository: Pick<ConversationRepository, 'recordMessage' | 'syncConversation'>;
+  conversationRepository: Pick<ConversationRepository, 'recordMessage' | 'syncConversation' | 'refreshMessages'>;
   apiService: ApiService;
   notificationService: NotificationService;
   translate: TranslateService;
@@ -92,8 +92,9 @@ export class AnswerFollower {
    * Start an answer in a conversation and follow it.
    * @param modelId - Answer with this catalog model instead of the conversation's model
    * @param regenerate - Write a new version of this answer (it keeps its id and place)
+   * @param fork - The messages after that answer stay with the version it had (docs/answer_versions.md)
    */
-  start(conversationId: string, modelId?: number, regenerate?: Message): void {
+  start(conversationId: string, modelId?: number, regenerate?: Message, fork = false): void {
     // Create placeholder agent message for streaming
     const agentMessage = Message.createAgent(conversationId, [], '', 'thinking');
     if (regenerate) {
@@ -109,7 +110,7 @@ export class AnswerFollower {
     // Start streaming (an earlier stream, e.g. an attempt to follow an answer, is closed)
     this.watch(
       { conversationId, message: agentMessage, runId: null, lastEventId: 0, attempts: 0, shown: true },
-      this.deps.streamingService.streamAgentResponse(conversationId, 'Assistant', modelId, regenerate?.id)
+      this.deps.streamingService.streamAgentResponse(conversationId, 'Assistant', modelId, regenerate?.id, fork)
     );
   }
 
@@ -220,6 +221,7 @@ export class AnswerFollower {
         const [stored] = await this.deps.apiService.getConversationMessages(message.conversationId, 1, message.id + 1);
         if (stored?.id === message.id && stored.version > regeneratedVersion) {
           await this.deps.messageRepository.save(stored, true);
+          await this.showItsMessages(stored);
           return;
         }
       } catch {
@@ -331,7 +333,18 @@ export class AnswerFollower {
   /** The stored answer's version counter and versions, from a 'done' or a stored 'error' event. */
   private takeVersions(message: Message<AgentContent>, data: DoneEventData | ErrorEventData): void {
     if (data.version !== undefined) message.version = data.version;
-    message.metadata.alternatives = Message.readAlternatives(data.alternativePosition, data.alternativeCount);
+    message.metadata.alternatives = Message.readAlternatives(
+      data.alternativePosition, data.alternativeCount, data.alternativeTails);
+  }
+
+  /**
+   * After a new version of an answer whose versions have messages of their own: the ones that were
+   * after the answer stay with the version before, so the chat no longer shows them.
+   */
+  private async showItsMessages(answer: Message): Promise<void> {
+    if (!answer.alternatives?.tails?.some(count => count)) return;
+    await this.deps.conversationRepository.refreshMessages(answer.conversationId)
+      .catch(error => console.warn('Could not refresh the messages, the next sync does:', error));
   }
 
   /**
@@ -374,6 +387,7 @@ export class AnswerFollower {
       // The message was already saved on the backend by the SSE endpoint,
       // but we need to save it locally to IndexedDB
       await this.deps.messageRepository.save(message);
+      await this.showItsMessages(message);
 
       // The conversation moves up in the sidebar
       await this.deps.conversationRepository.recordMessage(message.conversationId, message.id);

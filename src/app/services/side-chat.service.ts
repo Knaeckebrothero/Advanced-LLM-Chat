@@ -342,7 +342,8 @@ export class SideChatService implements OnDestroy {
       await this.messageRepository.delete(message.id);
       this.answers.start(message.conversationId, modelId);
     } else {
-      this.answers.start(message.conversationId, modelId, message);
+      const fork = this.settingsState.getCurrentSettings()?.editingMode !== 'manual';
+      this.answers.start(message.conversationId, modelId, message, fork);
     }
   }
 

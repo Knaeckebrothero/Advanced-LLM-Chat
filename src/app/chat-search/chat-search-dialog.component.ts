@@ -29,6 +29,9 @@ interface HitRow {
   who: string;
   date: string;
   parts: TextPart[];
+  // In a version of a message that isn't shown (docs/answer_versions.md): which one, and what to show for it
+  version: number | null;
+  position: number | null;
 }
 
 /** A chat in the list: its name, and the messages found in it. */
@@ -251,7 +254,9 @@ export class ChatSearchDialogComponent implements OnInit, OnDestroy {
       who: hit.role === 'assistant' ? persona?.name ?? 'Assistant' : this.translate.instant(`chatSearch.${hit.role}`),
       // A stored message's id is its time; one that was never sent has its negative
       date: formatDate(new Date(Math.abs(hit.messageId)).toISOString(), this.translate),
-      parts: markedParts(plainSnippet(hit.snippet), this.terms.map(plainSnippet).filter(Boolean))
+      parts: markedParts(plainSnippet(hit.snippet), this.terms.map(plainSnippet).filter(Boolean)),
+      version: hit.version ?? null,
+      position: hit.position ?? null
     };
   }
 
@@ -294,7 +299,7 @@ export class ChatSearchDialogComponent implements OnInit, OnDestroy {
 
   openHit(row: ChatRow, hit: HitRow): void {
     this.dialogRef.close();
-    void this.search.openMessage(row.chatId, hit.messageId, this.terms);
+    void this.search.openMessage(row.chatId, hit, this.terms);
   }
 
   close(): void {

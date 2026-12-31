@@ -35,7 +35,9 @@
     "nothingHint": "Eine Nachricht muss jedes Wort enthalten. Setze Wörter, die zusammenstehen, in Anführungszeichen.",
     "onDevice": "Der Server ist nicht erreichbar: Nur was dieses Gerät hat, wurde durchsucht.",
     "failed": "Die Nachrichten konnten nicht durchsucht werden.",
-    "messageGone": "Die Nachricht gibt es nicht mehr."
+    "messageGone": "Die Nachricht gibt es nicht mehr.",
+    "inVersion": "In Version {{version}}, gerade nicht gezeigt",
+    "answering": "Die Nachricht steht in einer anderen Version. Sie lässt sich zeigen, sobald die Antwort in diesem Chat fertig ist."
   },
   "Type your message...": "Schreib deine Nachricht…",
   "composer": {
@@ -200,7 +202,15 @@
     "save": "Speichern",
     "saveAndResend": "Speichern und neu beantworten",
     "cancelEdit": "Bearbeiten abbrechen",
-    "resendConfirm": "Beim neuen Beantworten werden die {{count}} Nachrichten danach gelöscht. Fortfahren?",
+    "editField": "Text der Nachricht, wird bearbeitet",
+    "editNote": {
+      "guided": "Wird Version {{version}} und neu beantwortet.",
+      "guidedAfterOne": "Die Nachricht danach bleibt bei Version {{shown}}.",
+      "guidedAfter": "Die {{count}} Nachrichten danach bleiben bei Version {{shown}}.",
+      "manual": "Wird Version {{version}}.",
+      "manualAfterOne": "Die Nachricht danach bleibt, wie sie ist.",
+      "manualAfter": "Die {{count}} Nachrichten danach bleiben, wie sie sind."
+    },
     "editFailed": "Die Nachricht konnte nicht gespeichert werden: {{error}}",
     "insert": "Nachricht einfügen",
     "insertAs": "Geschrieben von",
@@ -222,7 +232,17 @@
     "badResponse": "Schlechte Antwort",
     "delete": "Löschen",
     "deleteVersion": "Diese Version löschen",
-    "versionOf": "Antwort {{position}} von {{count}}",
+    "deleteVersionTitle": "Version {{version}} löschen?",
+    "deleteVersionTextOne": "Die Nachricht danach gehört nur zu dieser Version und wird mit ihr gelöscht.",
+    "deleteVersionText": "Die {{count}} Nachrichten danach gehören nur zu dieser Version und werden mit ihr gelöscht.",
+    "deleteVersionThen": "Der Chat zeigt dann Version {{version}}.",
+    "deleteVersionThenNext": "Der Chat zeigt dann die nächste Version.",
+    "deleteVersionConfirmOne": "Version und 1 Nachricht löschen",
+    "deleteVersionConfirm": "Version und {{count}} Nachrichten löschen",
+    "versionOf": "Version {{position}} von {{count}}",
+    "version": "Version {{version}}",
+    "versionWithOne": "Version {{version}}, mit 1 eigenen Nachricht",
+    "versionWith": "Version {{version}}, mit {{count}} eigenen Nachrichten",
     "previousVersion": "Vorherige Version",
     "nextVersion": "Nächste Version",
     "switchFailed": "Die andere Version konnte nicht angezeigt werden: {{error}}",
@@ -630,8 +650,8 @@
     "title": "Bearbeiten",
     "guided": "Geführt",
     "manual": "Manuell",
-    "guidedHint": "Du bearbeitest deine eigenen Nachrichten, und eine bearbeitete Nachricht wird neu beantwortet.",
-    "manualHint": "Du bearbeitest jede Nachricht, auch die Antworten, und fügst überall Nachrichten ein, und nichts davon wird von selbst beantwortet. „Antwort generieren“ im leeren Eingabefeld beantwortet den Chat, wie er dasteht, auch nach einer Antwort."
+    "guidedHint": "Du bearbeitest deine eigenen Nachrichten, und eine bearbeitete Nachricht wird neu beantwortet. Sie wird eine neue Version: Die Pfeile darunter führen zur vorherigen zurück, mit den Nachrichten, die auf sie folgten.",
+    "manualHint": "Du bearbeitest jede Nachricht, auch die Antworten, und fügst überall Nachrichten ein, und nichts davon wird von selbst beantwortet. Eine bearbeitete Nachricht wird eine neue Version, und die Nachrichten danach bleiben, wie sie sind. „Antwort generieren“ im leeren Eingabefeld beantwortet den Chat, wie er dasteht, auch nach einer Antwort."
   },
   "hide": {
     "familyMode": "Familienmodus",
