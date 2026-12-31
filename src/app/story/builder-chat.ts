@@ -107,6 +107,13 @@ export class BuilderChat {
     void this.answers.cancel();
   }
 
+  /** The next message waits for the answer's end (or no longer does), so the builder waits for nothing else. */
+  messageWaits(waits: boolean): void {
+    this.deps.streamingService.messageWaits(this.id, waits)
+      // It is sent all the same, only later
+      .catch(error => console.warn('Could not tell the builder that a message waits:', error));
+  }
+
   /** The page closes: the answer goes on on the server. */
   close(): void {
     this.closed = true;

@@ -59,7 +59,7 @@
     }
     <app-chat-ui-inputfield (focusin)="onFocus($event)" [ownDrops]="true" placeholderKey="story.builder.placeholder" [externalFiles]="pendingFiles"
       [isMobile]="uiState.isMobile" [isStreaming]="isStreaming" [busy]="busy" (messageSent)="onMessageSent($event)"
-      (filesSelected)="onFilesSelected($event)" (stopRequested)="chat?.stop()">
+      (filesSelected)="onFilesSelected($event)" (stopRequested)="chat?.stop()" (waits)="chat?.messageWaits($event)">
       @if (chat) {
         <app-model-picker composerTools [source]="this"></app-model-picker>
       }

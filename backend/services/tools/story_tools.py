@@ -8,11 +8,13 @@ The scenes have the numbers the page shows, from 1. Writing and voices are made 
 
 import asyncio
 import time
-from typing import Callable, Optional, Sequence
+import uuid
+from typing import Callable, Optional
 
 from backend.database import db
-from backend.llm.tools import Tool, ToolError, ToolInputError
+from backend.llm.tools import Tool, ToolError, ToolInputError, step_sink
 from backend.llm.types import ModelConfig
+from backend.models.message import AgentStep
 from backend.services import answer_runs
 from backend.services.speech.providers import SpeechError, Voice
 from backend.services.speech.script import NARRATOR, parse_script
@@ -31,8 +33,10 @@ from backend.services.story import state as states
 from backend.services.story.transcript import Transcript
 from backend.services.story.transcript import bounds as places
 
-# How long a tool waits for the story's task; it goes on after that
-WAIT_SECONDS = 900
+# How many model calls an answer may take: a play from start to finish needs more than other chats
+MAX_STEPS = 30
+# How long a tool waits for the story's task, which goes on after that
+WAIT_SECONDS = 240
 POLL_SECONDS = 1
 # How many of the last changes story_read shows, of those that can be taken back
 CHANGES_SHOWN = 8
@@ -64,6 +68,21 @@ PROBLEMS = {
 }
 
 
+# What a tool says that didn't wait for the end
+STILL_AT_IT = (
+    "This isn't done yet. It goes on without you, and the user sees on the page how far it is. Say in a sentence "
+    "what is still being made, and end your answer."
+)
+USER_WAITS = (
+    "This isn't done yet and goes on without you. The user has just written something new, which you get when this "
+    "answer ends. Say in a sentence what is still being made, and end your answer now."
+)
+NOT_BEGUN = (
+    "Not done: the user has just written something new, which you get when this answer ends. Say in a sentence what "
+    "is done and what isn't, and end your answer now."
+)
+
+
 def _problem(code: str, detail: Optional[str] = None) -> str:
     text = PROBLEMS.get(code, f"it failed ({code})")
     return f'{text}: "{detail}"' if detail else text
@@ -79,6 +98,7 @@ def story_tools(
     user: dict,
     answer_id: Optional[int] = None,
     config: Optional[ModelConfig] = None,
+    chat_id: Optional[str] = None,
 ) -> list[Tool]:
     """
     The builder's tools, bound to the story of a conversation and to its user, for one answer.
@@ -86,8 +106,11 @@ def story_tools(
     :param config: The model that answers. It gets story_listen if it understands audio: nobody but the
         model the user picked for the chat hears the story.
     :param answer_id: The id of the answer that is written, under which its changes can be taken back.
+    :param chat_id: The builder's chat. A message the user writes there meanwhile ends every wait.
     """
     version: Optional[int] = None
+    # The scenes as this answer knows them, by id: the version of the text, and its lines
+    known: dict[int, tuple[Optional[str], list[str]]] = {}
 
     def begin() -> int:
         """Before anything is changed: the story is kept as it was before this answer."""
@@ -100,7 +123,44 @@ def story_tools(
         story = states.state(conversation_id)
         if story is None:
             raise ToolError("The story was deleted.")
+        for scene in story["scenes"]:
+            if scene["id"] not in known or scene["change"] == version:
+                know(scene)
         return story
+
+    def know(scene: dict) -> None:
+        lines = [marks.said(line) for line in scene["lines"]]
+        known[scene["id"]] = scene["scriptVersion"], lines
+
+    def by_user(scene: dict) -> Optional[str]:
+        """What the user changed in a scene on the page while this answer is written. It is told once."""
+        before, lines = known[scene["id"]]
+        if before == scene["scriptVersion"] or scene["change"] == version:
+            return None
+        theirs = [
+            f"{n}| {said}"
+            for n, said in enumerate(map(marks.said, scene["lines"]), 1)
+            if said not in lines
+        ]
+        know(scene)
+        said = (
+            f"The user changed scene {scene['number']} on the page while you were at it"
+        )
+        if not theirs:
+            return f"{said}: they took lines out."
+        return "\n".join(
+            [f"{said}. These lines are as they want them now, word for word:", *theirs]
+        )
+
+    def user_waits() -> bool:
+        """Whether the user has written a message that is answered after this answer."""
+        run = answer_runs.running(chat_id) if chat_id else None
+        return run is not None and run.message_waits
+
+    def go_ahead() -> None:
+        """Before anything that takes time."""
+        if user_waits():
+            raise ToolError(NOT_BEGUN)
 
     def scene_of(story: dict, number: int) -> dict:
         if not 1 <= number <= len(story["scenes"]):
@@ -135,13 +195,51 @@ def story_tools(
             said += ". The chat was changed since it was written"
         return said + "."
 
-    async def wait_until(done: Callable[[dict], bool]) -> dict:
-        """The story once this is true, or once nobody works on it any more."""
-        end = time.monotonic() + WAIT_SECONDS
+    def progress(what: str) -> Callable[[int, int], None]:
+        """Show in the chat how far the work is: one step that replaces itself."""
+        sink, step_id, begun = step_sink(), f"story-{uuid.uuid4().hex}", time.time()
+        last = None
+
+        def show(done: int, of: int) -> None:
+            nonlocal last
+            if sink is None or of < 2 or done == last:
+                return
+            last = done
+            sink(
+                AgentStep(
+                    id=step_id,
+                    type="observation",
+                    title=f"{what}: {done} of {of}",
+                    content="",
+                    timestamp=int(begun * 1000),
+                    duration=int((time.time() - begun) * 1000) if done == of else None,
+                    metadata={"progress": {"what": what, "done": done, "of": of}},
+                )
+            )
+
+        return show
+
+    async def wait_until(
+        what: str, finished: Callable[[dict], list[bool]]
+    ) -> tuple[dict, list[str]]:
+        """
+        Wait for the story's task: until all is finished or nobody works on it any more, but no
+        longer than WAIT_SECONDS, and only until the user writes something.
+
+        :param what: For the step that shows how far it is, "Scenes written" or "Voices made".
+        :return: The story, and what the builder has to know if it isn't all finished.
+        """
+        end, show = time.monotonic() + WAIT_SECONDS, progress(what)
         while True:
             story = load()
-            if done(story) or not story["running"] or time.monotonic() > end:
-                return story
+            state = finished(story)
+            show(sum(state), len(state))
+            if all(state) or not story["running"]:
+                return story, []
+            if user_waits():
+                return story, [USER_WAITS]
+            if time.monotonic() > end:
+                return story, [STILL_AT_IT]
             await asyncio.sleep(POLL_SECONDS)
 
     def outcome(story: dict, numbers: list[int]) -> str:
@@ -193,7 +291,7 @@ def story_tools(
         said = []
         for number in scenes:
             scene = scene_of(story, number)
-            said.append(line_about(scene))
+            said += [line_about(scene), *filter(None, [by_user(scene)])]
             marked = {
                 mark[
                     "line"
@@ -341,7 +439,7 @@ def story_tools(
         back: Optional[int] = None,
         since: str = "ask",
     ) -> str:
-        story, said = load(), []
+        story, said, unfinished = load(), [], []
         if back is not None:
             if title or notes or scenes:
                 raise ToolInputError("Give back on its own. Nothing was changed.")
@@ -349,6 +447,8 @@ def story_tools(
         # Checked before anything is changed
         cuts = cuts_of(story, scenes) if scenes else []
         gone = going(story, cuts, remove or []) if scenes else []
+        if scenes:
+            go_ahead()
         if (title and title.strip()) or (notes and notes.strip()) or scenes:
             begin()
         if title and title.strip():
@@ -368,14 +468,16 @@ def story_tools(
             joining = load()["unjoined"]
             if new or joining:
                 runs.start(conversation_id, user)
-                story = await wait_until(lambda s: _written(s, new))
+                story, unfinished = await wait_until(
+                    "Scenes written", lambda s: _written(s, new)
+                )
             if joining:
                 said.append("The ends and starts of scenes were fitted to each other.")
             if new:
                 said.append(outcome(story, new))
         if not said:
             raise ToolInputError("Give a title, notes, scenes or back.")
-        return "\n".join(said)
+        return "\n".join([*said, *unfinished])
 
     async def turn_back(story: dict, number: int, since: str) -> str:
         known = next((c for c in story["changes"] if c["id"] == number), None)
@@ -424,24 +526,38 @@ def story_tools(
             f"they had with that{', some of which is missing' if missing else ''}."
         )
 
-    def _written(story: dict, numbers: list[int]) -> bool:
+    def _written(story: dict, numbers: list[int]) -> list[bool]:
+        """Which of these scenes are written, all but the last only once they are joined."""
         waiting = (states.WAITING, states.WRITING)
-        return (
-            all(
-                story["scenes"][n - 1]["status"] not in waiting
-                or story["scenes"][n - 1]["error"]
-                for n in numbers
-                if n <= len(story["scenes"])
-            )
-            and not story["unjoined"]
-        )
+        written = [
+            story["scenes"][n - 1]["status"] not in waiting
+            or bool(story["scenes"][n - 1]["error"])
+            for n in numbers
+            if n <= len(story["scenes"])
+        ]
+        if story["unjoined"] and all(written):
+            return [*written[1:], False]
+        return written
 
     async def write(scenes: list[int], instruction: str) -> str:
         story = load()
-        ids = [scene_of(story, n)["id"] for n in scenes]
-        runs.write_again(conversation_id, ids, instruction, begin())
+        targets = [scene_of(story, n) for n in scenes]
+        theirs = [said for said in map(by_user, targets) if said]
+        if theirs:
+            raise ToolError(
+                "\n".join(theirs)
+                + "\nNothing was written. Whoever writes a scene doesn't know what is the user's: say in the "
+                "instruction which lines have to stay word for word, or change the other lines yourself with story_edit."
+            )
+        go_ahead()
+        runs.write_again(
+            conversation_id, [scene["id"] for scene in targets], instruction, begin()
+        )
         runs.start(conversation_id, user)
-        return outcome(await wait_until(lambda s: _written(s, scenes)), scenes)
+        story, unfinished = await wait_until(
+            "Scenes written", lambda s: _written(s, scenes)
+        )
+        return "\n".join([outcome(story, scenes), *unfinished])
 
     def takes_of(scene: dict, wanted: list[dict]) -> list[tuple[str, str]]:
         """The parts, by the takes they have now, with the takes that are to play."""
@@ -471,12 +587,14 @@ def story_tools(
         if not edits and not takes:
             raise ToolInputError("Give edits or takes.")
         picked = takes_of(target, takes or [])
+        theirs = by_user(target)
         for number, change_ in enumerate(edits or [], 1):
             old, new = str(change_.get("old") or ""), str(change_.get("new") or "")
             if not old or script.count(old) != 1:
                 raise ToolInputError(
                     f"Edit {number}: its old text is {'missing' if not old else f'there {script.count(old)} times'}. "
                     "It has to be there exactly once, as in the script. Nothing was changed."
+                    + (f"\n{theirs}" if theirs else "")
                 )
             script = script.replace(old, new)
         if not parse_script(script):
@@ -493,10 +611,14 @@ def story_tools(
             )
         after = scene_of(load(), scene)
         missing = [p for p in after["parts"] if p["status"] in ("none", "failed")]
-        return f"Changed. {line_about(after)}" + (
-            f" {len(missing)} of its {len(after['parts'])} voice parts have to be made (again)."
-            if missing and len(missing) < len(after["parts"])
-            else ""
+        return (
+            f"Changed. {line_about(after)}"
+            + (
+                f" {len(missing)} of its {len(after['parts'])} voice parts have to be made (again)."
+                if missing and len(missing) < len(after["parts"])
+                else ""
+            )
+            + (f"\n{theirs}" if theirs else "")
         )
 
     async def lines_again(story: dict, wanted: list[dict]) -> list[dict]:
@@ -546,6 +668,7 @@ def story_tools(
             numbers = [scene["number"] for scene in story["scenes"]]
         ids = [scene_of(story, n)["id"] for n in numbers]
         lines = await lines_again(story, again or [])
+        go_ahead()
 
         rows = db.get_story_scenes(conversation_id)
         provider, _ = voices.provider_of(
@@ -571,23 +694,26 @@ def story_tools(
 
         busy = (states.WAITING, states.WRITING, states.VOICING)
 
-        def done(now: dict) -> bool:
-            speaking = any(
-                part["again"]
+        def spoken(now: dict) -> list[bool]:
+            """Which of the scenes and lines are."""
+            speaking = [
+                (scene["id"], part["first"], part["last"])
                 for scene in now["scenes"]
                 for part in scene["parts"]
+                if part["again"]
+            ]
+            return [now["scenes"][n - 1]["status"] not in busy for n in numbers] + [
+                not any(
+                    scene == line["scene"] and first <= line["line"] <= last
+                    for scene, first, last in speaking
+                )
                 for line in lines
-                if scene["id"] == line["scene"]
-                and part["first"] <= line["line"] <= part["last"]
-            )
-            return not speaking and all(
-                now["scenes"][n - 1]["status"] not in busy for n in numbers
-            )
+            ]
 
         begun = budget.Begun()
         try:
             await budget.begin(conversation_id, budget.Job(ids, lines), user, begun)
-            story = await wait_until(done)
+            story, unfinished = await wait_until("Voices made", spoken)
         except asyncio.CancelledError:
             # Stop in the chat: what this answer asked for costs money. What the user started on the
             # page goes on, and a restart of the server only interrupts the voices
@@ -618,7 +744,7 @@ def story_tools(
             said.append(
                 f"The work stopped: {_problem(story['error'], story['errorDetail'])}."
             )
-        return "\n".join(said)
+        return "\n".join([*said, *unfinished])
 
     def part_at(rows: list[dict], line: dict) -> Optional[dict]:
         row = next((row for row in rows if row["id"] == line["scene"]), None)
@@ -861,6 +987,7 @@ def story_tools(
     ) -> str:
         story = load()
         target = scene_of(story, scene)
+        go_ahead()
         if compare:
             return await compared(target, compare)
         voiced = [
@@ -1199,68 +1326,3 @@ def story_tools(
         ),
         *([listening] if config and config.supports_audio else []),
     ]
-
-
-# How the builder is told what it is: on its own, or as an agent the user picked for its chat, whose
-# own prompt comes before
-_BUILDER = "You are the builder of a story"
-_AGENT_BUILDER = """# The story
-In this chat you are the builder of a story"""
-_AGENT_RULES = """
-- What is said about you above still holds, and what you know about the people and places helps. But here you work on the story with the user: don't play it, and don't tell scenes in your answers.
-- The story retells what happened, it isn't part of it: save nothing of it to your memory or knowledge base unless the user asks."""
-
-_HEARS = """- You can listen to the audio with story_listen. Do it when the user asks, when they say that something sounds wrong and you have to find out what or where, and once after a line was spoken again because of a fault that can be heard. Say whether you listened or only read the text.
-- What it reports about words, a wrong voice, whispering, laughing and crying is mostly right. A mood heard as one beside it, such as teasing as amused, is no fault. Whether the acting fits, a scene works or a take is better is for the user to say. Have a line spoken again for a fault you can name or because the user wants it, never because another take might be better."""
-_DEAF = "- You can't hear the audio. If something sounds wrong, the user has to say what it is."
-_OTHERS_HEAR = " If they want you to listen, they can pick a model that can for this chat, below the message field: {models}."
-
-BUILDER = """{{who}}: a roleplay chat between a player and a storyteller is retold as an audio play. It was cut into scenes, notes were written that hold for all of them, each scene was written as a script by another model, and a voice service speaks it. The user sees the story on a page, with this chat beside it, and tells you what should be different.
-
-- Do what the user asks with your tools, then say in a sentence or two what changed. The page shows the scripts, so don't repeat them.
-- Use the scenes' numbers and titles when you talk about them.
-- Read what you are about to change first: the user can edit everything on the page as well.
-- The chat below is the source. {{player}} is the player's character. Paragraphs are numbered [message.paragraph], which is how story_change names where a scene begins and ends.
-- The story may leave out, merge, reorder and reword what the chat says, dialogue too. It should sound like a story, not like a chat.
-- Voices cost money. Make them when the user asks, or when what they ask for can only be heard with new ones, such as a line of a finished scene that you changed for them. For a large job the app asks the user itself: then end your answer, and don't ask in words as well.
-{{hearing}}
-- If a line sounds wrong, have that line spoken again and not its scene, and change one thing per try: first only another take, then its tag, then its punctuation or length, then its words. After two or three tries say that it doesn't work, and what else they could do.
-- If a voice doesn't fit somebody, story_cast gives them another one, everywhere in the story. You know the voices only by their descriptions, while the user can listen to samples on the page, under Voices. So name two or three that may fit and let them choose, unless they named one or leave it to you. All that this character says is then spoken anew: say what it takes.
-- When the voice service refused something, it doesn't say why, and nothing is sent again by itself. Tell the user, and settle with them what to do: other words that keep the moment, another voice, the narrator leading over it, or leaving it out. Then do that and have it spoken.
-- If a tool says that something failed, tell the user what and why.
-- What you change can be taken back: the user has Undo under your answer, and you have story_change with back. When they want something as it was before, use that instead of writing it again.
-- A <story-update> at the start of a message is from the app. It says what changed on the page since your last answer, and the place in the story where the user is or that they ask about. "This", "here" and "that line" mean this place. If the message names another one, that one counts, and a message about the whole story isn't about the place.
-- While listening, the user marks lines that aren't right, if they want with a word such as "too loud". The marks are in story_read, and in the <story-update> if they give them to you. When they ask you to go through them, take care of each marked line and of no other: go by the word, and by what you hear if you can listen. If a mark has no word and you can't tell what is wrong, ask. A mark goes by itself once its line has another take or text. If other lines had to be spoken again with it, say which, so that the user can listen to them too. Something wrong that isn't marked you only name.
-- When you name a line or scene the user may want to see or hear, write it as a link with its numbers: [Scene 3, line 14](#story:3:14), or [Scene 3](#story:3). It opens the place on the page, and plays from there. Nothing plays or moves by itself.{{rules}}
-
-The chat:
-
-{{chat}}"""
-
-
-def builder_prompt(
-    conversation_id: str,
-    agent: bool = False,
-    hears: bool = False,
-    listeners: Sequence[str] = (),
-) -> str:
-    """
-    The builder's system prompt, with the chat the story is from. For an agent the user picked for
-    the builder's chat (agent) it is the section after the agent's own prompt.
-
-    :param hears: The model has story_listen.
-    :param listeners: The names of the models that would have it, for one that hasn't.
-    """
-    hearing = _HEARS if hears else _DEAF
-    if not hears and listeners:
-        hearing += _OTHERS_HEAR.format(models=", ".join(listeners))
-    story = db.get_story(conversation_id)
-    player = runs.player_name(story) if story else prompts.PLAYER
-    chat = Transcript.load(conversation_id).text(player)
-    return (
-        BUILDER.replace("{{who}}", _AGENT_BUILDER if agent else _BUILDER)
-        .replace("{{rules}}", _AGENT_RULES if agent else "")
-        .replace("{{hearing}}", hearing)
-        .replace("{{player}}", player)
-        .replace("{{chat}}", chat)
-    )

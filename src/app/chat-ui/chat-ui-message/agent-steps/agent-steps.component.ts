@@ -32,6 +32,15 @@ const STORY_STEP_TITLES: Record<string, string> = {
   'The voices': 'cast', Listen: 'listen'
 };
 
+/** What a story's builder waits for, in the step that says how far it is (metadata.progress, the same file). */
+const STORY_PROGRESS: Record<string, string> = { 'Scenes written': 'written', 'Voices made': 'voiced' };
+
+interface StepProgress {
+  what: string;
+  done: number;
+  of: number;
+}
+
 /** Before a tool's title in the step of its result (backend/llm/agent_loop.py). */
 const RESULT_PREFIX = 'Result: ';
 
@@ -204,6 +213,10 @@ export class AgentStepsComponent {
     if (elicitationOf(step)) {
       return 'help';
     }
+    const progress = this.progressOf(step);
+    if (progress) {
+      return progress.done < progress.of ? 'hourglass_top' : 'check_circle';
+    }
     const type: AgentStepType = step.type;
     const icons: Record<AgentStepType, string> = {
       thought: 'psychology',
@@ -248,6 +261,10 @@ export class AgentStepsComponent {
     if (elicitationOf(step) && step.title.startsWith(QUESTION_TITLE)) {
       return this.translate.instant('message.steps.question') + step.title.slice(QUESTION_TITLE.length);
     }
+    const progress = this.progressOf(step);
+    if (progress && STORY_PROGRESS[progress.what]) {
+      return this.translate.instant(`story.builder.progress.${STORY_PROGRESS[progress.what]}`, progress);
+    }
     if (step.metadata?.['mcpServer'] == null) {
       const result = step.title.startsWith(RESULT_PREFIX);
       const story = STORY_STEP_TITLES[result ? step.title.slice(RESULT_PREFIX.length) : step.title];
@@ -276,6 +293,11 @@ export class AgentStepsComponent {
   mcpLink(step: IAgentStep): McpStepLink | null {
     if (step.type !== 'observation' || step.metadata?.['mcpServer'] == null || this.auth.isGuest) return null;
     return step.metadata['authRequired'] === true ? MCP_SIGN_IN_LINK : MCP_OPEN_LINK;
+  }
+
+  /** How far the work is that a tool waits for: its step replaces itself, and its title says all. */
+  progressOf(step: IAgentStep): StepProgress | null {
+    return (step.metadata?.['progress'] as StepProgress | undefined) ?? null;
   }
 
   /**
