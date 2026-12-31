@@ -3,7 +3,10 @@ Message-related models.
 """
 
 from typing import List, Optional, Union, Literal
-from pydantic import BaseModel, Field, AliasChoices
+from pydantic import BaseModel, Field, AliasChoices, field_validator
+
+# What the user may ask for when they have a message written (docs/generate.md)
+MAX_INSTRUCTION_CHARS = 4000
 
 
 class FileReference(BaseModel):
@@ -437,10 +440,12 @@ class MessageResponse(BaseModel):
     finalResponse: Optional[str] = None
     status: Optional[str] = None
     error: Optional[str] = None
-    # Which model wrote an agent message, and its usage
+    # Which model wrote an agent message, or a message of the user in their place (docs/generate.md),
+    # its usage, and what the user asked for when they had it written
     modelId: Optional[int] = None
     modelName: Optional[str] = None
     usage: Optional[MessageUsage] = None
+    instruction: Optional[str] = None
     # A message with other versions (docs/answer_versions.md): the place of the one shown, and how many
     # there are with it; None for one without. alternativeTails, if a version has messages of its own
     # after it: for each version how many, None for one that shares those of the version shown
@@ -561,7 +566,8 @@ class RegenerateMessageRequest(BaseModel):
 
 class StreamGenerateRequest(BaseModel):
     """
-    Represents a request to stream an agent response for a conversation.
+    Represents a request to stream an agent response for a conversation, or the user's next
+    message, written in their place (docs/generate.md).
 
     This class is used to initiate a Server-Sent Events (SSE) stream that
     sends agent reasoning steps and final response tokens in real-time.
@@ -570,17 +576,26 @@ class StreamGenerateRequest(BaseModel):
     :type conversationId: str
     :ivar aiParticipant: Name of the AI participant. Defaults to "Assistant".
     :type aiParticipant: str
+    :ivar asUser: Write the user's next message instead of an answer.
+    :ivar instruction: What the message should say or do. With regenerateId: what to change about it.
     """
 
     conversationId: str  # UUID
     aiParticipant: str = "Assistant"
     # Optional: answer with this catalog model instead of the conversation's model
     modelId: Optional[int] = None
-    # Optional: write a new version of this answer (Regenerate, docs/answer_versions.md): the history
-    # ends before it, and the earlier version is kept
+    # Optional: write a new version of this message (Regenerate, docs/answer_versions.md): the history
+    # ends before it, with an instruction after it, and the earlier version is kept
     regenerateId: Optional[int] = None
-    # With regenerateId: the messages after the answer stay with the earlier version (guided editing)
+    # With regenerateId: the messages after it stay with the earlier version (guided editing)
     fork: bool = False
+    asUser: bool = False
+    instruction: Optional[str] = Field(None, max_length=MAX_INSTRUCTION_CHARS)
+
+    @field_validator("instruction")
+    @classmethod
+    def _without_blanks(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
 
 
 class StopAnswerRequest(BaseModel):
@@ -718,17 +733,19 @@ class MessageStartEvent(BaseModel):
     :type roleName: str
     :ivar time: Unix timestamp (seconds) when the message was created.
     :type time: int
-    :ivar type: Always "agent" for agent messages.
-    :type type: Literal["agent"]
+    :ivar type: "agent" for an answer, "text" for a message written in the user's place
+        (docs/generate.md), whose roleName is "user".
+    :type type: Literal["agent", "text"]
     """
 
     messageId: int
     conversationId: str
     roleName: str
     time: int
-    type: Literal["agent"] = "agent"
+    type: Literal["agent", "text"] = "agent"
     modelId: Optional[int] = None  # None for the environment model
     modelName: Optional[str] = None
+    instruction: Optional[str] = None  # What the user asked for
     # The answer's run (docs/background_answers.md): follow it again with
     # GET /api/message/stream/{conversationId}?runId=, stop it with POST /api/message/stop
     runId: Optional[str] = None

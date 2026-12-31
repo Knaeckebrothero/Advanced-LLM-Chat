@@ -79,13 +79,16 @@ def _export_content(entry: dict, row: dict) -> dict:
     if msg_type == "agent":
         entry["steps"] = row.get("agent_steps") or []
         entry["status"] = row.get("agent_status") or "complete"
-        for key, column in (
-            ("error", "agent_error"),
-            ("modelName", "model_name"),
-            ("usage", "usage"),
-        ):
-            if row.get(column) is not None:
-                entry[key] = row[column]
+        if row.get("agent_error") is not None:
+            entry["error"] = row["agent_error"]
+    # Also of a message a model wrote in the user's place (docs/generate.md)
+    for key, column in (
+        ("modelName", "model_name"),
+        ("usage", "usage"),
+        ("instruction", "instruction"),
+    ):
+        if row.get(column) is not None:
+            entry[key] = row[column]
     return entry
 
 
@@ -177,15 +180,20 @@ def export_conversation(
     }
 
 
-def _agent_columns(msg) -> dict:
-    """The agent columns of an answer, or of a version of one, from the file."""
-    return {
-        "agent_status": msg.status or "complete",
-        "agent_steps": [_step_to_dict(step) for step in msg.steps or []],
-        "agent_error": msg.error,
+def _written_by(msg, message_type: str) -> dict:
+    """The model, instruction, steps and status of a message, or of a version of one, from the file."""
+    columns = {
         "model_name": msg.modelName,
         "usage": msg.usage.model_dump() if msg.usage else None,
+        "instruction": msg.instruction,
     }
+    if message_type == "agent":
+        columns.update(
+            agent_status=msg.status or "complete",
+            agent_steps=[_step_to_dict(step) for step in msg.steps or []],
+            agent_error=msg.error,
+        )
+    return columns
 
 
 def _with_attachments(text: str, attachments: list | None, owned: set) -> str:
@@ -220,7 +228,7 @@ def _alternatives(msg, role_name: str, owned: set, place: str) -> dict:
                 else version.content,
                 "rating": version.rating,
                 "branch": version.branch,
-                **(_agent_columns(version) if version_type == "agent" else {}),
+                **_written_by(version, version_type),
             }
         )
     return {
@@ -259,11 +267,10 @@ def _message_rows(messages: list, owned: set, before: str = "") -> list[dict]:
             "type": msg.type,
             "content": msg.content,
             "rating": msg.rating,
+            **_written_by(msg, msg.type),
         }
         if msg.type == "text":
             row["content"] = _with_attachments(msg.content, msg.attachments, owned)
-        elif msg.type == "agent":
-            row.update(_agent_columns(msg))
         if msg.alternatives:
             row.update(_alternatives(msg, role_name, owned, place))
         row["branches"] = _branches(msg, row, owned, place)

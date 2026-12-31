@@ -209,16 +209,30 @@
         <mat-icon>mic</mat-icon>
       </button>
 
-      <!-- Generate button (manual editing): the model answers the conversation as it stands -->
-      <button
-        *ngIf="!hasContent && !isStreaming && canGenerate"
-        mat-icon-button
-        class="action-button send-button generate-button"
-        (click)="generateRequested.emit()"
-        [attr.aria-label]="(generateContinues ? 'composer.generateMore' : 'composer.generate') | translate"
-        [matTooltip]="(generateContinues ? 'composer.generateMore' : 'composer.generate') | translate">
-        <mat-icon>auto_awesome</mat-icon>
-      </button>
+      <!-- Generate button (manual editing): the model writes the next message, for the side whose turn
+           it is (the badge). Held, a menu asks what it should say and whose it is (docs/generate.md) -->
+      <ng-container *ngIf="!hasContent && !isStreaming && generateNext as next">
+        <button
+          mat-icon-button
+          class="action-button send-button generate-button"
+          cdkOverlayOrigin #generateOrigin="cdkOverlayOrigin"
+          #generateHold="appHold" (appHold)="generateMenu = true"
+          (tapped)="requestGenerate({ speaker: next, instruction: null })"
+          aria-haspopup="dialog" [attr.aria-expanded]="generateMenu"
+          [attr.aria-label]="(next === 'user' ? 'generate.nextMine' : 'generate.nextAnswer') | translate"
+          [matTooltip]="(next === 'user' ? 'generate.nextMine' : 'generate.nextAnswer') | translate"
+          matTooltipTouchGestures="off" [matTooltipDisabled]="generateMenu">
+          <mat-icon>auto_awesome</mat-icon>
+          <span class="generate-badge" aria-hidden="true"><mat-icon>{{ next === 'user' ? 'person' : 'smart_toy' }}</mat-icon></span>
+        </button>
+        <ng-template cdkConnectedOverlay [cdkConnectedOverlayOrigin]="generateOrigin"
+          [cdkConnectedOverlayOpen]="generateMenu" [cdkConnectedOverlayPositions]="generateMenuPositions"
+          [cdkConnectedOverlayHasBackdrop]="true" cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+          [cdkConnectedOverlayPush]="true" [cdkConnectedOverlayViewportMargin]="8"
+          (backdropClick)="generateHold.settling || closeGenerateMenu()" (detach)="closeGenerateMenu()">
+          <app-generate-menu [next]="next" [agentName]="agentName" (generate)="requestGenerate($event)"></app-generate-menu>
+        </ng-template>
+      </ng-container>
     </div>
   </div>
 

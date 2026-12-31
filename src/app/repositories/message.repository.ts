@@ -183,7 +183,11 @@ export class MessageRepository extends BaseRepository<MessageWithSyncStatus> {
           ...message.metadata, version: stored.version, lastModified: stored.lastModified,
           rating: stored.rating, alternatives: stored.alternatives
         },
-        { ...message.content, content }
+        {
+          ...message.content, content,
+          // With a new text a message of the user that a model wrote is theirs, as on the server
+          ...(message.isText() && { modelId: null, modelName: null, usage: null, instruction: null })
+        }
       );
       await this.dbService.saveMessage(updated);
       this.replaceInCache(updated);

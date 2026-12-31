@@ -6,7 +6,7 @@ import { ConversationRepository } from '../repositories/conversation.repository'
 import { MessageRepository, MessageWithSyncStatus } from '../repositories/message.repository';
 import { SyncEngineService } from '../repositories/sync-engine.service';
 import { Conversation } from '../data/objects/conversation';
-import { Message, AgentContent } from '../data/objects/message';
+import { Message } from '../data/objects/message';
 import { FilePreview, UploadStatus } from '../data/objects/file-preview';
 import { ApiService } from './api.service';
 import { AuthService } from '../auth/auth.service';
@@ -16,7 +16,7 @@ import { NotificationService } from './notification.service';
 import { StreamingService } from './streaming.service';
 import { ConversationFilesService } from './conversation-files.service';
 import { CatalogService } from './catalog.service';
-import { AnswerFollower } from './answer-follower';
+import { AnswerFollower, AnswerOptions } from './answer-follower';
 import { FamilyModeService } from './family-mode.service';
 import {
   IConversationSelection,
@@ -49,7 +49,7 @@ export interface ChatState {
   isLoading: boolean;
   error: string | null;
   hasReachedEnd?: boolean;
-  streamingMessage: Message<AgentContent> | null;
+  streamingMessage: Message | null;  // An answer, or a message in the user's place (docs/generate.md)
   isStreaming: boolean;
 }
 
@@ -85,10 +85,12 @@ export class ChatStateService implements OnDestroy {
           this.summary$.next(summary);
         }
       },
-      onAgentHide: (conversationId, hidden) => void this.onAgentHide(conversationId, hidden)
+      onAgentHide: (conversationId, hidden) => void this.onAgentHide(conversationId, hidden),
+      onStored: message => this.titleFrom(message.conversationId, message.content.content),
+      onFailed: reason => this.generateFailed$.next(reason)
     }
   );
-  private get streamingMessage$(): BehaviorSubject<Message<AgentContent> | null> {
+  private get streamingMessage$(): BehaviorSubject<Message | null> {
     return this.answers.streamingMessage$;
   }
   private get isStreaming$(): BehaviorSubject<boolean> {
@@ -190,6 +192,9 @@ export class ChatStateService implements OnDestroy {
    * user is in it, even where hidden content is hidden, and is hidden once they leave it.
    */
   private keptOpenHidden$ = new BehaviorSubject<string | null>(null);
+
+  /** Why a message couldn't be generated, when nothing in the chat says so (docs/generate.md). */
+  public readonly generateFailed$ = new Subject<string>();
 
   /** An agent hid a conversation, or took its mark back, while answering (the chat offers Undo). */
   public readonly agentHideMarks$ = new Subject<{ conversationId: string; hidden: boolean }>();
@@ -607,6 +612,7 @@ export class ChatStateService implements OnDestroy {
       return;
     }
     await this.conversationRepository.recordMessage(conversationId, userMessage.id);
+    this.titleFrom(conversationId, content);  // Generate began the chat and wrote nothing
 
     // Start streaming the AI response
     await this._streamResponse(conversationId);
@@ -719,6 +725,7 @@ export class ChatStateService implements OnDestroy {
       return;
     }
     await this.conversationRepository.recordMessage(conversationId, userMessage.id);
+    this.titleFrom(conversationId, content);  // Generate began the chat and wrote nothing
 
     // Start streaming the AI response (backend will extract file attachments)
     await this._streamResponse(conversationId);
@@ -829,12 +836,12 @@ export class ChatStateService implements OnDestroy {
   }
 
   /**
-   * Start an answer in a conversation (a new version of regenerate, with modelId: by that model). In
-   * guided editing the messages after the answer stay with the version it had.
+   * Start an answer in a conversation, or what the options say. In guided editing the messages
+   * after an answer that is regenerated stay with the version it had.
    */
-  private async _streamResponse(conversationId: string, modelId?: number, regenerate?: Message): Promise<void> {
+  private async _streamResponse(conversationId: string, options: Omit<AnswerOptions, 'fork'> = {}): Promise<void> {
     const fork = this.settingsState.getCurrentSettings()?.editingMode !== 'manual';
-    this.answers.start(conversationId, modelId, regenerate, fork);
+    this.answers.start(conversationId, { ...options, fork });
   }
 
   /**
@@ -858,7 +865,7 @@ export class ChatStateService implements OnDestroy {
   /**
    * Get the current streaming message (for direct access)
    */
-  getStreamingMessage(): Message<AgentContent> | null {
+  getStreamingMessage(): Message | null {
     return this.streamingMessage$.getValue();
   }
 
@@ -1035,35 +1042,58 @@ export class ChatStateService implements OnDestroy {
   }
 
   /**
-   * Answer the conversation as it is stored, without sending a new message (manual editing:
-   * Generate in the composer). After an answer the server asks the model to go on from it.
+   * Have the model write the conversation's next message without sending one (docs/generate.md;
+   * manual editing: Generate in the composer): the answer to the conversation as it is stored
+   * (after an answer the server asks the model to go on from it), or the user's next message, which
+   * nothing answers. A new chat begins with it.
+   * @param asUser - Write the user's message
+   * @param instruction - What the message should say
    */
-  async answerLatestMessage(): Promise<void> {
+  async generateNext(asUser: boolean, instruction: string | null = null): Promise<void> {
     if (this.isStreaming$.getValue()) {
       throw new Error('Wait until the answer is complete');
+    }
+    this.error$.next(null);
+    if (this.isNewConversation$.getValue()) {
+      try {
+        const conversation = await this.createConversation(this.translate.instant('New Chat'));
+        this.untitled.add(conversation.id);
+      } catch (error: any) {
+        this.generateFailed$.next(error?.message ?? '');
+        throw error;
+      }
     }
     const conversationId = this.activeConversationId$.getValue();
     if (!conversationId || conversationId === '0') {
       return;
     }
-    this.error$.next(null);
-    await this._streamResponse(conversationId);
+    await this._streamResponse(conversationId, { asUser, instruction });
+  }
+
+  // The new chats that began with Generate, until their first message gives them their title
+  private untitled = new Set<string>();
+
+  private titleFrom(conversationId: string, text: string): void {
+    if (text.trim() && this.untitled.delete(conversationId)) {
+      this.generateTitleAsync(conversationId, text);
+    }
   }
 
   /**
-   * Regenerate an answer using streaming: a new version of it (docs/answer_versions.md), written in
+   * Regenerate a message using streaming: a new version of it (docs/answer_versions.md), written in
    * its place with the history before it. The version shown so far is kept, and the chat switches
-   * between them. An answer only this browser has is deleted and answered anew.
-   * @param modelId - Answer with this catalog model instead of the conversation's model (once)
+   * between them. An answer only this browser has is deleted and answered anew. In manual editing
+   * also the messages of the user (docs/generate.md).
+   * @param modelId - Write it with this catalog model instead of the conversation's model (once)
+   * @param instruction - What to change: the model then sees the message it writes again
    */
-  async regenerateMessage(message: Message, modelId?: number): Promise<void> {
+  async regenerateMessage(message: Message, modelId?: number, instruction: string | null = null): Promise<void> {
     if (!message.id || !message.conversationId) {
       throw new Error('Message ID and conversation ID are required');
     }
 
-    // Check if it's an AI message
-    if (message.roleName === 'user' || message.roleName === 'system') {
-      throw new Error('Can only regenerate AI messages');
+    if (message.roleName === 'system' || (message.roleName === 'user' && message.isLocal)) {
+      throw new Error('Only answers and stored messages of the user can be regenerated');
     }
     if (this.isStreaming$.getValue()) {
       throw new Error('Wait until the answer is complete');
@@ -1076,9 +1106,9 @@ export class ChatStateService implements OnDestroy {
       if (message.isLocal) {
         // It failed before the server stored it: only this browser has it
         await this.messageRepository.delete(message.id);
-        await this._streamResponse(message.conversationId, modelId);
+        await this._streamResponse(message.conversationId, { modelId, instruction });
       } else {
-        await this._streamResponse(message.conversationId, modelId, message);
+        await this._streamResponse(message.conversationId, { modelId, instruction, regenerate: message });
       }
     } catch (error) {
       console.error('Error regenerating message:', error);
@@ -1218,8 +1248,6 @@ export class ChatStateService implements OnDestroy {
    */
   private async createConversationFromFirstMessage(content: string): Promise<void> {
     const backendAvailable = await this.isBackendAvailable();
-    let conversation: Conversation;
-    const selection = this.resolveDraftSelection();
 
     // Generate fallback title (truncated message)
     const fallbackTitle = content.length > 50
@@ -1228,36 +1256,39 @@ export class ChatStateService implements OnDestroy {
 
     if (!backendAvailable) {
       // Create local-only conversation with fallback title
-      conversation = new Conversation(
-        this.dbService.generateUUID(),
-        0,
-        fallbackTitle,
-        ['user', 'Assistant']
-      );
+      await this.openCreated(this.localConversation(fallbackTitle));
     } else {
       // Create conversation on server with fallback title (fast)
-      const newConvData = new Conversation('', 0, fallbackTitle, ['user', 'Assistant']);
-      this.applySelection(newConvData, selection);
       try {
-        conversation = await this.apiService.createConversation(newConvData);
+        const conversation = await this.createConversation(fallbackTitle);
 
         // Fire off async title generation (don't await - runs in background)
         this.generateTitleAsync(conversation.id, content);
       } catch (error) {
         console.error('Failed to create conversation on server:', error);
         // Fallback to local with truncated title
-        conversation = new Conversation(
-          this.dbService.generateUUID(),
-          0,
-          fallbackTitle,
-          ['user', 'Assistant']
-        );
+        await this.openCreated(this.localConversation(fallbackTitle));
       }
     }
+  }
 
+  private localConversation(title: string): Conversation {
+    return new Conversation(this.dbService.generateUUID(), 0, title, ['user', 'Assistant']);
+  }
+
+  /** Create the new chat's conversation on the server and open it. */
+  private async createConversation(title: string): Promise<Conversation> {
+    const conversation = new Conversation('', 0, title, ['user', 'Assistant']);
+    this.applySelection(conversation, this.resolveDraftSelection());
+    const created = await this.apiService.createConversation(conversation);
+    await this.openCreated(created);
+    return created;
+  }
+
+  private async openCreated(conversation: Conversation): Promise<void> {
     // Keep the selection locally if the backend doesn't return it (no catalog yet, or a local-only conversation)
     if (conversation.modelId === undefined && conversation.personaId === undefined) {
-      this.applySelection(conversation, selection);
+      this.applySelection(conversation, this.resolveDraftSelection());
     }
     await this.conversationRepository.save(conversation);
     this.isNewConversation$.next(false);

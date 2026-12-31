@@ -7,11 +7,11 @@ Versions either share the messages after them or have messages of their own. Whi
 | | Guided editing | Manual editing |
 |---|---|---|
 | **Edit** | Your own messages. The new version is answered, and the messages after it stay with the version before | Any message. The messages after it stay, for every version; nothing is answered |
-| **Regenerate** | The messages after the answer stay with the version before | The messages after the answer stay, for every version |
+| **Regenerate** | The newest answer. The messages after it stay with the version before | Any message, your own too. The messages after it stay, for every version |
 
 Switching to a version with messages of its own brings them along, in place of the ones shown. That belongs to the version, not to the setting: changing the setting changes no conversation, and both kinds can be under one message. Versions with messages of their own can stand after each other, so a chat can branch inside a branch.
 
-Regenerate's versions were built on 2026-11-21, edits as versions and versions with messages of their own on 2026-12-31.
+Regenerate's versions were built on 2026-11-21, edits as versions, versions with messages of their own and regenerating any message on 2026-12-31. Regenerating with an instruction, and messages the model writes in your place, are in `docs/generate.md`.
 
 ## What other apps do (research of 2026-11-21)
 
@@ -29,7 +29,7 @@ Regenerate's versions were built on 2026-11-21, edits as versions and versions w
 ## Decisions
 
 **2026-11-21, with the owner:**
-- **Arrows on every message that has versions,** not only the newest answer. **Regenerate** is offered on the newest answer only, as before.
+- **Arrows on every message that has versions,** not only the newest answer. **Regenerate** was offered on the newest answer only; since 2026-12-31 manual editing has it on every message.
 - **The server stores stopped answers,** all of them, not only stopped versions. Before, a stopped answer lived only in the browser that stopped it, so the next answers didn't see what it said and other devices didn't have it.
 - **Delete deletes the version shown,** and the next version is shown in its place. A message with one version is deleted whole, and the messages after it stay.
 - "No branches" was decided then too, since a tree would have to reach every reader of the messages. The storage below avoids that, so it no longer holds.
@@ -44,7 +44,7 @@ Regenerate's versions were built on 2026-11-21, edits as versions and versions w
 ## How it is stored
 
 - **The version shown is the message.** It is the `messages` row, with the message's id, so with its place in the conversation.
-- **The other versions** are in `message_alternatives`, one row per version, under the key `(message_id, position)`. Each row holds the columns the version had as the message (`type, content, time, rating, agent_status, agent_steps, agent_error, model_id, model_name, usage`) and its tool record (`tool_record`, the row of `message_tool_records` it had).
+- **The other versions** are in `message_alternatives`, one row per version, under the key `(message_id, position)`. Each row holds the columns the version had as the message (`type, content, time, rating, agent_status, agent_steps, agent_error, model_id, model_name, usage, instruction`) and its tool record (`tool_record`, the row of `message_tool_records` it had).
 - **Positions:** `messages.alternative_position` is the place of the version shown, from 1 for the oldest; NULL means the message has no other version. The positions have no gaps.
 - **Branches:** `messages.alternative_branch` and `message_alternatives.branch` (NULL = 0) say which versions share the messages after them: those of the same branch do.
 - **Messages that aren't shown are parked:** they stay in `messages` with their ids, but their `conversationId` is NULL. `parked_in` is their conversation, `parked_message_id` and `parked_branch` say which message and branch they follow. History, sync, past chats, the memory review, summaries, the context size and stories read messages by `conversationId`, so they see only what is shown, without knowing about versions.
@@ -79,11 +79,12 @@ Regenerate's versions were built on 2026-11-21, edits as versions and versions w
 ## API
 
 - **`PATCH /api/message/patch`** with `newVersion: true` keeps the old text as a version, with `fork: true` also the messages after it. Without either it replaces the text, and with `deleteFollowing` deletes the messages after it: that is only for browsers that still run an older version of the app.
-- **`POST /api/message/stream-generate` with `regenerateId`** writes a new version of that answer, with `fork: true` one with messages of its own. A story's builder never forks, since what its answers changed in the story stays.
+- **`POST /api/message/stream-generate` with `regenerateId`** writes a new version of that message, with `fork: true` one with messages of its own. A story's builder never forks, since what its answers changed in the story stays.
   - It keeps the answer's id: `message_start` has it as `messageId`.
   - It gets the history before the answer (`build_entries(before_message=...)`) and only the system messages before it.
   - It doesn't use a summary that covers the answer.
-  - 400 for a user or system message.
+  - A message of the user is written again in their place, and `instruction` says what to change (`docs/generate.md`).
+  - 400 for a system message.
   - An id the server doesn't have (an answer that only a browser has) gets a new answer with a new id. The browser then drops its copy.
 - **Answer events:** `done`, and an `error` whose failed answer the server stored, carry the answer's `version`, `alternativePosition`, `alternativeCount` and `alternativeTails`. The error also carries `messageId`.
 - **`POST /api/message/alternatives/switch`** takes `{conversationId, messageId, position}`. **`POST /api/message/alternatives/delete`** takes `{conversationId, messageId}`.
@@ -151,6 +152,6 @@ Frontend specs: `message.spec.ts`, `message-versions.spec.ts` (what the message 
 
 ## Later
 
-- **Arrow keys and swipe gestures** for the newest answer (SillyTavern), and regenerating an older answer, which needs the streaming message drawn in its place instead of at the end of the thread.
+- **Arrow keys and swipe gestures** for the newest answer (SillyTavern).
 - **Replacing a text without a version:** many small edits in manual editing make many versions. If that is a nuisance, a second way to save could follow.
 - **An edit on another device of a message older than the newest page** arrives only when that page is loaded again, as before.

@@ -58,10 +58,12 @@ CREATE TABLE IF NOT EXISTS messages (
     agent_status TEXT,           -- thinking, responding, complete, error
     agent_steps JSONB,           -- Array of reasoning steps
     agent_error TEXT,            -- Error message if status is 'error'
-    -- Which model wrote an assistant message, and what it cost
+    -- Which model wrote the message, and what it cost: an answer, or a message of the user that Generate wrote
+    -- in their place (docs/generate.md). NULL in all three for one the user wrote
     model_id INTEGER,            -- llm_models.id at the time (NULL for the environment model)
     model_name TEXT,             -- copy of the display name, kept if the model is deleted
     usage JSONB,                 -- {"inputTokens", "outputTokens", "reasoningTokens", "cachedInputTokens", "cost", "currency"}
+    instruction TEXT,            -- what the user asked for when they had it written (docs/generate.md), NULL without
     -- The memory the message belongs to, set when it is stored (docs/past_chats.md): NULL none, 0 the shared
     -- knowledge base, else the personas.id of an agent with its own (no FK)
     memory_vault INTEGER,
@@ -107,6 +109,7 @@ CREATE TABLE IF NOT EXISTS message_alternatives (
     model_id INTEGER,
     model_name TEXT,
     usage JSONB,
+    instruction TEXT,
     tool_record JSONB,           -- its tool calls and results (as in message_tool_records), NULL = none
     branch INTEGER,              -- as messages.alternative_branch
     PRIMARY KEY (message_id, position)
@@ -362,6 +365,11 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_message_id BIGINT REFERENCE
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_branch INTEGER;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parked_reviewed BOOLEAN;
 ALTER TABLE message_alternatives ADD COLUMN IF NOT EXISTS branch INTEGER;
+
+-- name: add_message_instruction
+-- Databases from before a message could be written with an instruction (the CREATE TABLEs above have it, docs/generate.md)
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS instruction TEXT;
+ALTER TABLE message_alternatives ADD COLUMN IF NOT EXISTS instruction TEXT;
 
 -- name: add_conversation_system_prompt
 -- The conversation's own system prompt, set in manual editing (docs/model_catalog_api.md)

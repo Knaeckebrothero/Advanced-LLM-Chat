@@ -85,29 +85,6 @@ app-model-select {
   }
 }
 
-// Icon trigger, sized like the message action buttons
-.mat-mdc-icon-button.model-select-icon-trigger {
-  width: 32px;
-  height: 32px;
-  padding: 4px;
-  border-radius: 8px;
-  --mdc-icon-button-state-layer-size: 32px;
-  --mat-icon-button-state-layer-size: 32px;
-
-  .mat-icon {
-    font-size: 18px;
-    width: 18px;
-    height: 18px;
-    color: var(--theme-text-secondary);
-  }
-
-  @media (hover: hover) {
-    &:hover .mat-icon {
-      color: var(--theme-text);
-    }
-  }
-}
-
 // Phones: the chip takes the room the composer has left (shared with the agent chip, see model-picker)
 // instead of a fixed width, and its insides move closer together
 @media (max-width: 480px) {

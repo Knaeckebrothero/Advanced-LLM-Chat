@@ -20,7 +20,10 @@ import { environment } from '../../environments/environment';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { ImagePreviewDialogComponent, ImagePreviewDialogData } from './image-preview-dialog/image-preview-dialog.component';
 import { TranslateModule, TranslateService } from "@ngx-translate/core";
+import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import { ContextMeterComponent } from './context-meter/context-meter.component';
+import { GenerateMenuComponent, GenerateRequest, Speaker } from '../generate/generate-menu.component';
+import { HoldDirective } from '../generate/hold.directive';
 import { IContextSize } from '../../data/models/conversation.model';
 
 
@@ -70,6 +73,9 @@ import { IContextSize } from '../../data/models/conversation.model';
   imports: [
     CommonModule,
     FormsModule,
+    GenerateMenuComponent,
+    HoldDirective,
+    OverlayModule,
     MatIconModule,
     MatButtonModule,
     MatMenuModule,
@@ -141,7 +147,7 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
   @Output() stopRequested = new EventEmitter<void>();
   /** While the chat is busy: a message waits in the field until it no longer is, or waits no more. */
   @Output() waits = new EventEmitter<boolean>();
-  @Output() generateRequested = new EventEmitter<void>();
+  @Output() generateRequested = new EventEmitter<GenerateRequest>();
   /** "Files of this chat" in the attach menu: offered for a conversation the server has. */
   @Input() canShowChatFiles = false;
   @Output() chatFilesRequested = new EventEmitter<void>();
@@ -149,10 +155,15 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
   // Input property to track if AI is currently streaming
   @Input() isStreaming: boolean = false;
 
-  // Manual editing: the newest message is the user's and has no answer, so an empty field offers Generate
-  @Input() canGenerate: boolean = false;
-  /** Generate would follow an answer: the model goes on from it (another label, the same button). */
-  @Input() generateContinues = false;
+  /** Manual editing: an empty field offers Generate, for the side whose turn it is (null: not offered). */
+  @Input() generateNext: Speaker | null = null;
+  /** The name of the conversation's agent, for Generate's menu (null: "Assistant"). */
+  @Input() agentName: string | null = null;
+  // Generate's menu, above the button and flush with its right edge
+  generateMenu = false;
+  readonly generateMenuPositions: ConnectedPosition[] = [
+    { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -12 }
+  ];
 
   // Manual editing: about how many input tokens the next answer sends (null hides the indicator)
   @Input() contextSize: IContextSize | null = null;
@@ -166,6 +177,17 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
   recordingTime: Date = new Date(0);
   isHoldToRecord: boolean = true; // Toggle between hold-to-record and tap-to-record
   recordingDuration: number = 0; // Store duration in seconds
+
+  requestGenerate(request: GenerateRequest): void {
+    this.generateMenu = false;
+    this.generateRequested.emit(request);
+  }
+
+  closeGenerateMenu(): void {
+    if (!this.generateMenu) return;
+    this.generateMenu = false;
+    this.composer?.nativeElement.querySelector<HTMLElement>('.generate-button')?.focus({ preventScroll: true });
+  }
 
   // Track if we have content to show appropriate button
   get hasContent(): boolean {

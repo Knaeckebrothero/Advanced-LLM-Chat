@@ -91,21 +91,19 @@ from backend.services.mcp.tools import (
     notice_step,
     tools_for_answer as mcp_tools_for_answer,
 )
+from backend.services.generate import Note, clean_user_text, request_note
 from backend.services.llm import generate_reply
 from backend.services.message_versions import NO_VERSIONS, versions_for_client
 from backend.llm.images import image_limit, limit_images, reads_files
 from backend.llm.tool_record import with_text as record_with_text
 from backend.services.conversation_history import (
-    CONTINUE_NOTE,
     ConversationHistoryBuilder,
     HistoryEntry,
-    continue_message,
     entry_tokens,
     estimate_tokens,
     history_token_budget,
     limit_entry_images,
     message_token_cap,
-    needs_continue_note,
     resolve_images,
     summary_message,
 )
@@ -673,18 +671,29 @@ def _summary_step(
     return _step_to_dict(step)
 
 
-def _continue_step(step_id: str) -> dict:
-    """The step that shows that the model was asked to go on after its own message, and with which words."""
+def _note_step(step_id: str, note: Note) -> dict:
+    """The step that shows that the model got a note in the user's place (generate.py), and its words."""
     step = AgentStep(
         id=step_id,
         type="observation",
-        title="Asked to go on",
-        content="The conversation ended with an answer, so the model got this note in place of a "
-        f"message from you: {CONTINUE_NOTE}",
+        title=note.title,
+        content=f"The model got this note in place of a message from you: {note.text}",
         timestamp=int(time.time() * 1000),
         duration=0,
     )
     return _step_to_dict(step)
+
+
+def _with_new_text(stored_content: Optional[str], text: str) -> str:
+    """A text message's content with a new text: its attachments ({"content", "attachments"} JSON) stay."""
+    if (stored_content or "").startswith("{"):
+        try:
+            stored = json.loads(stored_content)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(stored, dict) and stored.get("attachments"):
+            return json.dumps({**stored, "content": text})
+    return text
 
 
 def _save_agent_message(
@@ -1075,17 +1084,10 @@ async def patch_message(
                 detail=f"Version conflict: current version is {current['version']}, provided version is {request_body.version}",
             )
 
-        # A text message with attachments is stored as {"content", "attachments"} JSON; keep them
+        # A text message keeps its attachments
         content = request_body.content
-        if (current.get("type") or "text") == "text" and (
-            current["content"] or ""
-        ).startswith("{"):
-            try:
-                stored = json.loads(current["content"])
-            except json.JSONDecodeError:
-                stored = None
-            if isinstance(stored, dict) and stored.get("attachments"):
-                content = json.dumps({**stored, "content": request_body.content})
+        if (current.get("type") or "text") == "text":
+            content = _with_new_text(current["content"], request_body.content)
 
         # An answer keeps its tool calls and their results; the new text is its only text
         stored_record = (
@@ -1143,6 +1145,9 @@ async def patch_message(
             version=updated_message["version"],
             lastModified=updated_message["lastModified"],
             rating=updated_message.get("rating"),
+            # Gone from a message of the user that a model had written: with a new text it is theirs
+            modelName=updated_message.get("model_name"),
+            instruction=updated_message.get("instruction"),
             **versions_for_client([updated_message]).get(
                 updated_message["id"], NO_VERSIONS
             ),
@@ -1953,10 +1958,18 @@ async def stream_generate(
     - error: An error occurred during processing; with messageId (and the version fields) when
       the failed answer was stored
 
-    With regenerateId, the answer is a new version of that answer (docs/answer_versions.md): it
-    keeps the answer's id, its history ends before it, and the version shown so far is kept. With
-    fork the messages after the answer stay with that version. The chat with a story's builder has
+    With regenerateId, the answer is a new version of that message (docs/answer_versions.md): it
+    keeps the message's id, its history ends before it, and the version shown so far is kept. With
+    fork the messages after it stay with that version. The chat with a story's builder has
     no versions of that kind: what its answers changed in the story stays.
+
+    With asUser the model writes the user's next message instead of an answer (docs/generate.md),
+    and so does a regenerateId of a message of the user: message_start then has the type "text"
+    and the role "user", no steps are sent, done has the message's text (content), and nothing is
+    stored if the model wrote nothing. An instruction says what the message should say, or with
+    regenerateId what to change about it: the model then sees the message it writes again, and an
+    answer keeps its tool calls and their steps. In a conversation without messages the agent
+    writes the first one, or with asUser the user's.
 
     The answer runs on the server on its own (docs/background_answers.md): a closed stream only
     stops watching it, and GET /api/message/stream/{conversationId} follows it again. Every event
@@ -1985,22 +1998,39 @@ async def stream_generate(
             status_code=status.HTTP_409_CONFLICT, detail=ANSWER_RUNNING_MESSAGE
         )
 
-    # Regenerate: a new version of a stored answer (docs/answer_versions.md). An answer the server
+    # Regenerate: a new version of a stored message (docs/answer_versions.md). An answer the server
     # doesn't have (stopped in an older version of the app) gets a new answer instead
     regenerated = None
+    as_user = request_body.asUser
+    instruction = request_body.instruction
     if request_body.regenerateId is not None:
         regenerated = db.get_message_by_id(
             request_body.regenerateId, request_body.conversationId
         )
-        if regenerated is not None and regenerated["roleName"] in ("user", "system"):
+        if regenerated is not None and regenerated["roleName"] == "system":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Only answers can be regenerated",
+                detail="A system message can't be regenerated",
             )
-    fork = request_body.fork and regenerated is not None
-    if fork:
-        conversation = db.get_conversation_by_id(request_body.conversationId)
-        fork = not (conversation or {}).get("story_of")
+        if regenerated is not None:
+            as_user = regenerated["roleName"] == "user"
+    in_builder_chat = regenerated is not None and bool(
+        (db.get_conversation_by_id(request_body.conversationId) or {}).get("story_of")
+    )
+    # With an instruction the model sees the message it writes again. Not a failed answer without
+    # any text, nor one of a story's builder (what it changed in the story is taken back first, so
+    # its tool calls no longer hold): these are only answered anew, with the instruction
+    rewrite = bool(
+        regenerated
+        and instruction
+        and not in_builder_chat
+        and (as_user or (regenerated["content"] or "").strip())
+    )
+    # What comes before this message is the history: before the one that is regenerated, or up to it
+    before_message = (
+        {**regenerated, "id": regenerated["id"] + 1} if rewrite else regenerated
+    )
+    fork = request_body.fork and regenerated is not None and not in_builder_chat
 
     # Resolve the model before the stream starts, so a model the user may not use is a 403
     try:
@@ -2022,6 +2052,10 @@ async def stream_generate(
         ] = {}  # Step id -> index in steps, for replaced steps
         final_response = ""
         answer_record: list = []  # The answer's tool calls and results as the model got them
+        # Written again: what its tools did stays with it, the new text works from their results
+        kept_record = (
+            (db.get_tool_record(message_id) or []) if rewrite and not as_user else []
+        )
         usage: Optional[Usage] = None
         summary_usage: Optional[Usage] = None
         answered = False  # The model has begun to answer (stopped after this, the answer is kept)
@@ -2062,13 +2096,23 @@ async def stream_generate(
             fields = dict(
                 time=current_time,
                 content=final_response,  # Response text (unified with text messages)
-                status=answer_status,
-                error=error,
-                steps=steps,  # Stored as JSONB array
                 model_id=config.id,
                 model_name=config.display_name,
                 usage=answer_usage.to_api(config) if answer_usage else None,
-                tool_record=answer_record,  # The tools that ran before an error or a stop did run
+                instruction=instruction,
+            )
+            if as_user:
+                return store_user_message(fields), fields["usage"]
+            # The tools that ran before an error or a stop did run. Without the note the model got,
+            # what it thought about it makes no sense in later turns, so only the calls stay
+            record = [*kept_record, *answer_record]
+            fields.update(
+                status=answer_status,
+                error=error,
+                steps=steps,  # Stored as JSONB array
+                tool_record=record_with_text(record, final_response)
+                if instruction
+                else record,
             )
             row = None
             if regenerated is not None:
@@ -2090,6 +2134,36 @@ async def stream_generate(
             stored = True
             return row, fields["usage"]
 
+        def store_user_message(fields: dict) -> dict:
+            """
+            Store what the model wrote in the user's place: a message of theirs, or a new version of
+            one, which keeps its attachments. Never awaits, as store().
+            """
+            nonlocal stored
+            row = None
+            if regenerated is not None:
+                fields["content"] = _with_new_text(
+                    regenerated["content"], final_response
+                )
+                row = db.store_answer_version(
+                    message_id,
+                    request_body.conversationId,
+                    msg_type="text",
+                    status=None,
+                    fork=fork,
+                    **fields,
+                )
+                speech_runs.forget(request_body.conversationId, message_id)
+            if row is None:  # Not regenerated, or the message was deleted meanwhile
+                row = db.create_message(
+                    message_id=message_id,
+                    conversation_id=request_body.conversationId,
+                    role_name="user",
+                    **fields,
+                )
+            stored = True
+            return row
+
         def done_event(
             row: Optional[dict], usage_data: Optional[dict], **extra
         ) -> dict:
@@ -2103,6 +2177,7 @@ async def stream_generate(
                         "modelId": config.id,
                         "modelName": config.display_name,
                         "usage": usage_data,
+                        **({"content": final_response} if as_user else {}),
                         **_versions_of(row),
                         **extra,
                     }
@@ -2113,11 +2188,12 @@ async def stream_generate(
         message_start = MessageStartEvent(
             messageId=message_id,
             conversationId=request_body.conversationId,
-            roleName=request_body.aiParticipant,
+            roleName="user" if as_user else request_body.aiParticipant,
             time=current_time,
-            type="agent",
+            type="text" if as_user else "agent",
             modelId=config.id if config else None,
             modelName=config.display_name if config else None,
+            instruction=instruction,
             runId=run.id,
         )
         yield {"event": "message_start", "data": json.dumps(message_start.model_dump())}
@@ -2127,8 +2203,13 @@ async def stream_generate(
             return
 
         try:
-            if regenerated is not None:
+            if regenerated is not None and not as_user:
                 story_versions.answer_replaced(message_id)
+            if rewrite and not as_user:
+                # What its tools did, with the files they made: the text may show those
+                for step in regenerated.get("agent_steps") or []:
+                    if step.get("type") in ("tool_call", "tool_result"):
+                        yield step_event(step)
             (
                 tools,
                 history_builder,
@@ -2142,10 +2223,10 @@ async def stream_generate(
                 config,
                 answer_id=message_id,
                 hide=hide,
-                before_message=regenerated,
+                before_message=before_message,
             )
             # MCP servers of the agent that give no tools this time (unreachable, or not signed in)
-            for notice in mcp_notices:
+            for notice in mcp_notices if not as_user else ():
                 now_ms = int(time.time() * 1000)
                 yield step_event(
                     _step_to_dict(
@@ -2159,7 +2240,8 @@ async def stream_generate(
 
             # Build the conversation history: the summary of the oldest messages, then as many messages
             # as fit the model's context window, with their attachments and the images of tool results.
-            # A new version of an answer gets the history before it, without a summary that covers it.
+            # A new version of a message gets the history before it, with an instruction also the message
+            # itself, both without a summary that covers it.
             # A side chat's history starts with its parent's (docs/side_chats.md)
             summary = history_builder.history_summary(
                 request_body.conversationId, regenerated
@@ -2170,16 +2252,24 @@ async def stream_generate(
                 include_attachments=True,
                 supports_vision=config.supports_vision,
                 summary=summary,
-                before_message=regenerated,
+                before_message=before_message,
                 scale_uploads=config.scale_uploads,
             )
             # The memory notes the user messages were sent with, and one for the newest when the
-            # memory changed since the model was told last: it stays with that message (memory_snapshot)
+            # memory changed since the model was told last: it stays with that message (memory_snapshot).
+            # Only for an answer to the conversation's newest message: the others change what is said
+            # already, or are the user's
+            newest = db.get_newest_messages(request_body.conversationId, limit=1)
+            answers_newest = not (as_user or rewrite) and (
+                regenerated is None or not newest or newest[0]["id"] <= message_id
+            )
             entries = memory_snapshot.with_notes(
-                entries, memory, request_body.conversationId
+                entries, memory if answers_newest else None, request_body.conversationId
             )
             # In the chat with a story's builder: what the user did since, and the place it is about
-            entries = story_told.with_notes(entries, request_body.conversationId)
+            entries = story_told.with_notes(
+                entries, request_body.conversationId, store=answers_newest
+            )
             # At most the images the model's provider takes, the oldest left out (backend/llm/images.py),
             # so that the budget and the summary count only what is sent
             max_images, read_file = (
@@ -2199,9 +2289,10 @@ async def stream_generate(
             if fold_count:
                 started_ms = int(time.time() * 1000)
                 step_id = f"{SUMMARY_STEP_PREFIX}{started_ms}"
-                yield step_event(
-                    _summary_step(step_id, started_ms, fold_count, "running")
-                )
+                if not as_user:
+                    yield step_event(
+                        _summary_step(step_id, started_ms, fold_count, "running")
+                    )
                 summary_usage = Usage()
                 try:
                     summary, summary_usage = await _fold_into_summary(
@@ -2219,9 +2310,12 @@ async def stream_generate(
                         if covered > fold_count
                         else ""
                     )
-                    yield step_event(
-                        _summary_step(step_id, started_ms, fold_count, "done", detail)
-                    )
+                    if not as_user:
+                        yield step_event(
+                            _summary_step(
+                                step_id, started_ms, fold_count, "done", detail
+                            )
+                        )
                     yield {
                         "event": "summary",
                         "data": json.dumps(
@@ -2233,36 +2327,30 @@ async def stream_generate(
                     crud_logger.warning(
                         f"Summary of {request_body.conversationId} failed ({e.reason}): {e}"
                     )
-                    yield step_event(
-                        _summary_step(
-                            step_id, started_ms, fold_count, "failed", e.reason
+                    if not as_user:
+                        yield step_event(
+                            _summary_step(
+                                step_id, started_ms, fold_count, "failed", e.reason
+                            )
                         )
-                    )
             history_messages = history_builder.assemble(
                 request_body.conversationId, entries, summary, token_budget, message_cap
             )
 
-            if not history_messages:
-                yield {
-                    "event": "error",
-                    "data": json.dumps({"error": "No messages found in conversation"}),
-                }
-                return
-
-            # Generate after an answer (manual editing): a note in the user's place asks the model
-            # to go on, and a step shows that it got one
-            if needs_continue_note(history_messages):
-                history_messages.append(continue_message())
-                yield step_event(_continue_step(f"continue-{message_id}"))
-
-            if not any(message.get("role") == "user" for message in history_messages):
-                yield {
-                    "event": "error",
-                    "data": json.dumps(
-                        {"error": "No user message found in conversation"}
-                    ),
-                }
-                return
+            # Generate and Regenerate (docs/generate.md): without a message of the user to answer, or
+            # with an instruction, a note in the user's place asks for the message, and a step of the
+            # answer shows that the model got one
+            note = request_note(
+                history_messages,
+                as_user=as_user,
+                rewrite=rewrite,
+                instruction=instruction,
+                tools=bool(tools) and config.supports_tools,
+            )
+            if note is not None:
+                history_messages.append(note.message)
+                if not as_user:
+                    yield step_event(_note_step(f"note-{message_id}", note))
             # The images the request keeps, loaded (the history carries references to their files)
             history_messages = await resolve_images(
                 limit_images(history_messages, max_images, read_file)
@@ -2284,6 +2372,7 @@ async def stream_generate(
                 f"Running agent with {config.display_name} ({config.provider_name}) on "
                 f"{len(history_messages)} messages"
                 + (f", a new version of {message_id}" if regenerated else "")
+                + (", as the user" if as_user else "")
             )
 
             async for event_type, event_data in run_agent(
@@ -2292,7 +2381,10 @@ async def stream_generate(
                 system_prompt=system_prompt,
                 tools=tools,
                 stopped_record=answer_record,
+                run_tools=not as_user,
             ):
+                if as_user and event_type in ("step", "step_delta", "tool_record"):
+                    continue  # A message of the user has only its text
                 if event_type == "step":
                     answered = True
                     yield step_event(_step_to_dict(event_data))
@@ -2311,6 +2403,11 @@ async def stream_generate(
                 elif event_type == "usage":
                     usage = event_data
 
+            if as_user:
+                final_response = clean_user_text(final_response)
+                if not final_response:
+                    raise RuntimeError("The model wrote nothing")
+
             # Save using JSONB storage, with the model that answered and its usage
             row, usage_data = store("complete")
 
@@ -2326,7 +2423,7 @@ async def stream_generate(
             # Stopped: Stop (POST /api/message/stop), or the server shuts down. What the model wrote
             # so far is kept, as the browser keeps it, and the streams that still follow get it as
             # done (emitted, not yielded: nothing may await here)
-            if answered and not stored:
+            if answered and not stored and (final_response.strip() or not as_user):
                 try:
                     row, usage_data = store("complete")
                     run.emit(done_event(row, usage_data, stopped=True))
@@ -2344,9 +2441,10 @@ async def stream_generate(
             crud_logger.error(f"Error in stream generate: {str(e)}", exc_info=True)
             error_text = answer_error(e, current_user)
 
-            # Save error state using JSONB storage, with the usage until the error
+            # Save error state using JSONB storage, with the usage until the error. A message of the
+            # user that could not be written isn't stored: the chat stays as it was
             error_event = {"error": error_text}
-            if not stored:
+            if not stored and not as_user:
                 row, _ = store("error", error_text)
                 error_event.update(messageId=message_id, **_versions_of(row))
 

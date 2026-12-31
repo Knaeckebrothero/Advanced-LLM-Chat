@@ -79,11 +79,11 @@ export class BuilderChat {
     this.answers.start(this.id);
   }
 
-  /** A new version of an answer (with modelId: by that model). */
-  regenerate(message: Message, modelId?: number): void {
+  /** A new version of an answer (with modelId: by that model, with an instruction: written with it). */
+  regenerate(message: Message, modelId?: number, instruction: string | null = null): void {
     if (this.answers.isStreaming$.value) return;
     if (message.isLocal) this.remove(message.id);
-    this.answers.start(this.id, modelId, message.isLocal ? undefined : message);
+    this.answers.start(this.id, { modelId, instruction, regenerate: message.isLocal ? undefined : message });
   }
 
   async delete(id: number): Promise<void> {

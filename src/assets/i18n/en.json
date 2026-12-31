@@ -52,8 +52,6 @@
     "sendsAfterUpload": "Sends as soon as the files are uploaded",
     "sendsAfterAnswer": "Sends when the answer is done",
     "stop": "Stop answering",
-    "generate": "Generate an answer",
-    "generateMore": "Generate another answer (the agent goes on)",
     "context": {
       "total": "About {{count}} of {{window}} input tokens ({{percent}} %)",
       "parts": "System prompt {{system}} · tools {{tools}} · history {{history}} ({{messages}} messages)",
@@ -75,6 +73,26 @@
     "micDenied": "Microphone access was denied. Please allow it and try again.",
     "micNotFound": "No microphone found. Please connect one and try again.",
     "micError": "Could not use the microphone: {{error}}"
+  },
+  "generate": {
+    "nextMine": "Generate your next message (hold for more)",
+    "nextAnswer": "Generate an answer (hold for more)",
+    "menu": "Generate a message",
+    "wish": "What should it say?",
+    "wishExample": "Gets impatient and asks about the price",
+    "optional": "Optional",
+    "asMe": "As me",
+    "asAgent": "As {{name}}",
+    "regenerateHold": "Regenerate (hold for more)",
+    "regenerateWith": "Regenerate with…",
+    "regenerateWithLabel": "Regenerate with instructions or another model",
+    "regenerateAnswer": "Regenerate the answer",
+    "regenerateMine": "Regenerate your message",
+    "change": "What should change?",
+    "changeExample": "Shorter, and friendlier",
+    "writingMine": "Writing your message…",
+    "instruction": "“{{instruction}}”",
+    "failed": "The message couldn't be generated. {{error}}"
   },
   "voiceMessage": {
     "title": "Voice message ({{duration}})",
@@ -354,8 +372,7 @@
       "outputTokens": "{{count}} out",
       "reasoningTokens": "{{count}} thinking",
       "cachedTokens": "{{count}} cached",
-      "cost": "Cost: {{cost}}",
-      "regenerateWith": "Regenerate with another model"
+      "cost": "Cost: {{cost}}"
     },
     "settings": {
       "defaultModel": "Default model",
@@ -651,7 +668,7 @@
     "guided": "Guided",
     "manual": "Manual",
     "guidedHint": "You edit your own messages, and an edited message is answered again. It becomes a new version: the arrows under it lead back to the one before, with the messages that came after it.",
-    "manualHint": "You edit any message, the answers too, and insert messages anywhere, and none of that is answered on its own. An edited message becomes a new version, and the messages after it stay as they are. “Generate an answer” in the empty input field answers the chat as it stands, also after an answer."
+    "manualHint": "You edit any message, the answers too, and insert messages anywhere, and none of that is answered on its own. An edited message becomes a new version, and the messages after it stay as they are. “Generate” in the empty input field writes the next message, yours or the agent's, and Regenerate writes any message again."
   },
   "hide": {
     "familyMode": "Family mode",

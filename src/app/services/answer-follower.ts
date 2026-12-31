@@ -1,13 +1,14 @@
 // src/app/services/answer-follower.ts
 import { TranslateService } from '@ngx-translate/core';
 import { BehaviorSubject, Observable, Subscription } from 'rxjs';
-import { AgentContent, AgentStep, Message } from '../data/objects/message';
+import { AgentStep, Message } from '../data/objects/message';
 import { IConversationSummary } from '../data/models/conversation.model';
 import { ConversationRepository } from '../repositories/conversation.repository';
 import { MessageRepository } from '../repositories/message.repository';
 import { ApiService } from './api.service';
 import { NotificationService } from './notification.service';
 import {
+  AnswerRequest,
   DoneEventData,
   ErrorEventData,
   MessageStartEventData,
@@ -24,12 +25,18 @@ import {
  */
 interface Following {
   conversationId: string;
-  message: Message<AgentContent>;
+  message: Message;
   runId: string | null;  // From message_start: to follow it again and to stop it
   lastEventId: number;  // The number of the last event it got
   attempts: number;  // Attempts in a row to follow it again without getting anything
   shown: boolean;  // The chat shows it (an answer followed again shows once its first event arrives)
-  stored?: Message[];  // Followed again: the conversation's messages, to find the answer it writes a new version of
+  stored?: Message[];  // Followed again: the conversation's messages, to find the one it writes a new version of
+}
+
+/** What to write, when it isn't the next answer by the conversation's model. */
+export interface AnswerOptions extends Omit<AnswerRequest, 'regenerateId'> {
+  /** Write a new version of this message (it keeps its id and place). */
+  regenerate?: Message;
 }
 
 /** What a follower needs from the app. */
@@ -52,6 +59,10 @@ export interface AnswerFollowerHooks {
   onSummary?(summary: IConversationSummary): void;
   /** The answer's agent hid its conversation, or took the mark back. */
   onAgentHide?(conversationId: string, hidden: boolean): void;
+  /** The message was written, or stopped after its first words, and is stored. */
+  onStored?(message: Message): void;
+  /** Nothing was written, and no failed answer says so: the chat is as it was. */
+  onFailed?(reason: string): void;
 }
 
 /**
@@ -61,10 +72,13 @@ export interface AnswerFollowerHooks {
  * (streamingMessage$), saves what the server stored when it ends, follows a broken stream again,
  * and stops the answer on request. The main chat has one, and the side chat panel another
  * (docs/side_chats.md), so both can show an answer at the same time.
+ *
+ * What is written can also be a message in the user's place (docs/generate.md): a text message,
+ * without steps, and one that failed or was stopped before its first word leaves nothing behind.
  */
 export class AnswerFollower {
   /** The answer being written, as the chat shows it; null when there is none. */
-  readonly streamingMessage$ = new BehaviorSubject<Message<AgentContent> | null>(null);
+  readonly streamingMessage$ = new BehaviorSubject<Message | null>(null);
   /** Whether an answer is being written and shown. */
   readonly isStreaming$ = new BehaviorSubject<boolean>(false);
 
@@ -74,7 +88,7 @@ export class AnswerFollower {
   private streamingSubscription: Subscription | null = null;
   // Answers that failed and that the server stored (with its error): kept when their stream ends
   private storedErrors = new WeakSet<Message>();
-  // The answer a running stream writes a new version of (Regenerate), null for a new answer
+  // The message a running stream writes a new version of (Regenerate), null for a new one
   private regenerating: Message | null = null;
   // The answer this browser follows, also while it tries to follow it again (Following)
   private following: Following | null = null;
@@ -89,29 +103,45 @@ export class AnswerFollower {
   }
 
   /**
-   * Start an answer in a conversation and follow it.
-   * @param modelId - Answer with this catalog model instead of the conversation's model
-   * @param regenerate - Write a new version of this answer (it keeps its id and place)
-   * @param fork - The messages after that answer stay with the version it had (docs/answer_versions.md)
+   * Start an answer in a conversation, or with asUser the user's next message, and follow it.
    */
-  start(conversationId: string, modelId?: number, regenerate?: Message, fork = false): void {
-    // Create placeholder agent message for streaming
-    const agentMessage = Message.createAgent(conversationId, [], '', 'thinking');
+  start(conversationId: string, options: AnswerOptions = {}): void {
+    const { regenerate, ...request } = options;
+    // The message the chat shows while it is written
+    const message: Message = Message.createAgent(conversationId, [], '', 'thinking');
     if (regenerate) {
-      // A new version of a stored answer takes its place and id: the chat hides the stored copy
+      // A new version of a stored message takes its place and id: the chat hides the stored copy
       // while it streams (and shows it again if it is stopped before the model wrote anything)
-      agentMessage.id = regenerate.id;
-      agentMessage.roleName = regenerate.roleName;
+      message.id = regenerate.id;
+      message.roleName = regenerate.roleName;
+    }
+    if (regenerate ? regenerate.roleName === 'user' : request.asUser) {
+      this.writeAsUser(message, regenerate);
     }
     this.regenerating = regenerate ?? null;
-    this.streamingMessage$.next(agentMessage);
+    this.streamingMessage$.next(message);
     this.isStreaming$.next(true);
 
     // Start streaming (an earlier stream, e.g. an attempt to follow an answer, is closed)
     this.watch(
-      { conversationId, message: agentMessage, runId: null, lastEventId: 0, attempts: 0, shown: true },
-      this.deps.streamingService.streamAgentResponse(conversationId, 'Assistant', modelId, regenerate?.id, fork)
+      { conversationId, message, runId: null, lastEventId: 0, attempts: 0, shown: true },
+      this.deps.streamingService.streamAgentResponse(conversationId, { ...request, regenerateId: regenerate?.id })
     );
+  }
+
+  /** The message being written is one in the user's place; a new version keeps its attachments. */
+  private writeAsUser(message: Message, regenerated: Message | null = null): void {
+    message.roleName = 'user';
+    message.content = { type: 'text', content: '', attachments: regenerated?.attachments, status: 'thinking' };
+  }
+
+  /** What was written is complete: its state while it is written isn't stored with a text message. */
+  private static finished(message: Message): Message {
+    if (message.isText()) {
+      delete message.content.status;
+      delete message.content.error;
+    }
+    return message;
   }
 
   /**
@@ -127,7 +157,7 @@ export class AnswerFollower {
     if (this.following || !this.hooks.canFollow(conversationId)) {
       return;
     }
-    const message = Message.createAgent(conversationId, [], '', 'thinking');
+    const message: Message = Message.createAgent(conversationId, [], '', 'thinking');
     this.watch(
       { conversationId, message, runId: null, lastEventId: 0, attempts: 0, shown: false, stored },
       this.deps.streamingService.followAgentResponse(conversationId)
@@ -184,14 +214,19 @@ export class AnswerFollower {
     // Save partial response if we have any content. The server keeps it too
     if (streamingMessage && streamingMessage.content) {
       const hasContent = streamingMessage.content.content?.trim().length > 0;
-      const hasSteps = streamingMessage.content.steps?.length > 0;
+      // The model's own steps: before it begins there can be some already (what the answer that is
+      // written again did, or a note), and the server stores nothing until it does
+      const earlier = new Set(regenerated?.isAgent() ? regenerated.content.steps.map(step => step.id) : []);
+      const hasSteps = streamingMessage.isAgent()
+        && streamingMessage.content.steps.some(step => step.type !== 'observation' && !earlier.has(step.id));
 
       if (hasContent || hasSteps) {
         // Mark as complete (user intentionally stopped it)
         streamingMessage.content.status = 'complete';
 
-        // Save to IndexedDB
-        await this.deps.messageRepository.save(streamingMessage);
+        // Save to IndexedDB (the server has it)
+        await this.deps.messageRepository.save(AnswerFollower.finished(streamingMessage), true);
+        this.hooks.onStored?.(streamingMessage);
 
         // The conversation moves up in the sidebar
         await this.deps.conversationRepository.recordMessage(streamingMessage.conversationId, streamingMessage.id);
@@ -233,7 +268,7 @@ export class AnswerFollower {
   /**
    * Handle individual stream events
    */
-  private handleStreamEvent(event: StreamEvent, message: Message<AgentContent>): void {
+  private handleStreamEvent(event: StreamEvent, message: Message): void {
     switch (event.type) {
       case 'message_start':
         // Message envelope received - apply metadata immediately
@@ -245,10 +280,13 @@ export class AnswerFollower {
           void this.deps.messageRepository.removeLocally(replaced.conversationId, [replaced.id]);
           this.regenerating = null;
         }
-        // Followed again (the app was closed): a new version of a stored answer hides it, as Regenerate does
+        // Followed again (the app was closed): a new version of a stored message hides it, as Regenerate does
         const stored = this.following?.message === message ? this.following.stored : undefined;
         if (!this.regenerating && stored) {
-          this.regenerating = stored.find(m => m.id === startData.messageId && !m.isText()) ?? null;
+          this.regenerating = stored.find(m => m.id === startData.messageId) ?? null;
+        }
+        if (startData.type === 'text' && !message.isText()) {
+          this.writeAsUser(message, this.regenerating);
         }
         message.id = startData.messageId;
         message.time = new Date(startData.time * 1000);
@@ -256,10 +294,12 @@ export class AnswerFollower {
         // Which model answers (modelId null = the environment model)
         if (startData.modelId !== undefined) message.content.modelId = startData.modelId;
         if (startData.modelName !== undefined) message.content.modelName = startData.modelName;
+        if (startData.instruction !== undefined) message.content.instruction = startData.instruction;
         // Status remains 'thinking' until we get steps or tokens
         break;
 
       case 'step': {
+        if (!message.isAgent()) break;
         // A step with a known id replaces the earlier one (e.g. the reasoning step, sent
         // empty at its start and complete at its end); otherwise it is a new step
         const step = event.data as AgentStep;
@@ -280,6 +320,7 @@ export class AnswerFollower {
       }
 
       case 'step_delta': {
+        if (!message.isAgent()) break;
         // Live reasoning text for an earlier step
         const delta = event.data as StepDeltaEventData;
         const step = message.content.steps.find(s => s.id === delta.id);
@@ -306,6 +347,8 @@ export class AnswerFollower {
         if (doneData.modelId !== undefined) message.content.modelId = doneData.modelId;
         if (doneData.modelName !== undefined) message.content.modelName = doneData.modelName;
         if (doneData.usage !== undefined) message.content.usage = doneData.usage;
+        // A message in the user's place, without what the model put around it
+        if (doneData.content !== undefined && message.isText()) message.content.content = doneData.content;
         this.takeVersions(message, doneData);
         message.content.status = 'complete';
         break;
@@ -331,7 +374,7 @@ export class AnswerFollower {
   }
 
   /** The stored answer's version counter and versions, from a 'done' or a stored 'error' event. */
-  private takeVersions(message: Message<AgentContent>, data: DoneEventData | ErrorEventData): void {
+  private takeVersions(message: Message, data: DoneEventData | ErrorEventData): void {
     if (data.version !== undefined) message.version = data.version;
     message.metadata.alternatives = Message.readAlternatives(
       data.alternativePosition, data.alternativeCount, data.alternativeTails);
@@ -350,8 +393,16 @@ export class AnswerFollower {
   /**
    * Handle stream errors
    */
-  private async handleStreamError(error: any, message: Message<AgentContent>): Promise<void> {
+  private async handleStreamError(error: any, message: Message): Promise<void> {
     console.error('Stream error:', error);
+
+    // A message in the user's place that wasn't written, or a version of a message in the middle
+    // of the chat: the chat stays as it was, and only says so
+    if (message.isText() || await this.hasMessagesAfter(this.regenerating)) {
+      this.end();
+      this.hooks.onFailed?.(error.message || '');
+      return;
+    }
 
     // Update message to show error state
     message.content.status = 'error';
@@ -368,41 +419,51 @@ export class AnswerFollower {
     await this.deps.messageRepository.save(message);
     await this.deps.conversationRepository.recordMessage(message.conversationId, message.id);
 
-    // Clean up streaming state
+    this.end();
+    this.deps.notificationService.showError('Failed to generate response');
+  }
+
+  /** Whether the chat goes on after a stored message. */
+  private async hasMessagesAfter(message: Message | null): Promise<boolean> {
+    if (!message) return false;
+    const stored = await this.hooks.storedMessages(message.conversationId);
+    return stored.some(other => !other.isLocal && Message.compare(other, message) > 0);
+  }
+
+  /** Nothing is written any more. */
+  private end(): void {
+    this.regenerating = null;
     this.following = null;
     this.streamingSubscription = null;
     this.isStreaming$.next(false);
     this.streamingMessage$.next(null);
-
-    this.deps.notificationService.showError('Failed to generate response');
   }
 
   /**
    * Handle stream completion
    */
-  private async handleStreamComplete(message: Message<AgentContent>): Promise<void> {
+  private async handleStreamComplete(message: Message): Promise<void> {
     // Save what the server stored: a complete answer, or one that failed (with its error)
     const complete = message.content.status === 'complete';
     if (complete || this.storedErrors.has(message)) {
       // The message was already saved on the backend by the SSE endpoint,
       // but we need to save it locally to IndexedDB
-      await this.deps.messageRepository.save(message);
+      await this.deps.messageRepository.save(AnswerFollower.finished(message), true);
+      this.hooks.onStored?.(message);
       await this.showItsMessages(message);
 
       // The conversation moves up in the sidebar
       await this.deps.conversationRepository.recordMessage(message.conversationId, message.id);
 
-      if (complete) {
+      if (complete && message.isAgent()) {
         this.deps.notificationService.showSuccess('Response generated');
       }
+    } else if (message.isText()) {
+      // It couldn't be written: nothing is stored, the chat stays as it was
+      this.hooks.onFailed?.(message.content.error ?? '');
     }
 
-    // Clean up streaming state
-    this.regenerating = null;
-    this.following = null;
-    this.isStreaming$.next(false);
-    this.streamingMessage$.next(null);
-    this.streamingSubscription = null;
+    this.end();
   }
 
   /** Put an answer's events into its message; how its stream ends decides what follows (onStreamEnd()). */

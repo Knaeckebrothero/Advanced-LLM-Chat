@@ -17,7 +17,8 @@ version shown, down to one, and the whole answer with its versions; the export a
 conversation with them; edits as versions (in place, and with the messages after them staying with
 the version before), versions with messages of their own inside each other, showing a message that
 isn't shown, deleting such versions, what the memory review reads, 409 while an answer is written,
-and all of it in a conversation file; a regenerateId the server doesn't have and one of a user message; stopping
+and all of it in a conversation file; a regenerateId the server doesn't have and one of a system message
+(a user message and instructions: generate_test.py); stopping
 a new answer and a regeneration with Stop (docs/background_answers.md), also before the model
 wrote anything; and that only the owner can switch or delete versions.
 
@@ -900,7 +901,7 @@ def test_forks_in_a_conversation_file():
 
 
 def test_what_can_be_regenerated():
-    """An answer the server doesn't have gets a new one; a user message can't be regenerated."""
+    """An answer the server doesn't have gets a new one; a system message can't be regenerated."""
     browser = Browser(TEST_EMAILS[0])
     conversation_id = browser.conversation()
     seed(conversation_id)
@@ -914,9 +915,10 @@ def test_what_can_be_regenerated():
     ), events
     assert row(new_id)["content"] == "A new answer"
 
+    db.create_message(ANSWER + 50, conversation_id, "system", "Be brief", SECOND)
     response = browser.post(
         "/api/message/stream-generate",
-        json={"conversationId": conversation_id, "regenerateId": QUESTION},
+        json={"conversationId": conversation_id, "regenerateId": ANSWER + 50},
     )
     assert response.status_code == 400, response.text
 

@@ -174,6 +174,11 @@
           </ng-container>
         </div>
 
+        <!-- A message a model writes in your place, before its first word (docs/generate.md) -->
+        <div *ngIf="message.isBeingWritten && !message.textContent" class="message-text being-written" role="status">
+          <span class="being-written__dot" aria-hidden="true"></span>{{ 'generate.writingMine' | translate }}
+        </div>
+
         <!-- Display formatted message when not editing (only if not a voice message with just transcript).
              Your own long message shows its first lines and "Read more" -->
         <div *ngIf="!editing && message.textContent && !isVoiceMessageWithTranscript()" class="text-fold"
@@ -246,6 +251,14 @@
       </ng-container>
     </div>
 
+    <!-- Written in your place by a model, or an answer written as you said (docs/generate.md) -->
+    <button *ngIf="writtenNote as note" type="button" class="written-note" [class.is-open]="noteOpen"
+      (click)="noteOpen = !noteOpen" [title]="note + (message.roleName === 'user' && usage ? '\n' + usageSummary : '')"
+      [attr.aria-expanded]="noteOpen">
+      <mat-icon aria-hidden="true">auto_awesome</mat-icon>
+      <span class="written-note__text">{{ note }}</span>
+    </button>
+
     <!-- Your message the server didn't take: nothing answered it -->
     <div class="not-sent" *ngIf="notSent">
       <mat-icon aria-hidden="true">error_outline</mat-icon>
@@ -263,8 +276,8 @@
     </app-speech-player>
 
     <!-- Message Actions -->
-    <div class="message-actions" [class.message-actions--visible]="editing"
-      [class.message-actions--versions]="(message.alternatives || sideChatCount || speechReady) && !editing && !inProgress">
+    <div class="message-actions" [class.message-actions--visible]="editing" [class.message-actions--menu]="regenerateMenu"
+      [class.message-actions--versions]="(message.alternatives || sideChatCount || speechReady) && !editing && !inProgress && !regenerateMenu">
       <ng-container *ngIf="!editing && !inProgress">
         <!-- The side chats forked from this message (docs/side_chats.md), shown without hovering -->
         <button *ngIf="sideChatCount as count" type="button" class="side-chats-badge always-shown" (click)="openSideChats()"
@@ -332,22 +345,30 @@
           <mat-icon>add_comment</mat-icon>
         </button>
 
-        <!-- Regenerate button - only for AI messages that are the last AI message -->
-        <button *ngIf="canRegenerate" mat-icon-button class="action-btn" (click)="regenerateMessage()"
-          [title]="'message.regenerate' | translate" [attr.aria-label]="'message.regenerate' | translate">
-          <mat-icon>refresh</mat-icon>
-        </button>
-
-        <!-- Regenerate once with another catalog model -->
-        <app-model-select *ngIf="canRegenerate && (catalogModels$ | async)?.length"
-          class="action-btn-menu"
-          variant="icon"
-          icon="swap_horiz"
-          [label]="'catalog.message.regenerateWith' | translate"
-          [models]="(catalogModels$ | async) ?? []"
-          [selectedId]="currentModelId"
-          (selectedChange)="regenerateWith($event)">
-        </app-model-select>
+        <!-- Regenerate: a new version. Held, or with the button next to it, a menu asks what should change
+             and which model writes it (docs/generate.md) -->
+        <ng-container *ngIf="canRegenerate">
+          <button mat-icon-button class="action-btn action-btn--hold" #regenerateHold="appHold"
+            (tapped)="regenerate({ instruction: null })" (appHold)="regenerateMenu = true"
+            [title]="'generate.regenerateHold' | translate" [attr.aria-label]="'message.regenerate' | translate">
+            <mat-icon>refresh</mat-icon>
+          </button>
+          <button mat-icon-button class="action-btn regenerate-with" [class.action-btn--active]="regenerateMenu"
+            cdkOverlayOrigin #regenerateOrigin="cdkOverlayOrigin" (click)="regenerateMenu = true"
+            aria-haspopup="dialog" [attr.aria-expanded]="regenerateMenu"
+            [title]="'generate.regenerateWith' | translate" [attr.aria-label]="'generate.regenerateWithLabel' | translate">
+            <mat-icon>tune</mat-icon>
+          </button>
+          <ng-template cdkConnectedOverlay [cdkConnectedOverlayOrigin]="regenerateOrigin"
+            [cdkConnectedOverlayOpen]="regenerateMenu" [cdkConnectedOverlayPositions]="regenerateMenuPositions"
+            [cdkConnectedOverlayHasBackdrop]="true" cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+            [cdkConnectedOverlayPush]="true" [cdkConnectedOverlayViewportMargin]="8"
+            (backdropClick)="regenerateHold.settling || closeRegenerateMenu()" (detach)="closeRegenerateMenu()">
+            <app-regenerate-menu [ofUser]="message.roleName === 'user'" [models]="(catalogModels$ | async) ?? []"
+              [chatModelId]="(chatModel$ | async)?.id ?? null" [note]="regenerateNote"
+              (regenerate)="regenerate($event)"></app-regenerate-menu>
+          </ng-template>
+        </ng-container>
 
         <!-- Rating buttons - only for AI messages -->
         <button *ngIf="isAnswer" mat-icon-button class="action-btn"

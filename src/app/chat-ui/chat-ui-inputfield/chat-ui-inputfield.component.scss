@@ -561,6 +561,37 @@ a.file-preview-item {
     }
   }
 
+  // Generate, with whose message it writes (held, it opens a menu)
+  &.generate-button.mat-mdc-icon-button {
+    position: relative;
+    margin-right: 6px;
+    -webkit-touch-callout: none;
+    user-select: none;
+    touch-action: manipulation;
+
+    .generate-badge {
+      position: absolute;
+      right: -7px;
+      bottom: -6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      width: 23px;
+      height: 23px;
+      border: 2px solid var(--theme-surface);
+      border-radius: 999px;
+      background: var(--theme-text);
+
+      .mat-icon {
+        width: 14px;
+        height: 14px;
+        font-size: 14px;
+        color: var(--theme-surface);
+      }
+    }
+  }
+
   &.mic-button {
     @media (hover: hover) {
       &:hover .mat-icon {
