@@ -1,6 +1,14 @@
 # The clinic: why an agent does what it does, and how to change it
 
-**Status: designed and researched on 2026-12-30, nothing is built.** The owner wants the monitoring first (what this note calls history) and the diagnosis later, so [the design](#the-design-the-history) and the [work packages](#work-packages) cover the monitoring in full, and [the rest of the clinic](#later-the-clinic-itself) only as far as it decides what has to be recorded now. The names are working names. The research is in [research/agent_clinic/](research/agent_clinic/); "Q9 E12" means row E12 of the report on question 9 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
+**Status (2026-12-31): designed and researched, nothing of it is built.** What the owner decided is under [Decided by the owner](#decided-by-the-owner), and how to go on under [Where to pick up](#where-to-pick-up). The owner wants the monitoring first (what this note calls history) and the diagnosis later, so [the design](#the-design-the-history) and the [work packages](#work-packages) cover the monitoring in full, and [the rest of the clinic](#later-the-clinic-itself) only as far as it decides what has to be recorded now. The names are working names. The research is in [research/agent_clinic/](research/agent_clinic/); "Q9 E12" means row E12 of the report on question 9 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
+
+## Where to pick up
+
+1. **Next is package 1,** what each answer was told. It needs no decision, and the work on stories that had its files open is committed. Then packages 2 and 3, which need none either. Package 6, archiving a chat, stands alone and is best built before package 3, as the gentler choice next to deleting.
+2. **Package 4 starts with a clickable mockup** for the owner, before any code.
+3. **What exists:** the prompt line of the first case is replaced (`865050b`). The database part of package 2 is written and tried: [catalog_revisions_trial.sql](research/agent_clinic/catalog_revisions_trial.sql) and its [script](research/agent_clinic/catalog_revisions_trial.py), 16 of 16 checks on 2026-12-31. The test of the first case is [noted_test.py](research/agent_clinic/noted_test.py).
+4. **Still open** are the [decisions 3 to 8](#decisions-for-the-owner), none of which package 1, 2, 3 or 6 waits for.
+5. **The first draft** (`38e8355`) has more of the brainstorm on the later parts than this version, above all "What others do" and "The test bench". Read it together with the [corrections](#corrections-to-the-draft).
 
 ## Goal
 
@@ -34,7 +42,7 @@ An agent (the *patient*) has a habit the user wants gone, or lacks one they want
 
 **What it doesn't show:** whether it holds in long, real chats, where a model also copies its earlier answers; and whether a memory adds to it in a real agent, since the test used an invented one.
 
-**Treatment:** the line was replaced with the tested one. Asked outright to save or forget something, both models still confirm it (12 of 12 answers read by hand).
+**Treatment:** the line was replaced with the tested one (`865050b`). Asked outright to save or forget something, both models still confirm it (12 of 12 answers read by hand).
 
 **What it taught:** the cause can be in the app itself. The models' thinking was the best lead, so it has to be kept, also for the background jobs. A cheap judge was good enough: on the first 60 answers its counts matched those made by hand in five of six cells and were one off in the sixth. And none of the three records of this note was needed for it, because the cause still stood in the code. A cause that has been changed since can only be found with them (Q8).
 
@@ -45,7 +53,7 @@ An agent (the *patient*) has a habit the user wants gone, or lacks one they want
 | Q1 | What makes up a request, and where can it be recorded once? | System prompt, tool definitions, settings, history. One place: `stream_generate`, right before its only `run_agent()` call. Every part of the prompt is only ever appended, so cut positions describe it | [V] read again for this note | Answered |
 | Q1 | What must happen to the record when an answer is regenerated, switched, deleted, promoted, edited? | It has to move with the answer's version. A column in `ANSWER_VERSION_COLUMNS` does that by itself | [V] `store_answer_version()`, `promote_side_chat()` | Answered |
 | Q1 | Is the history already stored? | Only until something in it is edited, inserted, deleted, switched or summarized. A hash with the record shows whether it still is what the model got | [V] | Answered |
-| Q2 | Who writes agents and skills, and what must a revision hold? | More places than the draft said: renaming or deleting a skill and deleting an MCP server change agents too, and the start of a new version can. A database trigger misses none of them | [V]; trigger tried with the real functions, 15 of 15 checks [M] | Answered |
+| Q2 | Who writes agents and skills, and what must a revision hold? | More places than the draft said: renaming or deleting a skill and deleting an MCP server change agents too, and the start of a new version can. A database trigger misses none of them | [V]; trigger tried with the real functions, 16 of 16 checks [M] | Answered |
 | Q3 | Where is a background run recorded, and does a line lead to it? | In `run_memory_agent()`, which both jobs use. The revisions point to the run | [V] | Answered |
 | Q3 | Can the consolidation name the chat for each line? | Its transcript has only titles today. Whether a model names chats reliably is unknown | [V] for the first part | Open, tested first in package 5 |
 | Q4 | What was decided before? | Nothing speaks against the records. The owner's rules that apply: store everything, tokens are no argument against memory features, mockups before larger pages, no side-by-side comparison of agents or models | [V] project notes | Answered, one row in the [decisions](#decisions-for-the-owner) |
@@ -113,7 +121,7 @@ One table for both, filled by a trigger in the database:
 - **A trigger, since it can't be forgotten.** Agents change in `db.create_persona()`, `update_persona()` and `delete_persona()`, but also when a skill is renamed or deleted (`skills.py`), when an MCP server is deleted (`mcp/store.py::delete_server`), and in steps that a new version runs once. A fork's own code is covered as well. The app has such a trigger already, `create_message_memory_vault_trigger`. [V]
 - **Who and why** come through `set_config('app.user_id', …, true)` in the writer's transaction. Without it both stay empty, and the revision is still there.
 - **The first revision** of what exists is made by the start, only where there is none.
-- **Tried** in a disposable database with the real functions of `38e8355`: 15 of 15 checks. A second start adds nothing, saving the same values adds nothing, a changed order adds nothing, renaming a skill gives a revision for the skill and the agent, and the user doesn't leak into the next transaction. [M]
+- **Tried** in a disposable database with the app's real functions: 16 of 16 checks ([SQL](research/agent_clinic/catalog_revisions_trial.sql), [script](research/agent_clinic/catalog_revisions_trial.py)). A second start adds nothing, saving the same values adds nothing, a changed order adds nothing, renaming a skill gives a revision for the skill and the agent, and the user doesn't leak into the next transaction. [M]
 
 **Going back** (with the page, package 4) makes a new revision with the old behaviour: prompt, variables, description, tools, skills, MCP servers, memory switches, image, speech, and the name if it is free. **It never brings back who may use the agent** (`public`, `available_to_guests`, `enabled`, `hidden`, `created_by`), so undoing a prompt can't show an agent to guests again. Skills and servers that no longer exist are left out, and the dialog says which. If the agent's own memory would be switched, the dialog asks separately. A version is visible to whom the agent was visible then, by the rule of `persona_of_another()`.
 
@@ -131,11 +139,36 @@ One row per call of `run_memory_agent()`: for the review one per part of a chat,
 | `steps`, `closing` | thinking, tool calls and results in the format of `messages.agent_steps`; the last line |
 | `started_at`, `ended_at` | |
 
+The transcript the model read isn't stored, only which messages it had, so a run holds no copy of a chat beyond what its thinking and closing line quote.
+
 `kb_note_revisions` gets two empty-by-default columns, `memory_run_id` and `message_id`. Then every line leads to the run or the answer that wrote it. They are set in one place, `_add_revision()`, from two new fields of `Writer`.
 
 **Thinking is kept in full.** It was the best lead in the first case and is the only part that can't be recovered. The thin alternative (Q8) would save little: the owner's instance has had 25 consolidations in 25 days and about 190 review runs (Q3 P2, P5).
 
 **Where a line comes from is calculated when it is asked for,** by following the revisions back: each memory tool changes at most one line per revision, so a replaced line leads to its earlier wording. This needs no table and works for the past. On the owner's largest memory it takes about 50 ms to load and 41 to 162 ms to follow (Q9 [V]). For 7 of the 43 lines there is no earlier wording. For those only the night's chats can be named, once runs are recorded.
+
+### What deleting does
+
+The owner wants both as a best effort, not as a guarantee.
+
+**A chat is deleted:** every run that read it loses `steps` and `closing`; the row stays and says why it is empty. This can be traced, since each run lists its chats: `delete_conversation()` empties the runs whose `chats` contain the id, in the same transaction. Side chats that are deleted with a chat go the same way. A run that is still going when a chat it read is deleted looks again before it stores its thinking. A night that read other chats too loses its thinking as well; that is the smaller part: the median night reads one chat, the fullest read five (Q3 P2).
+
+What this doesn't reach, and isn't meant to: the lines in the memory and the notes, which stay on purpose, as today; a later run that quotes such a line; and backups.
+
+**A memory or a note is deleted for good:** a run goes with it only if nothing else that it wrote is left. `delete_note()` looks at the runs its revisions name and deletes those that no revision of another note names. With the memory go also the runs that wrote nothing. A run belongs to exactly one memory (one per knowledge base and night, one per reviewed part of a chat), so it never has to be split between two.
+
+**In practice most runs will stay when only the memory is deleted:** on the owner's instance 22 of 25 nights and 64 of 78 reviews (counted per chat and day) wrote to the memory and to a note as well, mostly the journal or a topic's note. [M] They go once those notes are deleted too. Until then they hold the memory's text of that time in their `prompt`.
+
+### Archiving a chat (package 6)
+
+The owner's idea of 2026-12-31: a chat leaves the sidebar, and everything it left behind stays. **Today the choice is only between keeping a chat in the sidebar and deleting it.** Deleting keeps the memory's lines too, but takes away what they rest on: the page then says "in a deleted chat", and the clinic has nothing to look at. Archiving is the answer to that, and it makes the best effort above enough, since a chat is then only deleted when it really should be gone.
+
+- **What it is:** `conversations.archived_at`, empty for all chats today. **Archive** stands in a conversation's menu above **Delete**, and the question before deleting offers it as well.
+- **What stays:** messages, files, side chats, the story, what the answers were told, the runs that read it, and every line's way back to it. The review still reads what it hasn't read yet.
+- **Where it can be found:** in a list "Archived chats" and by **Search chats**, marked as archived. The agents' search over past chats finds it as before. (Recommended, not decided.)
+- **How it comes back:** **Bring back** in its menu, or a new message in it.
+- **The seam:** the column in `schema.sql` and `tables.py`; `update_conversation()` and its `PATCH` route; `conversation.ts` with its models, so it syncs to every device; `visibleConversations$` in `chat-state.service.ts` for the sidebar; the menu in `conversation.component.html`; `chat_search.py` returns the mark. An older version of the app ignores the field and shows the chat.
+- **To look at before building:** where the list stands (a mockup), menu or swipe on a phone, guests, and whether a conversation file carries the mark (recommended: no).
 
 ### What the user sees (package 4)
 
@@ -155,9 +188,9 @@ Mockups come before any of it.
 | `backend/services/conversation_history.py` | Says how many of the newest messages went along. `fit()` keeps the newest ones without gaps, so a number is enough |
 | `backend/llm/openai_chat.py`, `openai_responses.py`, `anthropic_chat.py` | The settings they send, given back by the function that sends them; the host from the response's headers |
 | `backend/llm/agent_loop.py` | Hands the host on |
-| `backend/database/db.py` | `request` in `ANSWER_VERSION_COLUMNS`, `_version_values()`, `create_agent_message()`, `store_answer_version()`; `promote_side_chat()` also copies the texts; `delete_conversation()` empties the runs that read the chat (decision 1) |
+| `backend/database/db.py` | `request` in `ANSWER_VERSION_COLUMNS`, `_version_values()`, `create_agent_message()`, `store_answer_version()`; `promote_side_chat()` also copies the texts; `delete_conversation()` empties the runs that read the chat |
 | `backend/services/memory_review.py`, `memory_dream.py` | `run_memory_agent()` writes the run and collects its steps |
-| `backend/services/knowledge_base.py`, `backend/llm/tools.py` | `Writer.memory_run_id` and `message_id`, set in `knowledge_base_tools()`, written by `_add_revision()` |
+| `backend/services/knowledge_base.py`, `backend/llm/tools.py` | `Writer.memory_run_id` and `message_id`, set in `knowledge_base_tools()`, written by `_add_revision()`; `delete_note()` deletes the runs that nothing else names |
 | `backend/catalog/service.py`, `services/skills.py`, `services/mcp/store.py` | The user and the reason for the trigger |
 | `schema.sql`, `tables.py`, `db_init.py` | Three tables, one trigger with its function, four columns; `EXPECTED_TABLES` and `drop_order`. New columns of `kb_note_revisions` stand after the block that creates it |
 | `docker/backend.Dockerfile`, `.github/workflows/docker-build.yml` | `APP_VERSION` |
@@ -174,12 +207,13 @@ Each can be released alone. Packages 1 to 3 have no page.
 | # | What | Gate |
 |---|---|---|
 | **1. What each answer was told** | `prompt_texts`, the column `request`, the app's version, the host | In `answer_versions_test.py`: text, tools and settings of the record equal what the fake server received, for a finished, stopped, failed and regenerated answer, and after a switch and a deletion. In `side_chats_test.py`: the same after **Make it a conversation**. An answer whose record can't be written is stored all the same. Guests and a story's builder leave none. No key or address in any record. Measured on the longest chat of the local copy: under 20 ms per answer (a target, not measured yet) |
-| **2. Agents and skills** | `catalog_revisions` and its trigger, who and why | The 15 checks of the trial as a test in `skills_test.py`, and the catalog's import and an MCP server's deletion through the real app. `app_init --prod` twice gives one first revision each |
-| **3. Background runs** | `memory_runs`, the two columns of `kb_note_revisions` | In `knowledge_base_test.py`: a row per part and per night with thinking, tool calls and the chats read; a failure; a restart in between; every revision names its run or its answer; deleting a chat does what decision 1 says |
+| **2. Agents and skills** | `catalog_revisions` and its trigger, who and why | The 16 checks of the trial as a test in `skills_test.py`, and the catalog's import and an MCP server's deletion through the real app. `app_init --prod` twice gives one first revision each |
+| **3. Background runs** | `memory_runs`, the two columns of `kb_note_revisions` | In `knowledge_base_test.py`: a row per part and per night with thinking, tool calls and the chats read; a failure; a restart in between; every revision names its run or its answer; deleting a chat, also while a run reads it, and deleting the memory or a note do what [What deleting does](#what-deleting-does) says |
 | **4. The views** | What it was told; the agents' history with going back; a line's origin and the runs | A clickable mockup for desktop and phone first, seen by the owner. Then live in the browser: for a real answer the text shown equals the stored one; after an earlier message is edited, the view says so; going back never changes who may use an agent (test) |
 | **5. The consolidation names its chats** | Numbers for the chats in its transcript and an argument for the source on its memory tools | First a script on invented nights with 1, 3 and 5 chats and known origins. Built only if at least 9 of 10 lines name the right chat; the number is a proposal |
+| **6. Archiving a chat** | `conversations.archived_at`, the menu, the list, the search's mark. Needs none of the others | A mockup of the list first. Tests: archived on one device, gone from the other's sidebar after its sync; the search and the agents' past chats still find it; a new message brings it back; its lines in the memory still lead to it; **Make it a conversation**, the story and deleting work on an archived chat. Live on desktop and phone width |
 
-Packages 1 to 3 touch files that the work on stories has open at the moment (`messages.py`, `db.py`, `schema.sql`, `tables.py`, `db_init.py`), so they start when that is committed, or as separate hunks.
+Packages 1 to 3 touch `messages.py`, `db.py`, `schema.sql`, `tables.py` and `db_init.py`, where the work on stories has been going on in the same checkout (its last commit there: `8f32504`). Look at `git status` first and commit by hunk.
 
 ## What can go wrong
 
@@ -193,7 +227,7 @@ Packages 1 to 3 touch files that the work on stories has open at the moment (`me
 | A text has a NUL character, which Postgres refuses | The record is left out and logged |
 | A secret ends up in a record | Settings are a list of allowed names. `ModelConfig` also holds the key and headers and is never written as a whole. A prompt with a secret in it is stored, as the agent's prompt itself is |
 | Texts outlive a deleted chat | They belong to the chat and go with it. This is why they aren't shared between chats |
-| Quotes from a deleted chat stay in a run's thinking | Decision 1 |
+| Quotes from a deleted chat stay in a run's thinking | `delete_conversation()` empties it, as far as [What deleting does](#what-deleting-does) goes |
 | The trigger fails and with it saving an agent | It only copies the row. Its function has no condition that can fail on a new column [M] |
 | The nightly job's row can't be written | The run fails and its period stays open, so the next night takes it again |
 | A run stops halfway | `interrupted`, set at the next start |
@@ -221,14 +255,25 @@ Packages 1 to 3 touch files that the work on stories has open at the moment (`me
 | Event sourcing, or the memory in git | A new foundation for the app where three tables are enough (Q7 E19 [P]) |
 | **Doing nothing** | Right if a cause always still stands in the code, as in the first case. But agents' prompts are overwritten and the memory turns over about ten times in eight weeks |
 
+## Decided by the owner
+
+| When | Question | Decision |
+|---|---|---|
+| 2026-12-30 | What comes first? | The monitoring. Diagnosing more habits comes later; the owner knows some, but has to look for the examples first |
+| 2026-12-30 | A history of the agents and of the background jobs' runs? | Yes, both |
+| 2026-12-30 | The background jobs' instructions, fixed in the code today | The surgeon has to be able to change them. How is decision 4 |
+| 2026-12-30 | Agents that share a memory | "Group therapy" is wanted |
+| 2026-12-30 | The line behind "Noted, …" | Replaced, committed on 2026-12-31 (`865050b`) |
+| 2026-12-31 | 1. A chat is deleted: does the thinking of the runs that read it go too? | Yes, as a best effort. [What deleting does](#what-deleting-does) says what is reached and what isn't |
+| 2026-12-31 | 2. A memory is deleted for good: do its runs go too? | Yes, as a best effort. A run that wrote something else as well stays |
+| 2026-12-31 | Keeping a chat's traces without having it in the sidebar | [Archiving a chat](#archiving-a-chat-package-6), the owner's idea |
+
 ## Decisions for the owner
 
-The first two are needed before package 3, the others not before the clinic itself.
+None of these is needed before packages 1, 2, 3 and 6. The numbers go on from the two that are decided.
 
 | # | Decision | Options | Recommendation | Why | What would settle it |
 |---|---|---|---|---|---|
-| 1 | A chat is deleted. What happens to the background runs that read it? | a) thinking, tool calls and closing line are emptied, the row stays; b) nothing | a | The thinking can quote the chat, and nobody would look for it there. The price: a night's run that read other chats too loses its thinking as well. (The texts of the chat's own answers go with it in any case) | Your word |
-| 2 | A memory is deleted for good. What happens to its runs? | a) deleted with it; b) kept | a | They hold the memory's text. Copies inside chats' prompts stay with their chat, and the dialog says so | Your word |
 | 3 | "No side-by-side comparison of agents or models" was your decision on 2026-10-30. Does it also cover tests inside a case? | a) no; b) yes | a | It was about a page for comparing answers. A case has to count variants | Your word |
 | 4 | Instructions of your own for the background jobs | a) added to the built-in ones; b) replacing them | Test first | Added ones keep later improvements, but may lose against the built-in text where they contradict it (Q8) | A trial with five instructions on the test bench |
 | 5 | Applying a treatment | a) a button per proposal; b) directly, with a way back | a | It changes every later chat | Your word, after a mockup |
@@ -244,14 +289,15 @@ This part is the brainstorm in short, with what the research corrected. It isn't
 - **A case** goes from the complaint with examples, collected with **Add to a case** on an answer, over a yes/no question asked of all past answers, the suspects, a test and a diagnosis to a treatment as a diff that the user approves, and check-ups later.
 - **The surgeon** is an agent beside the page, built like a story's builder. Its chats need a marker of their own to stay out of the patient's memory: `conversations.story_of` can't be reused, and an agent picked as builder keeps its memory tools. It sees the thinking, which the agents' own past chat search leaves out. In Anthropic's study reasoning models named a hint they had used in only 25 % and 39 % of cases ([2505.05410](https://arxiv.org/abs/2505.05410)), so thinking is a lead and not proof.
 - **The patient can be asked,** but `ask_after_message()` isn't free of traces: after 30 quiet minutes it can replace the chat's memory snapshot.
-- **The test bench** takes the recorded request of a real answer, changes one thing, and counts how often the habit shows. It can't be "built as Regenerate does", which uses today's agent and can overwrite the snapshot. It starts from the record, proves with the hash that the request is the same word for word, fakes all tools, and runs the unchanged request first. Answers to one message aren't independent of each other, so several different examples count for more than many repeats ([2411.00640](https://arxiv.org/abs/2411.00640)). The words "clear" and "unclear" need a rule that is written down before the test.
-- **When two lines say the same, removing one shows nothing.** A scan by blocks comes first: the app's sections, the agent's prompt, the memory, the notes it read, its earlier answers. A chat's own history is always a suspect, since models carry their style forward ([2602.24287](https://arxiv.org/abs/2602.24287)).
+- **The test bench** takes the recorded request of a real answer, changes one thing, and counts how often the habit shows. It can't be "built as Regenerate does", which uses today's agent and can overwrite the snapshot. It starts from the record, proves with the hash that the request is the same word for word, fakes all tools, and runs the unchanged request first. Answers to one message aren't independent of each other, so several different examples count for more than many repeats ([2411.00640](https://arxiv.org/abs/2411.00640)). The words "clear" and "unclear" need a rule that is written down before the test. In a chat of 60,000 tokens, six variants with 10 answers each send 3.6 million tokens: about 10 € with Kimi K3, or about 2 € if each variant's first answer runs alone and the others read the provider's cache (list prices, calculated).
+- **When two lines say the same, removing one shows nothing,** as the authors of ContextCite warn ([2409.00729](https://arxiv.org/abs/2409.00729)). A scan by blocks comes first: the app's sections, the agent's prompt, the memory, the notes it read, its earlier answers. Then the guilty block is halved until the line is found. A chat's own history is always a suspect, since models carry their style forward ([2602.24287](https://arxiv.org/abs/2602.24287)).
 - **A diagnosis that sounds right says little.** In ReplayRCA the models whose diagnoses agreed most with the consensus were often not the ones whose fixes worked, so a fix is run against a placebo ([2610.41025](https://arxiv.org/abs/2610.41025)).
 - **Places to treat:** a memory line or a note, the agent's prompt (admins), the instructions of the background jobs, and the app's own prompt, where the clinic can only report. A model's effort is a setting of the catalog and applies to everybody.
-- **Aftercare:** what was derived from a removed line lives on in other notes, summaries and running chats ([2609.04875](https://arxiv.org/abs/2609.04875)). The surgeon lists it.
+- **Aftercare:** what was derived from a removed line lives on in other notes, summaries and running chats ([2609.04875](https://arxiv.org/abs/2609.04875), [2608.10502](https://arxiv.org/abs/2608.10502)). The surgeon lists it.
 - **The background jobs** get instructions per memory, since a deleted bad line can come back the next night.
 - **Group therapy:** a change to a shared memory names every agent it reaches and is tested with each. A habit that all agents have points to the app or the shared memory, one that follows the model to the model, and one that a single agent has to its prompt or its own notes.
 - **The weekly check-up** (`docs/memory_checkup.md`) becomes the routine visit and is built on this.
+- **Vital signs** over time in the patient's file: the memory's size against its limit, lines changed per night, the share of lines without a known origin, the length of answers, and how often each known habit shows up.
 - **More ideas:** solved cases as a test set before a new prompt or model goes live; keeping good habits on purpose; a second opinion from another model that doesn't see the first diagnosis; a twin of the patient to chat with before a treatment; each morning what the consolidation changed, with undo; finding lines that change no answer, since the shared memory is at 94 % of its limit.
 
 **What others do:** no tool was found that covers the way from a habit over its cause in a memory or prompt to a tested change. SillyTavern shows the prompt behind a reply, as long as it is still stored in that browser. Langfuse and LangSmith open a recorded call to edit and run it again, for developers. Letta shows an agent's context and memory. Of six memory systems whose code was read in a study, none that merges entries records which ones it merged ([2612.15556](https://arxiv.org/abs/2612.15556)).
@@ -285,10 +331,10 @@ The version before is `38e8355`.
 
 ## Where the reports disagreed
 
-- **Trigger or helper function for the agents' history?** Q2 recommended the helper with a check, Q8 the trigger. Tried in a database with the real functions, the trigger passed all 15 checks and needs no writer to change.
+- **Trigger or helper function for the agents' history?** Q2 recommended the helper with a check, Q8 the trigger. Tried in a database with the real functions, the trigger passed every check and needs no writer to change.
 - **Texts shared by hash or per chat?** Q1 and Q5 followed the draft and added a cleanup, Q8 wanted them to go with the chat. Measured, the difference is 1.8 MB in 60 days, so per chat.
 - **A table or a column for the record?** Q1 kept the table, Q8 a column. The code moves the columns in `ANSWER_VERSION_COLUMNS` by itself, so the column.
-- **Runs in full or thin?** Q3 full, Q8 a thin row. Full, because the thinking can't be recovered; decision 1 answers Q8's concern about deleted chats.
+- **Runs in full or thin?** Q3 full, Q8 a thin row. Full, because the thinking can't be recovered; emptying it when a chat is deleted answers Q8's concern.
 - **A page first, or recording first?** Q8 wanted no page in the first package. The records come first, and the view directly after.
 - **How many lines lead to a chat?** Q3 and Q8 count 33 of the 43 lines from the consolidation. Q9 counts all 61 lines and all authors: 53 (87 %) lead to a chat. Both hold.
 - **Refer to the memory's revision, or keep its text?** Q9 suggested the revision's id, which is smaller. The text stands in the prompt anyway, and a deleted note would leave a gap.
@@ -327,12 +373,12 @@ Reports in [research/agent_clinic/](research/agent_clinic/), all of 2026-12-30:
 
 Outside sources the design leans on: Google's [Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml) (rules 29 and 31), MediaWiki's [page history](https://www.mediawiki.org/wiki/Help:History), OpenTelemetry's [GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), the logging of the tool [`llm`](https://llm.datasette.io/en/stable/logging.html) (each text once under its hash), [jsdiff](https://github.com/kpdecker/jsdiff). The papers under [Later](#later-the-clinic-itself) are recent preprints, read in part through summaries.
 
-Read again or tried for this note, at `38e8355`: `stream_generate`, `_answer_parts()`, `prompts.py`, the three adapters, `store_answer_version()`, `promote_side_chat()`, `delete_conversation()`, `init_tables()`, `run_memory_agent()`, `knowledge_base.py`; the trigger in a disposable database; the sizes per chat on a local copy of the owner's instance, read only; Cortecs' response headers with two tiny calls.
+Read again or tried for this note, at `38e8355`: `stream_generate`, `_answer_parts()`, `prompts.py`, the three adapters, `store_answer_version()`, `promote_side_chat()`, `delete_conversation()`, `init_tables()`, `run_memory_agent()`, `knowledge_base.py`; the trigger in a disposable database (again on 2026-12-31, with the script now in the repository); the sizes per chat on a local copy of the owner's instance, read only; Cortecs' response headers with two tiny calls.
 
 **Refinement record (2026-12-30).**
 
 - **Tier:** M, because it adds tables and touches the answer path, the background jobs and three places of the app's pages.
 - **Agents:** 9 in one wave: 3 seams, 1 trail, 2 reference, 1 framing, 1 adversary, 1 live probe.
 - **Tokens:** 2,633,555 by the agents. **Wall-clock:** about 23:17 to 23:45.
-- **Corrections:** 15. **Decisions:** 8. **Side-findings:** 14.
+- **Corrections:** 15. **Decisions:** 8, two of them answered on 2026-12-31. **Side-findings:** 14.
 - **Checklist:** passed after the first synthesis, without a second round.
