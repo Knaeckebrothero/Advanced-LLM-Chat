@@ -29,6 +29,10 @@ COPY backend/ ./backend/
 COPY catalog/ ./catalog/
 COPY start_backend.py .
 
+# Fails the build on code this image's Python can't read: a newer Python takes more, such as the
+# same quotes inside an f-string (0.1.319 was published like that and didn't start)
+RUN python -m compileall -q backend start_backend.py
+
 # The backend runs as the user "app", not as root. Its ids are fixed (the Helm chart runs the
 # container with them), and it owns only its home (caches of local Whisper and of MCP stdio
 # tools) and the directories for certificates and file storage; the code stays root's.
