@@ -24,6 +24,8 @@ NOTE_START = "<story-update>"
 NOTE_END = "</story-update>"
 # Of more scenes with the same change than this, it is only told how many
 NAMED = 8
+# With more other lines than this a scene was written anew, and they aren't named
+LINES_NAMED = 6
 
 
 # =========================================================================
@@ -41,6 +43,9 @@ def _known(story: dict) -> dict:
             str(scene["id"]): {
                 "title": scene["title"],
                 "script": scene["scriptVersion"],
+                "lines": [
+                    states.text_version(marks.said(line)) for line in scene["lines"]
+                ],
                 "takes": [line["made"] for line in scene["lines"]],
             }
             for scene in story["scenes"]
@@ -181,7 +186,15 @@ def _happened(known: Optional[dict], story: dict) -> list[str]:
         if before is None:
             new.append(named[scene_id])
         elif before["script"] != scene["script"]:
-            other.append(named[scene_id])
+            # Before there was this the lines weren't kept
+            lines = [
+                str(number)
+                for number, line in enumerate(scene["lines"], 1)
+                if "lines" in before and line not in before["lines"]
+            ]
+            few = 0 < len(lines) <= LINES_NAMED
+            where = f"; line {', '.join(lines)})" if few else ")"
+            other.append(named[scene_id][:-1] + where)
         else:
             lines = [
                 str(number)

@@ -566,6 +566,19 @@ class StopAnswerRequest(BaseModel):
     runId: Optional[str] = None
 
 
+class MessageWaitsRequest(BaseModel):
+    """
+    The user has sent a message that waits in the browser until the running answer ends
+    (POST /api/message/waits), or took it back.
+
+    :ivar conversationId: The conversation.
+    :ivar waits: Whether one waits.
+    """
+
+    conversationId: str
+    waits: bool = True
+
+
 class StopAnswerResponse(BaseModel):
     """Whether an answer was stopped (False: it had ended, or another one runs)."""
 

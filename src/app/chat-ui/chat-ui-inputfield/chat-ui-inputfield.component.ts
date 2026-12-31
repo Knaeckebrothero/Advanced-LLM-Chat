@@ -139,6 +139,8 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
   @Output() cameraRequested = new EventEmitter<void>();
   @Output() locationRequested = new EventEmitter<void>();
   @Output() stopRequested = new EventEmitter<void>();
+  /** While the chat is busy: a message waits in the field until it no longer is, or waits no more. */
+  @Output() waits = new EventEmitter<boolean>();
   @Output() generateRequested = new EventEmitter<void>();
   /** "Files of this chat" in the attach menu: offered for a conversation the server has. */
   @Input() canShowChatFiles = false;
@@ -182,7 +184,15 @@ export class ChatUiInputfieldComponent implements AfterViewInit, OnInit, OnDestr
    * Sent while a file was still uploading, or while the chat was busy: the message stays in the
    * field and goes out as soon as it can.
    */
-  sendQueued = false;
+  get sendQueued(): boolean {
+    return this.queued;
+  }
+  set sendQueued(queued: boolean) {
+    const changed = queued !== this.queued;
+    this.queued = queued;
+    if (changed && this.isBusy) this.waits.emit(queued);
+  }
+  private queued = false;
 
   /**
    * The chat takes no message now, as an answer is being written. One that is sent meanwhile waits

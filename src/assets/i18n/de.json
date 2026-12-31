@@ -1420,6 +1420,10 @@
         "cast": "Stimmen ansehen",
         "listen": "Anhören",
         "result": "Ergebnis: {{title}}"
+      },
+      "progress": {
+        "written": "Szenen geschrieben: {{done}} von {{of}}",
+        "voiced": "Stimmen erstellt: {{done}} von {{of}}"
       }
     }
   }

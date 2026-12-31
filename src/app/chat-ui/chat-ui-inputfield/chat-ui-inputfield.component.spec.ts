@@ -119,6 +119,19 @@ describe('ChatUiInputfieldComponent', () => {
       expect(component.messageText).toBe('And the ending? Per');
     });
 
+    it('says that a message waits, and that it no longer does', () => {
+      const waits: boolean[] = [];
+      component.waits.subscribe(waiting => waits.push(waiting));
+      type('And the ending? Per');
+      expect(waits).toEqual([false]);
+      component.sendMessage();
+      component.sendMessage();
+      expect(waits).toEqual([false, true]);
+      component.busy = false;  // The answer ended: nobody has to know any more
+      component.sendQueued = false;
+      expect(waits).toEqual([false, true]);
+    });
+
     it('still waits if the chat is busy again at once', async () => {
       component.busy = false;
       component.busy = true;

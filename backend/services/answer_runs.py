@@ -58,6 +58,9 @@ class AnswerRun:
         ] = []  # {"id", "event", "data"}, the id is the place in the list + 1
         self.task: Optional[asyncio.Task] = None
         self.finished_at: Optional[float] = None  # time.monotonic() when the task ended
+        # The user has written a message that waits in the browser for this answer's end: a tool
+        # that waits for something else can end its wait (a story's builder)
+        self.message_waits = False
         self._changed = asyncio.Event()
 
     @property

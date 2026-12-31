@@ -187,6 +187,8 @@ class ToolRegistry:
         # An unexpected failure of a tool is reported without its text (set for guests: the text
         # of e.g. a connection error can name internal addresses, and the chat shows it as a step)
         self.hide_errors = False
+        # How many model calls an answer with these tools may take, if that is more than AGENT_MAX_STEPS
+        self.max_steps = 0
         for tool in tools:
             self.add(tool)
 

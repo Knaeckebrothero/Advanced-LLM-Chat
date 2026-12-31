@@ -9,6 +9,10 @@ live probe, 2026-12-30). They hear words, a wrong voice and plain moods well. So
 - It gets the lines without their tags, and names the mood itself. The code compares that with the
   tags: a listener that knows what is wanted hears it.
 - It never gives points and is never asked what could be better, since it always finds something.
+- It is told what everybody's voice is like, as the voice service describes it. Without that it missed
+  another voice in 10 of 12 tries, on a man's line with only one other line of his to compare with.
+  With it, in 2 of 12, both times another man of the same accent, and it found nothing wrong in 24
+  clean pieces (2026-12-31).
 - Of two takes it has to choose the same one in both orders, and clearly.
 - It hears a minute at a time, named by lines. Its own idea of when something was is seconds off.
 """
@@ -59,13 +63,13 @@ SYSTEM = """You listen to pieces of an audio play and say what you hear. Judge o
 CHECK = """This recording should have these lines, one after the other:
 
 {lines}
-{beside}
+{beside}{voices}
 Compare it with them line by line. Then answer with one row for each of the lines {asked}, and with nothing else:
 
 line | words | voice | mood | sound
 
 - words: ok if all of them are spoken as they are written. Otherwise what is different, with the words, such as: missing / "Rio" instead of "Leo" / the last two words are missing / it also says "pause". Laughs, sighs, breaths and hesitation are acting and no difference.
-- voice: ok if the line has the voice this speaker has in the other lines, otherwise whose voice it is.
+- voice: ok if it is the voice this speaker has in the other lines{described}, otherwise whose voice it is, or what it is like.
 - mood: how it is spoken, one to three of these, with commas: {moods}.
 - sound: ok, or what is wrong with the recording: a word that is cut off, a long gap, a jump in loudness, noise.
 
@@ -177,6 +181,19 @@ def _numbered(lines: list[dict], shown: list[int]) -> str:
         f"{n + 1}. {lines[n]['speaker']}: {without_tags(lines[n]['text'])}"
         for n in shown
     )
+
+
+def _described(lines: list[dict], shown: list[int], voice_of: dict[int, str]) -> str:
+    """What the voices of these lines are like."""
+    known = {
+        lines[n]["speaker"]: voice_of[n]
+        for n in shown
+        if n < len(lines) and voice_of.get(n)
+    }
+    if not known:
+        return ""
+    said = "; ".join(f"{name} ({about})" for name, about in known.items())
+    return f"\nThe voices, as they are described: {said}.\n"
 
 
 def _moods(lines: list[dict], asked: list[int]) -> list[str]:
@@ -353,14 +370,18 @@ async def check(
         if any(n in wanted and n not in known for n in piece.lines)
     ]
     sounds = await _sounds(conversation_id, scene, pieces)
+    voice_of = await voices.described(conversation_id, scene) if pieces else {}
 
     async def once(piece: Piece, sound: bytes) -> dict[int, dict]:
         shown = [n for unit in piece.around for n in unit.lines]
+        described = _described(lines, shown, voice_of)
         answer = await _hear(
             config,
             CHECK.format(
                 lines=_numbered(lines, shown),
                 beside=_beside(piece),
+                voices=described,
+                described=" and is described with" if described else "",
                 asked=_range(piece.lines),
                 moods=", ".join(_moods(lines, piece.lines)),
             ),

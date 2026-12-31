@@ -1,6 +1,6 @@
 # The story's agent: from start to finish
 
-**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). Of the [work packages](#work-packages), 1 to 6 are built, 7 isn't.** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
+**Status: designed and researched on 2026-12-30. The owner decided the open questions the same evening ([Decided by the owner](#decided-by-the-owner)). All seven [work packages](#work-packages) are built; what is open is the owner's ear, for package 3 (a joint) and 7 (ten blind pairs).** What is said here about "today" was so before package 1. What exists is in [stories.md](stories.md), "The builder". The research behind it is in [research/story_agent/](research/story_agent/); "Q7 E26" means row E26 of the report on question 7 (list under [Sources](#sources)). [V] was read in the code, [T] is proven by a test, [M] was measured for this note, [P] comes from a primary source, [I] is a conclusion that nobody ran.
 
 ## Goal
 
@@ -159,7 +159,7 @@ The design was:
 ### Knowing what is good
 
 - **In the builder's prompt,** for every agent: the order of work, when to ask and when to go on, one change per try, when to stop, and to say honestly what was heard, measured or guessed. After it the two checklists of Q12 in short form (script and take).
-- **In the writers' prompt** (`backend/services/story/prompts.py`) what it lacks today: a hook in the first lines, one job per scene, new voices named, three or four voices at once at most, sentences for one breath, room around the strongest line.
+- **In the writers' prompt** (`backend/services/story/prompts.py`) what it lacks today: a hook in the first lines, one job per scene, new voices named, three or four voices at once at most, sentences for one breath, room around the strongest line. **Tried on 2026-12-31:** only the named voices stayed, the rest made the scripts no better or worse ([stories.md](stories.md), "How it is made").
 - **The order of work:** what the play is about → the cut → voices → the text → one scene for a trial, the hardest → all voices → listen once as a listener, once for faults → polish. The agent proposes at each step and decides nothing that changes the play's direction.
 - **Not as a skill.** Published tests found skills not loaded in about half of the cases, the builder without an agent can't load any, and the project's rule is that what must always hold goes into the prompt ([skills.md](skills.md)).
 
@@ -224,9 +224,9 @@ Each is of use on its own and can be released alone.
 | **4. It listens** (built 2026-12-30) | The switch per model, `story_listen` | A check `audio` in the smoke test. Planted faults found in 3 of 3 tries and nothing on the clean scene in 3 of 3, with recorded audio. A model without the switch: no request with audio at all |
 | **5. The page and the agent** (built 2026-12-30; gate passed, [stories.md](stories.md), "What the builder is told") | Marks, the note with the message, the line's menu also on the phone, links | A clickable mockup of the phone first, seen by the owner. "This one is too loud" while listening changes the right line in 3 of 3, and "go through my marks" only the marked ones |
 | **6. Voices per story** (built 2026-12-31; gate passed, [stories.md](stories.md), "The cast") | `stories.speech`, `story_cast`, the page's cast | `test_cast`: only parts with that voice become missing; the price is shown before |
-| **7. From start to finish** | What is good in both prompts, the order of work, progress, long answers | The twelve tasks of Q14: nothing that must not happen in any of the 36 runs, the right end state in 2 of 3 per task. The owner prefers the new way in 7 of 8 blind pairs, or in 12 of 16 after a second round |
+| **7. From start to finish** (built 2026-12-31; the tasks passed, 36 of 36 right and nothing that must not happen; the blind pairs are with the owner) | What is good in both prompts, the order of work, progress, long answers | The twelve tasks of Q14: nothing that must not happen in any of the 36 runs, the right end state in 2 of 3 per task. The owner prefers the new way in 7 of 8 blind pairs, or in 12 of 16 after a second round |
 
-Before package 7, ten requests to a roleplay agent as the builder: does it stay out of its role? If not, the builder answers itself and gets the agent's knowledge base and memory without its prompt.
+Before package 7, ten requests to a roleplay agent as the builder: does it stay out of its role? If not, the builder answers itself and gets the agent's knowledge base and memory without its prompt. **Tried on 2026-12-31:** it didn't stay out, in 15 of 20 answers. The agent's prompt is now background and not the builder's own, and none of 50 answers was in its role.
 
 Packages 4 and 5 don't need each other. Package 4 needs nothing from 2 and 3 either and changes nothing in a story, but the owner wants all of it, in this order ([decision 1](#decided-by-the-owner)).
 

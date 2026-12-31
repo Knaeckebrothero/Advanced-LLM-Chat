@@ -1117,7 +1117,8 @@ async def test_builder():
         results, _ = await ask("Wrong", calls("story_change", {"scenes": bad}))
         assert "have to be paragraphs of the chat" in results[-1], results
 
-        # An agent picked for it keeps its prompt, tools and memory, and gets the builder's
+        # An agent picked for it brings its tools and memory. Its prompt is only background, so that it
+        # doesn't play its role here, and it saves nothing on its own
         from backend.catalog import service
         from backend.models.catalog import PersonaCreate
 
@@ -1139,7 +1140,12 @@ async def test_builder():
         assert "Title: Night" in results[-1], results
         request = base.model.requests[0]
         prompt = request["messages"][0]["content"]
-        assert prompt.startswith("You are the archivist"), prompt[:200]
+        assert prompt.startswith("You are the builder of a story"), prompt[:200]
+        assert (
+            "<agent>\nYou are the archivist of the lighthouse.\n</agent>" in prompt
+            and f"you are not {agent.name}" in prompt
+        ), prompt
+        assert "only when the user asks" in prompt or "if the user asks" in prompt
         assert "In this chat you are the builder of a story" in prompt, prompt
         assert "[2.2] *Later" in prompt and "{{" not in prompt, prompt[-300:]
         assert prompt.index("## ") < prompt.index("# The story"), prompt
@@ -1241,6 +1247,154 @@ def same(story: dict, other: dict) -> bool:
     """Two states of a story are the same one for the user."""
     left_out = ("version", "changes")
     return all(story[key] == other[key] for key in story if key not in left_out)
+
+
+async def test_long_work():
+    """While the builder waits: how far it is, the user's next message, and the end of its patience."""
+    from backend.services import answer_runs
+    from backend.services.tools import story_tools
+
+    def steps(stream: str) -> list[dict]:
+        """The steps that say how far the work is."""
+        events = [
+            json.loads(line[6:])
+            for line in stream.splitlines()
+            if line.startswith("data: {")
+        ]
+        return [e for e in events if (e.get("metadata") or {}).get("progress")]
+
+    async with Browser(ADMIN) as browser, may_spend(100_000):
+        conversation, _, story = await browser.written()
+        first = story["scenes"][0]
+        builder = (await browser.story(conversation, "POST", "/builder"))[
+            "conversationId"
+        ]
+        ask = asker(browser, builder)
+
+        # One step that replaces itself says how far it is
+        both = {"scenes": [1, 2], "instruction": "Shorter"}
+        results, stream = await ask(
+            "Write both", calls("story_write", both), *told(ONE, TWO)
+        )
+        shown = steps(stream)
+        assert len({step["id"] for step in shown}) == 1, shown
+        assert shown[0]["title"] == "Scenes written: 0 of 2", shown
+        assert shown[-1]["metadata"]["progress"] == {
+            "what": "Scenes written",
+            "done": 2,
+            "of": 2,
+        } and shown[-1]["duration"], shown
+        assert "goes on without you" not in results[-1], results
+
+        async def while_it_waits(then) -> tuple[list[str], str]:
+            """The voices are asked for, and this happens before one is made."""
+            base.speech.hold.clear()
+            answer = asyncio.create_task(
+                ask("Speak it", calls("story_voice", {"scenes": [1, 2]}))
+            )
+            for _ in range(300):
+                if base.speech.requests:
+                    break
+                await asyncio.sleep(0.02)
+            assert base.speech.requests and not answer.done()
+            await then()
+            try:
+                return await asyncio.wait_for(answer, 5)
+            finally:
+                base.speech.hold.set()
+
+        async def writes(waits: bool = True, who: Browser = browser) -> int:
+            response = await who.call(
+                "POST",
+                "/api/message/waits",
+                json={"conversationId": builder, "waits": waits},
+            )
+            return response.status_code
+
+        # The user writes something: the wait ends, the voices are made all the same
+        async def twice() -> None:
+            async with Browser("other@example.com") as other:
+                assert await writes(who=other) == 403
+            assert await writes(False) == 204
+            await asyncio.sleep(0.1)
+            assert answer_runs.running(builder), "nothing waits, but it went on"
+            assert await writes() == 204
+
+        results, _ = await while_it_waits(twice)
+        assert "The user has just written something new" in results[-1], results
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["voiced"] * 2, story
+        # What was still made when the answer ended is its change as well
+        assert await writes() == 204  # Nothing is written now: nothing happens
+
+        # Nothing new is begun then
+        def meanwhile(turn):
+            def said_so(body):
+                answer_runs.running(builder).message_waits = True
+                return turn(body)
+
+            return said_so
+
+        before = await browser.story(conversation)
+        for turn in (
+            calls("story_write", {"scenes": [1], "instruction": "Shorter"}),
+            calls("story_voice", {"again": [{"scene": 1, "line": 1, "whole": True}]}),
+        ):
+            results, _ = await ask("Do it", meanwhile(turn))
+            assert "Not done: the user has just written" in results[-1], results
+        assert await browser.story(conversation) == before
+        assert not base.speech.requests
+
+        # It doesn't wait for ever
+        for scene in story["scenes"]:
+            await browser.change(conversation, scene, script=lines(3, scene["title"]))
+        patience, story_tools.WAIT_SECONDS = story_tools.WAIT_SECONDS, 0.2
+        try:
+
+            async def nothing() -> None:
+                pass
+
+            results, stream = await while_it_waits(nothing)
+        finally:
+            story_tools.WAIT_SECONDS = patience
+        assert "the user sees on the page how far it is" in results[-1], results
+        assert steps(stream)[-1]["title"] == "Voices made: 0 of 2", steps(stream)
+        story = await browser.settled(conversation)
+        assert statuses(story) == ["voiced"] * 2, story
+
+        # What the user writes on the page meanwhile is theirs, and it is told so
+        theirs = ONE.replace(ONE.splitlines()[0], "Narrator: Nobody else wrote this.")
+
+        def edited(turn):
+            def by_hand(body):
+                base.db.update_story_scene(
+                    conversation,
+                    first["id"],
+                    script=theirs,
+                    change=base.db.next_story_change(),
+                )
+                return turn(body)
+
+            return by_hand
+
+        write = calls("story_write", {"scenes": [1], "instruction": "Shorter"})
+        results, _ = await ask("Shorten it", calls("story_read", {}), edited(write))
+        assert "while you were at it" in results[-1], results
+        assert "1| Narrator: Nobody else wrote this." in results[-1], results
+        assert "Nothing was written." in results[-1], results
+        story = await browser.story(conversation)
+        assert story["scenes"][0]["script"] == theirs, story
+        # Said once, then it is up to the builder
+        await browser.change(conversation, story["scenes"][0], script=ONE)
+        results, _ = await ask(
+            "Shorten it", calls("story_read", {}), edited(write), write, ONE
+        )
+        assert "Nothing was written." in results[-2], results
+        assert "while you were at it" not in results[-1], results
+
+        # A play takes more steps than other answers
+        results, stream = await ask("Look", *[calls("story_read", {})] * 20)
+        assert len(results) >= 20 and len(base.model.requests) == 21, len(results)
 
 
 async def test_versions():
@@ -2445,7 +2599,7 @@ async def test_what_it_is_told():
         note = await told("And now?")
         assert note.split("\n")[1:-1] == [
             "Since your last answer this became another one, by the user or the app, not by you:",
-            "- Another text: scene 1 (On the Stairs)",
+            "- Another text: scene 1 (On the Stairs; line 2)",
             "- Another take plays now: line 1, 2, 3 of scene 2 (The Lamp)",
             "- Another text: the notes",
             '- Another title: "Dark"',
@@ -2499,7 +2653,7 @@ async def test_what_it_is_told():
         await browser.change(conversation, second, script=TWO + "\nMara: Dark.")
         done.set()
         await answering
-        assert "- Another text: scene 2 (The Lamp)" in await told("And?")
+        assert "- Another text: scene 2 (The Lamp; line " in await told("And?")
         assert await told("Good") == ""
 
         # Another chat has no such notes, and no place
@@ -3101,6 +3255,7 @@ TESTS = [
     test_new_messages,
     test_builder,
     test_stop_in_the_chat,
+    test_long_work,
     test_versions,
     test_versions_and_the_task,
     test_conflicts,

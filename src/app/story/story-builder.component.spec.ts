@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { BehaviorSubject, of } from 'rxjs';
 import { IStory, IStoryChange } from '../data/models/story.model';
 import { Message } from '../data/objects/message';
+import { BuilderChat } from './builder-chat';
 import { StoryBuilderComponent } from './story-builder.component';
 
 /** What an answer of the builder changed: where it is shown, and the way back. */
@@ -147,6 +148,19 @@ describe('StoryBuilderComponent', () => {
     expect(page.writes).not.toHaveBeenCalled();
     builder.onFocus({ target: document.createElement('textarea') } as any);
     expect(page.writes).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the builder that a message waits, and that it is taken back', async () => {
+    const waits = jasmine.createSpy('messageWaits').and.resolveTo(undefined);
+    const chat = new BuilderChat('b1', { streamingService: { messageWaits: waits } } as any);
+    chat.messageWaits(true);
+    expect(waits).toHaveBeenCalledOnceWith('b1', true);
+    // It is sent after the answer all the same
+    waits.and.rejectWith(new Error('offline'));
+    const warn = spyOn(console, 'warn');
+    chat.messageWaits(false);
+    await new Promise(done => setTimeout(done));
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('follows a link of an answer, or says that the place is gone', () => {

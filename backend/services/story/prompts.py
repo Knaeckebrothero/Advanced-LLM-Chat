@@ -95,6 +95,7 @@ The notes for all writers:
 {rules}
 {edges}
 - Leave out what isn't part of the story, such as wishes to the storyteller.
+- Nobody speaks before the listener knows who it is: a new voice is named right before it, or by whoever talks to it.
 - Begin a character's line with a tag that says how it is said, such as [teasing] or [nervous, too fast], and put a new one where the tone changes. A sound the scene names (a laugh, a sigh) becomes a tag. Tags are in English and only about the voice, never something silent like [grinning]. The Narrator reads without tags, except where the mood turns.
 - How loud somebody speaks has to fit the place: in a street, a shop or a café they talk normally. The voice actors take [low], [quietly], [softly] and [close to his ear] as a whisper, so write those only where somebody really whispers. Else say it by the mood: [teasing], [amused], [warmly].
 {cast}

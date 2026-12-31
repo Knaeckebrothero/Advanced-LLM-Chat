@@ -22,6 +22,7 @@ from backend.models.message import (
     RateMessageRequest,
     RegenerateMessageRequest,
     StreamGenerateRequest,
+    MessageWaitsRequest,
     StopAnswerRequest,
     StopAnswerResponse,
     AlternativeSwitchRequest,
@@ -116,7 +117,9 @@ from backend.models.attachments import AttachmentType
 from backend.services.speech import runs as speech_runs
 from backend.services.story import told as story_told
 from backend.services.story import versions as story_versions
-from backend.services.tools.story_tools import builder_prompt, story_tools
+from backend.services.story.builder import Agent, BUILDER_IDENTITY, builder_prompt
+from backend.services.tools.story_tools import MAX_STEPS as STORY_MAX_STEPS
+from backend.services.tools.story_tools import story_tools
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/message", tags=["Message"])
@@ -430,8 +433,11 @@ async def _answer_parts(
     )
     if story_of and config.supports_tools:
         tools = tools or ToolRegistry([])
-        for tool in story_tools(story_of, current_user, answer_id, config):
+        for tool in story_tools(
+            story_of, current_user, answer_id, config, conversation_id
+        ):
             tools.add(tool)
+        tools.max_steps = STORY_MAX_STEPS
     toolset = McpToolset()
     if mcp:
         tools, toolset = await _mcp_tools(
@@ -445,15 +451,17 @@ async def _answer_parts(
     base_prompt = _own_system_prompt(conversation, hide)
     own_prompt = base_prompt is not None
     memory = None
+    agent_prompt = persona_prompt_for_conversation(current_user, conversation)
     if base_prompt is None:
         base_prompt, memory = _memory_prompt(
             with_mcp_servers(
                 with_skills(
                     build_system_prompt(
-                        persona_prompt_for_conversation(current_user, conversation),
+                        # As a story's builder it doesn't play its role, and saves only what the user asks for
+                        BUILDER_IDENTITY if story_of else agent_prompt,
                         tools,
                         hide_definition,
-                        persona_auto_memory(current_user, conversation),
+                        not story_of and persona_auto_memory(current_user, conversation),
                         vision=config.supports_vision,
                     ),
                     skills,
@@ -467,7 +475,10 @@ async def _answer_parts(
             hide,
         )
     if story_of:
-        as_builder = _builder_prompt(current_user, story_of, config, agent=True)
+        name = (db.get_persona_by_id(conversation["persona_id"]) or {}).get("name")
+        # With a system prompt of the chat's own, that takes the agent's place
+        agent = Agent(name or "Agent", "" if own_prompt else agent_prompt or "")
+        as_builder = _builder_prompt(current_user, story_of, config, agent)
         base_prompt = f"{base_prompt}\n\n{as_builder}"
     return AnswerParts(
         tools,
@@ -499,10 +510,14 @@ def _builder_parts(
     memory. An agent the user picks for it is built as in any chat, with these added (_answer_parts()).
     """
     story_of = conversation["story_of"]
+    tools = None
+    if config.supports_tools:
+        tools = ToolRegistry(
+            story_tools(story_of, current_user, answer_id, config, conversation["id"])
+        )
+        tools.max_steps = STORY_MAX_STEPS
     return AnswerParts(
-        ToolRegistry(story_tools(story_of, current_user, answer_id, config))
-        if config.supports_tools
-        else None,
+        tools,
         ConversationHistoryBuilder(db),
         _builder_prompt(current_user, story_of, config),
         False,
@@ -512,7 +527,10 @@ def _builder_parts(
 
 
 def _builder_prompt(
-    current_user: dict, story_of: str, config: ModelConfig, agent: bool = False
+    current_user: dict,
+    story_of: str,
+    config: ModelConfig,
+    agent: Optional[Agent] = None,
 ) -> str:
     """What a builder is told, for this model: it can listen, or which of the user's models could."""
     return builder_prompt(
@@ -2333,6 +2351,36 @@ async def stop_answer(
         f"Stop answer - User: {current_user['user_id']}, Conversation: {request_body.conversationId}"
     )
     return StopAnswerResponse(stopped=await answer_runs.stop(run))
+
+
+@router.post(
+    "/waits",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "Access denied",
+        }
+    },
+)
+async def message_waits(
+    request_body: MessageWaitsRequest, current_user: dict = Depends(get_current_user)
+) -> None:
+    """
+    Tell the answer that is being written that the user's next message waits for its end. A story's
+    builder then ends its wait for scenes or voices, which go on being made (docs/stories.md). It
+    changes nothing for other answers, or if none is written.
+    """
+    if not verify_conversation_ownership(
+        request_body.conversationId, current_user["user_id"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this conversation",
+        )
+    run = answer_runs.running(request_body.conversationId)
+    if run is not None and run.user_id == current_user["user_id"]:
+        run.message_waits = request_body.waits
 
 
 @router.post(
