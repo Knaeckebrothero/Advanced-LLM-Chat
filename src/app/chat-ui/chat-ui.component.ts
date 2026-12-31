@@ -539,6 +539,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   // answer exists; the answer grows into it. An answer longer than the view grows out of it at
   // the bottom, and the button to the newest message appears.
   //
+  // A message whose version is switched (docs/answer_versions.md) keeps its place in the view, by
+  // the same means: only what comes after it changes, and a reserve gives the thread the height.
+  //
   // The view only follows the thread's end for a reader who is there: a conversation that opens,
   // or a reader who went to the end themself (the button, or scrolling down to it).
   //
@@ -564,8 +567,12 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   private currentMessages: Message[] = [];
 
   // The turn at the top of the view: the user's newest message ('question'), or the answer that
-  // continues an answer ('answer'). It keeps its reserve until the next turn
-  private turn: 'question' | 'answer' | null = null;
+  // continues an answer ('answer'). It keeps its reserve until the next turn. Or a message whose
+  // version was switched, which stays where it is in the view ('held')
+  private turn: 'question' | 'answer' | 'held' | null = null;
+  // The held message, and where its top edge (for a message that begins above the view its bottom
+  // edge, where the arrows are) stands below the top of the view
+  private held: { id: number; edge: 'top' | 'bottom'; offset: number } | null = null;
   // Where the view's top edge stood for it when its message was last in the thread
   private keptTurnTop: number | null = null;
   // The user asked for an answer; its turn is not in the thread yet
@@ -714,6 +721,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
    * that continues an answer (the one being written, later the newest one).
    */
   private turnElement(): HTMLElement | null {
+    if (this.turn === 'held') {
+      return (this.held && this.messageElement(this.held.id)) ?? null;
+    }
     const elements = this.messageElementsInThread();
     if (this.turn === 'question') {
       return elements.filter(element => element.dataset['role'] === 'user').pop() ?? null;
@@ -746,6 +756,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   private turnTop(scroller: HTMLElement, element: HTMLElement): number {
     const box = (element.querySelector('.message-row') ?? element).getBoundingClientRect();
     const top = box.top - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop;
+    if (this.turn === 'held' && this.held) {
+      return Math.max(0, Math.round(top + (this.held.edge === 'bottom' ? box.height : 0) - this.held.offset));
+    }
     if (this.turn === 'question' && box.height > scroller.clientHeight * this.TALL_QUESTION_SHARE) {
       // A long message of the user: its last lines stay in view, the answer gets the room
       return Math.max(0, Math.round(top + box.height - this.TALL_QUESTION_VISIBLE));
@@ -825,6 +838,30 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       scroller.scrollTop = top;
       this.lastScrollTop = scroller.scrollTop;
     }
+  }
+
+  /**
+   * Change the version of a message that is shown (docs/answer_versions.md): the message stays where
+   * it is in the view, and only what comes after it changes.
+   */
+  private async holding(message: Message, change: () => Promise<void>): Promise<void> {
+    const scroller = this.messageContainer?.nativeElement;
+    const row = this.messageElement(message.id)?.querySelector('.message-row');
+    if (scroller && row) {
+      const view = scroller.getBoundingClientRect().top + scroller.clientTop;
+      const box = row.getBoundingClientRect();
+      const edge = box.top >= view ? 'top' as const : 'bottom' as const;
+      this.forgetFound();
+      this.held = { id: message.id, edge, offset: (edge === 'top' ? box.top : box.bottom) - view };
+      this.turn = 'held';
+      this.stick = false;
+      this.smoothTarget = null;
+      this.settlingUntil = 0;
+      this.standing = true;
+      this.updateAnchoring();
+      this.updateReserve(scroller);
+    }
+    await change();
   }
 
   /** Move the view to where the turn stands at its top, unless it is there or on its way. */
@@ -1154,16 +1191,16 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     this.chatState.deleteMessage(messageId);
   }
 
-  // Show another version of an answer, or delete the one shown (docs/answer_versions.md)
+  // Show another version of a message, or delete the one shown (docs/answer_versions.md)
   switchAlternative(message: Message, position: number): Promise<void> {
-    return this.chatState.switchAlternative(message, position);
+    return this.holding(message, () => this.chatState.switchAlternative(message, position));
   }
 
   deleteAlternative(message: Message): Promise<void> {
-    return this.chatState.deleteAlternative(message);
+    return this.holding(message, () => this.chatState.deleteAlternative(message));
   }
 
-  // Method to change a message's text
+  // Method to change a message's text: a new version of it
   patchMessage(messageId: number, content: string): Promise<void> {
     return this.chatState.patchMessage(messageId, content);
   }
@@ -1180,9 +1217,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     return this.chatState.insertMessage(next, position, roleName, content);
   }
 
-  // How many messages come after this one (an edit in guided mode deletes them)
+  // How many messages the server has after this one (they stay with its version, docs/answer_versions.md)
   countMessagesAfter(message: Message): number {
-    return this.currentMessages.filter(m => Message.compare(m, message) > 0).length;
+    return this.currentMessages.filter(m => !m.isLocal && Message.compare(m, message) > 0).length;
   }
 
   get isStreaming(): boolean {

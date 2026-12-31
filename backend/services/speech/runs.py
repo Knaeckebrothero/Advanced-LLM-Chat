@@ -423,26 +423,19 @@ def _delete_files(conversation_id: str, gone: Callable[[int], bool]) -> None:
                 log.error(f"Could not delete the speech {path.name}: {e}")
 
 
-def forget(
-    conversation_id: str, message_id: Optional[int] = None, following: bool = False
-) -> None:
+def forget(conversation_id: str, *message_ids: int) -> None:
     """
-    Stop and delete the speech of a message whose text changed or that is gone, with `following`
-    also of all later ones; without a message, of the whole conversation. Never awaits, so it also
-    works while a stopped answer is stored.
+    Stop and delete the speech of messages whose text changed or that are gone; without any, of the
+    whole conversation. Never awaits, so it also works while a stopped answer is stored.
     """
 
     def gone(number: int) -> bool:
-        return (
-            message_id is None
-            or number == message_id
-            or (following and number > message_id)
-        )
+        return not message_ids or number in message_ids
 
     for run in list(_runs.values()):
         if run.conversation_id == conversation_id and gone(run.message_id):
             del _runs[run.message_id]
             if run.task is not None:
                 run.task.cancel()
-    db.delete_message_speech(conversation_id, message_id, following)
+    db.delete_message_speech(conversation_id, message_ids)
     _delete_files(conversation_id, gone)

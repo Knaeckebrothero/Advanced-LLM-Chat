@@ -346,7 +346,9 @@ def save_tool_file(
     with _naming:
         taken = {
             (row.get("name") or "").lower()
-            for row in db.get_conversation_files(conversation_id, user_id)
+            for row in db.get_conversation_files(
+                conversation_id, user_id, hidden_too=True
+            )
         }
         name = _unique_name(stem, extension_for(mime_type), taken, numbered)
         row = store(

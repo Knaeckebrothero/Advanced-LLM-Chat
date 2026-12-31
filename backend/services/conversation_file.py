@@ -14,6 +14,7 @@ from backend.database import db
 from backend.models.conversation_file import (
     CONVERSATION_FILE_TYPE,
     CONVERSATION_FILE_VERSION,
+    MAX_IMPORTED_MESSAGES,
     ConversationFile,
 )
 from backend.models.message import AgentStep
@@ -65,7 +66,7 @@ def _file_id(attachment: dict):
 
 
 def _export_content(entry: dict, row: dict) -> dict:
-    """Add the content of a message, or of a version of an answer, to its entry in the file."""
+    """Add the content of a message, or of a version of one, to its entry in the file."""
     msg_type = row.get("type") or "text"
     if msg_type == "text":
         entry["content"], attachments = _split_text(row["content"])
@@ -88,17 +89,8 @@ def _export_content(entry: dict, row: dict) -> dict:
     return entry
 
 
-def export_conversation(
-    conversation: dict, messages: list[dict], alternatives: dict | None = None
-) -> dict:
-    """
-    A conversation and its messages as a conversation file.
-
-    :param conversation: The conversations row.
-    :param messages: All messages rows of the conversation.
-    :param alternatives: The other versions of its answers (db.get_conversation_alternatives()).
-    :return: The conversation file (JSON-serializable).
-    """
+def _export_messages(messages: list[dict], alternatives: dict, parked: dict) -> list:
+    """The entries of these messages, with their other versions and what follows those."""
     exported = []
     for msg in sorted(messages, key=lambda m: m["id"]):
         # The id is the server's clock in milliseconds; rows where it isn't only have the time in seconds
@@ -111,24 +103,64 @@ def export_conversation(
             },
             msg,
         )
-        versions = (alternatives or {}).get(msg["id"])
+        versions = alternatives.get(msg["id"])
         if versions:
             entry["alternatives"] = [
-                _export_content(
-                    {
-                        "type": version.get("type") or "agent",
-                        "time": _iso(
-                            datetime.fromtimestamp(version["time"], tz=timezone.utc)
-                        ),
-                    },
-                    version,
+                _with_branch(
+                    _export_content(
+                        {
+                            "type": version.get("type") or "agent",
+                            "time": _iso(
+                                datetime.fromtimestamp(version["time"], tz=timezone.utc)
+                            ),
+                        },
+                        version,
+                    ),
+                    version.get("branch"),
                 )
                 for version in versions
             ]
             entry["alternativePosition"] = (
                 msg.get("alternative_position") or len(versions) + 1
             )
+            _with_branch(entry, msg.get("alternative_branch"))
+            branches = [
+                {
+                    "branch": branch,
+                    "messages": _export_messages(following, alternatives, parked),
+                }
+                for branch in sorted({version.get("branch") or 0 for version in versions})
+                if (following := parked.get((msg["id"], branch)))
+            ]
+            if branches:
+                entry["branches"] = branches
         exported.append(entry)
+    return exported
+
+
+def _with_branch(entry: dict, branch: int | None) -> dict:
+    """The entry of a version that isn't of the first branch says so."""
+    if branch:
+        entry["branch"] = branch
+    return entry
+
+
+def export_conversation(
+    conversation: dict,
+    messages: list[dict],
+    alternatives: dict | None = None,
+    parked: dict | None = None,
+) -> dict:
+    """
+    A conversation and its messages as a conversation file.
+
+    :param conversation: The conversations row.
+    :param messages: All messages rows of the conversation.
+    :param alternatives: The other versions of its messages (db.get_conversation_alternatives()).
+    :param parked: The messages that follow versions that aren't shown (db.get_parked_messages()).
+    :return: The conversation file (JSON-serializable).
+    """
+    exported = _export_messages(messages, alternatives or {}, parked or {})
 
     return {
         "type": CONVERSATION_FILE_TYPE,
@@ -156,33 +188,114 @@ def _agent_columns(msg) -> dict:
     }
 
 
-def _alternatives(msg, index: int) -> dict:
-    """The other versions of an answer from the file, with their positions around the one shown."""
-    if msg.roleName.lower() in ("user", "system"):
-        raise ConversationFileError(
-            f"Message {index + 1} has other versions, but only answers can have them"
-        )
+def _with_attachments(text: str, attachments: list | None, owned: set) -> str:
+    """A text message's content as it is stored, with those of its attachments the user owns."""
+    kept = [att for att in attachments or [] if _file_id(att) in owned]
+    return json.dumps({"content": text, "attachments": kept}) if kept else text
+
+
+def _alternatives(msg, role_name: str, owned: set, place: str) -> dict:
+    """The other versions of a message from the file, with their positions around the one shown."""
     count = len(msg.alternatives) + 1
     shown = msg.alternativePosition or count
     if shown > count:
-        raise ConversationFileError(
-            f"Message {index + 1} is version {shown} of only {count}"
-        )
+        raise ConversationFileError(f"{place} is version {shown} of only {count}")
     versions = []
     for position, version in zip(
         [p for p in range(1, count + 1) if p != shown], msg.alternatives
     ):
+        # Only an answer has steps and a status
+        version_type = version.type
+        if version_type == "agent" and role_name != "Assistant":
+            version_type = "text"
         versions.append(
             {
                 "position": position,
-                "type": version.type,
+                "type": version_type,
                 "time": round(_utc(version.time).timestamp()),
-                "content": version.content,
+                "content": _with_attachments(
+                    version.content, version.attachments, owned
+                )
+                if version_type == "text"
+                else version.content,
                 "rating": version.rating,
-                **(_agent_columns(version) if version.type == "agent" else {}),
+                "branch": version.branch,
+                **(_agent_columns(version) if version_type == "agent" else {}),
             }
         )
-    return {"alternatives": versions, "alternative_position": shown}
+    return {
+        "alternatives": versions,
+        "alternative_position": shown,
+        "alternative_branch": msg.branch,
+    }
+
+
+def _all_messages(messages: list):
+    """The messages of a file with the ones that follow versions that aren't shown."""
+    for msg in messages:
+        yield msg
+        for branch in msg.branches or []:
+            yield from _all_messages(branch.messages)
+
+
+def _message_rows(messages: list, owned: set, before: str = "") -> list[dict]:
+    """
+    The rows of a file's messages for db.import_conversation().
+
+    :param before: Where these messages are, for errors: '' for the ones that are shown.
+    """
+    rows = []
+    for index, msg in enumerate(messages):
+        place = f"{before}Message {index + 1}"
+        role_name = ROLE_NAMES.get(msg.roleName.lower())
+        if role_name is None:
+            raise ConversationFileError(
+                f"{place} has the unknown role {msg.roleName!r} "
+                f"(expected user, Assistant or system)"
+            )
+        row = {
+            "id": round(_utc(msg.time).timestamp() * 1000),
+            "roleName": role_name,
+            "type": msg.type,
+            "content": msg.content,
+            "rating": msg.rating,
+        }
+        if msg.type == "text":
+            row["content"] = _with_attachments(msg.content, msg.attachments, owned)
+        elif msg.type == "agent":
+            row.update(_agent_columns(msg))
+        if msg.alternatives:
+            row.update(_alternatives(msg, role_name, owned, place))
+        row["branches"] = _branches(msg, row, owned, place)
+        rows.append(row)
+    return rows
+
+
+def _branches(msg, row: dict, owned: set, place: str) -> dict:
+    """
+    The messages after the versions of the branches that aren't shown: {branch: rows}. The branches
+    are numbered anew in the row and its versions, from 0; if all versions are of one, they have none.
+    """
+    versions = row.get("alternatives") or []
+    numbers = sorted({msg.branch, *(version["branch"] for version in versions)})
+    new_numbers = {number: index for index, number in enumerate(numbers)}
+    for version in versions:
+        version["branch"] = new_numbers[version["branch"]] or None
+    if versions:
+        row["alternative_branch"] = new_numbers[msg.branch] or None
+
+    result = {}
+    for branch in msg.branches or []:
+        number = new_numbers.get(branch.branch)
+        if number is None or branch.branch == msg.branch or number in result:
+            raise ConversationFileError(
+                f"{place} has messages for branch {branch.branch}, which must be the branch of "
+                f"versions that aren't shown, and only once"
+            )
+        result[number] = _message_rows(
+            branch.messages, owned, f"{place}, branch {branch.branch}: "
+        )
+    return result
 
 
 def import_conversation(file: ConversationFile, user_id: int) -> dict:
@@ -196,43 +309,24 @@ def import_conversation(file: ConversationFile, user_id: int) -> dict:
     :param file: The validated conversation file.
     :param user_id: The importing user.
     :return: The created conversations row.
-    :raises ConversationFileError: If a message has an unknown role.
+    :raises ConversationFileError: If a message has an unknown role, versions that don't fit
+        together, or if there are too many messages.
     """
+    everything = list(_all_messages(file.messages))
+    if len(everything) > MAX_IMPORTED_MESSAGES:
+        raise ConversationFileError(
+            f"The file has {len(everything)} messages, at most {MAX_IMPORTED_MESSAGES} can be imported"
+        )
     referenced = {
-        _file_id(att) for msg in file.messages for att in msg.attachments or []
+        _file_id(att)
+        for msg in everything
+        for version in (msg, *(msg.alternatives or []))
+        for att in version.attachments or []
     }
     owned = db.get_owned_file_ids(
         user_id, {file_id for file_id in referenced if isinstance(file_id, str)}
     )
-
-    rows = []
-    for index, msg in enumerate(file.messages):
-        role_name = ROLE_NAMES.get(msg.roleName.lower())
-        if role_name is None:
-            raise ConversationFileError(
-                f"Message {index + 1} has the unknown role {msg.roleName!r} "
-                f"(expected user, Assistant or system)"
-            )
-        row = {
-            "id": round(_utc(msg.time).timestamp() * 1000),
-            "roleName": role_name,
-            "type": msg.type,
-            "content": msg.content,
-            "rating": msg.rating,
-        }
-        if msg.type == "text":
-            attachments = [
-                att for att in msg.attachments or [] if _file_id(att) in owned
-            ]
-            if attachments:
-                row["content"] = json.dumps(
-                    {"content": msg.content, "attachments": attachments}
-                )
-        elif msg.type == "agent":
-            row.update(_agent_columns(msg))
-        if msg.alternatives:
-            row.update(_alternatives(msg, index))
-        rows.append(row)
+    rows = _message_rows(file.messages, owned)
 
     now = datetime.now(timezone.utc)
     first = file.messages[0].time if file.messages else now

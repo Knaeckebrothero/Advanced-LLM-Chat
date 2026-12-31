@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
+import { filter } from 'rxjs/operators';
 import { ConversationRepository, mergeServerMessage, removedOnServer } from './conversation.repository';
 import { MessageRepository } from './message.repository';
 import { DBService } from '../data/db.service';
@@ -23,6 +24,8 @@ describe('ConversationRepository - sync of messages', () => {
   /** Runs while the request for the messages is on its way. */
   let duringRequest: () => Promise<void>;
   let messageRequests: Array<{ count: number; beforeId?: number }>;
+  /** Whether the server names the message before a page (`previous`); an older one doesn't. */
+  let namesPrevious: boolean;
 
   // Ids are the server's clock in milliseconds: a message, and its answer 121 ms later, in the
   // same second
@@ -48,6 +51,7 @@ describe('ConversationRepository - sync of messages', () => {
     server = [];
     duringRequest = async () => {};
     messageRequests = [];
+    namesPrevious = false;
 
     const api = {
       getConversations: async () => [Conversation.fromApiResponse({
@@ -57,11 +61,13 @@ describe('ConversationRepository - sync of messages', () => {
       // As the server does: the newest by id, oldest first, or the page before a message
       getConversationMessages: async (_id: string, count: number, beforeId?: number) => {
         messageRequests.push({ count, beforeId });
-        const response = server
-          .filter(m => beforeId === undefined || m.id < beforeId)
-          .sort((a, b) => a.id - b.id)
-          .slice(-count)
-          .map(m => Message.fromApiResponse(JSON.parse(JSON.stringify(m))));
+        const all = server.filter(m => beforeId === undefined || m.id < beforeId).sort((a, b) => a.id - b.id);
+        const page = JSON.parse(JSON.stringify(all.slice(-count)));
+        if (namesPrevious && page.length) {
+          const previous = all[all.length - page.length - 1];
+          page[0].previous = previous ? { id: previous.id, version: previous.version } : null;
+        }
+        const response = page.map((m: any) => Message.fromApiResponse(m));
         await duringRequest();
         return response;
       }
@@ -306,6 +312,121 @@ describe('ConversationRepository - sync of messages', () => {
 
     expect((await firstValueFrom(shown)).map(m => m.id).sort()).toEqual([USER, ANSWER]);
     expect(await localIds()).toEqual([USER, ANSWER]);
+  });
+
+  // ===== Versions with messages of their own (docs/answer_versions.md) =====
+
+  /** Messages a second apart. */
+  const row = (from: number, count: number, name: string) =>
+    Array.from({ length: count }, (_, i) => text(from + i * 1000, `${name} ${i}`));
+  /** The message whose version is switched, and the versions as the server gives them. */
+  const forked = (id: number, position: number, version: number, tails: (number | null)[]) =>
+    text(id, `Version ${position}`, {
+      version, alternativePosition: position, alternativeCount: tails.length, alternativeTails: tails
+    });
+
+  it('shows the messages of the version that was switched to, in place of the others', async () => {
+    namesPrevious = true;
+    const before = row(USER, 3, 'Before');
+    const fork = USER + 10000;
+    server = [...before, forked(fork, 1, 2, [null, 2]), ...row(fork + 1000, 5, 'First')];
+    await repository.syncConversation(conversationId);
+    const notSent = Message.createText(
+      { id: Message.localId(), conversationId, roleName: 'user', time: new Date() }, 'Not sent');
+    await dbService.saveMessage(notSent);
+    // An older version of the app stopped an answer: the server doesn't have it, it belongs to version 1
+    const stopped = Message.createAgent(conversationId, [], 'Hi th', 'complete');
+    stopped.id = fork + 5500;
+    await dbService.saveMessage(stopped);
+    const shown = messageRepository.getByConversationId(conversationId);
+    await firstValueFrom(shown.pipe(filter(list => list.length > 0)));
+    const untouched = (await firstValueFrom(shown)).find(m => m.id === before[0].id);
+
+    server = [...before, forked(fork, 2, 3, [6, null]), ...row(fork + 60000, 2, 'Second')];
+    await repository.refreshMessages(conversationId);
+
+    expect(await localIds()).toEqual([...server.map(m => m.id), notSent.id]);
+    const messages = [...await firstValueFrom(shown)].sort(Message.compare);
+    expect(messages.map(m => m.id)).toEqual([...server.map(m => m.id), notSent.id]);
+    expect(messages[3].getDisplayContent()).toBe('Version 2');
+    expect(messages[3].alternatives).toEqual({ position: 2, count: 2, tails: [6, null] });
+    // A message that is as it was is not drawn again
+    expect(messages[0]).toBe(untouched!);
+
+    // A sync afterwards finds nothing to do
+    expect(await repository.syncConversation(conversationId)).toBe(false);
+  });
+
+  it('joins the messages of a long version to the older ones, without a gap', async () => {
+    namesPrevious = true;
+    const before = row(USER, 30, 'Before');
+    const fork = USER + 100000;
+    server = [...before, forked(fork, 1, 2, [null, 90]), ...row(fork + 1000, 5, 'First')];
+    await repository.syncConversation(conversationId);
+    await repository.loadOlderMessages(conversationId, (await localIds())[0], 20);
+    expect(await localIds()).toEqual(server.map(m => m.id));
+    messageRequests = [];
+
+    server = [...before, forked(fork, 2, 3, [5, null]), ...row(fork + 200000, 90, 'Second')];
+    await repository.syncConversation(conversationId);
+
+    expect(await localIds()).toEqual(server.map(m => m.id));
+    // The newest 20, and pages of 50 until the message before the page is one this browser has
+    expect(messageRequests.map(request => request.count)).toEqual([20, 50, 50]);
+  });
+
+  it('gets the switched message too when the newest messages begin right after it', async () => {
+    namesPrevious = true;
+    const fork = USER + 100000;
+    server = [...row(USER, 3, 'Before'), forked(fork, 1, 2, [null, 20]), ...row(fork + 1000, 4, 'First')];
+    await repository.syncConversation(conversationId);
+    server = [...row(USER, 3, 'Before'), forked(fork, 2, 3, [4, null]), ...row(fork + 200000, 20, 'Second')];
+    await repository.refreshMessages(conversationId);
+    expect(await localIds()).toEqual(server.map(m => m.id));
+    expect((await localMessages())[3].version).toBe(3);
+  });
+
+  it('lets go of the older messages when a version is too long to join them', async () => {
+    namesPrevious = true;
+    const fork = USER + 100000;
+    server = [...row(USER, 10, 'Before'), forked(fork, 1, 2, [null, 700]), ...row(fork + 1000, 5, 'First')];
+    await repository.syncConversation(conversationId);
+    server = [...row(USER, 10, 'Before'), forked(fork, 2, 3, [5, null]), ...row(fork + 200000, 700, 'Second')];
+    await repository.refreshMessages(conversationId);
+    // The newest ones without a gap; the others are loaded when they are scrolled to
+    expect(await localIds()).toEqual(server.slice(-520).map(m => m.id));
+  });
+
+  it('asks for no older messages when this browser has none', async () => {
+    namesPrevious = true;
+    server = row(USER, 60, 'Message');
+    await repository.syncConversation(conversationId);
+    expect(await localIds()).toEqual(server.slice(-20).map(m => m.id));
+    expect(messageRequests.length).toBe(1);
+  });
+
+  it('asks again when a message changed here while the server was asked', async () => {
+    namesPrevious = true;
+    const fork = USER + 10000;
+    server = [forked(fork, 1, 2, [null, 1]), ...row(fork + 1000, 2, 'First')];
+    await repository.syncConversation(conversationId);
+    server = [forked(fork, 2, 3, [2, null]), ...row(fork + 60000, 1, 'Second')];
+
+    let requests = 0;
+    duringRequest = async () => {
+      if (++requests === 1) await messageRepository.changing(conversationId, async () => undefined);
+    };
+    await repository.refreshMessages(conversationId);
+    expect(requests).toBe(2);
+    expect(await localIds()).toEqual(server.map(m => m.id));
+  });
+
+  it('says when the server can not be asked for the messages of another version', async () => {
+    server = [text(USER, 'Hello')];
+    await repository.syncConversation(conversationId);
+    duringRequest = async () => { throw new Error('offline'); };
+    await expectAsync(repository.refreshMessages(conversationId)).toBeRejected();
+    expect(await localIds()).toEqual([USER]);
   });
 });
 

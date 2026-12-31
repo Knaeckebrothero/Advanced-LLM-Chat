@@ -11,24 +11,27 @@ from backend.models.message import AgentStep, MessageUsage
 CONVERSATION_FILE_TYPE = "advanced-llm-chat-conversation"
 CONVERSATION_FILE_VERSION = 1
 MAX_IMPORTED_MESSAGES = 10000
-MAX_IMPORTED_VERSIONS = 1000  # Other versions of one answer
+MAX_IMPORTED_VERSIONS = 1000  # Other versions of one message
 
 
 class ConversationFileVersion(BaseModel):
     """
-    Another version of an answer (docs/answer_versions.md): what the answer was before it was
-    regenerated, or after. The fields are those of an answer.
+    Another version of a message (docs/answer_versions.md): what it was before it was regenerated or
+    edited, or after. The fields are those of a message; branch says whose messages follow it (see
+    ConversationFileMessage).
     """
 
-    type: Literal["text", "agent"] = "agent"
+    type: Literal["text", "voice", "agent"] = "agent"
     time: datetime
     content: str = ""
+    attachments: Optional[List[dict]] = None
     rating: Optional[int] = Field(None, ge=0, le=1)
     steps: Optional[List[AgentStep]] = None
     status: Optional[Literal["thinking", "responding", "complete", "error"]] = None
     error: Optional[str] = None
     modelName: Optional[str] = None
     usage: Optional[MessageUsage] = None
+    branch: int = Field(0, ge=0)
 
 
 class ConversationFileMessage(BaseModel):
@@ -47,9 +50,12 @@ class ConversationFileMessage(BaseModel):
     :ivar error: The error of an agent message that failed.
     :ivar modelName: The model that wrote an agent message.
     :ivar usage: Tokens and cost of an agent message.
-    :ivar alternatives: The other versions of an answer, in their order (the one shown not among them).
+    :ivar alternatives: The other versions of the message, in their order (the one shown not among them).
     :ivar alternativePosition: The place of the version shown among all of them (1 for the first);
         without it, the version shown is the last.
+    :ivar branch: The branch of the version shown: the messages after this one in the list follow the
+        versions of this branch.
+    :ivar branches: The messages that follow the versions of the other branches.
     """
 
     roleName: str
@@ -67,6 +73,17 @@ class ConversationFileMessage(BaseModel):
         None, max_length=MAX_IMPORTED_VERSIONS
     )
     alternativePosition: Optional[int] = Field(None, ge=1)
+    branch: int = Field(0, ge=0)
+    branches: Optional[List["ConversationFileBranch"]] = Field(
+        None, max_length=MAX_IMPORTED_VERSIONS
+    )
+
+
+class ConversationFileBranch(BaseModel):
+    """The messages that follow the versions of one branch, which aren't shown now, oldest first."""
+
+    branch: int = Field(ge=0)
+    messages: List[ConversationFileMessage] = Field(max_length=MAX_IMPORTED_MESSAGES)
 
 
 class ConversationFileHeader(BaseModel):

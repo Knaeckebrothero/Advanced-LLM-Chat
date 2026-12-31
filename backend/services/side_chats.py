@@ -27,9 +27,7 @@ def promote(conversation_id: str, user_id: int) -> Optional[dict]:
     fork = db.get_fork(conversation_id)
     file_ids: dict[str, str] = {}
     if fork:
-        for row in db.get_files_until(
-            fork["parent_id"], user_id, fork["fork_message_id"]
-        ):
+        for row in db.get_files_of_fork(fork, user_id):
             copy_id = file_store.copy_stored_file(row["file_id"])
             if copy_id:
                 file_ids[row["file_id"]] = copy_id

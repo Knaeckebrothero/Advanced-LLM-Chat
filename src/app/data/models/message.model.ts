@@ -39,16 +39,23 @@ export interface IMessageMetadata {
   lastModified?: number;
   rating?: number | null;
   syncStatus?: SyncStatus;
-  // An answer with other versions (docs/answer_versions.md); null or missing for one without
-  alternatives?: IAnswerAlternatives | null;
+  // A message with other versions (docs/answer_versions.md); null or missing for one without
+  alternatives?: IMessageAlternatives | null;
+  // Only on the first message of a page the server sent: the message before it, null for none. Not stored
+  previous?: { id: number; version: number } | null;
   // In the chat with a story's builder: what the message points at in the story
   story?: IMessageStory | null;
 }
 
-/** Which version of an answer is shown (1 for the first) and how many there are. */
-export interface IAnswerAlternatives {
+/** Which version of a message is shown (1 for the first) and how many there are. */
+export interface IMessageAlternatives {
   position: number;
   count: number;
+  /**
+   * Only if a version has messages of its own after it: for each version how many, null for one
+   * that shares the messages with the version shown.
+   */
+  tails?: (number | null)[];
 }
 
 // ============================================================================

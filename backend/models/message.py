@@ -336,8 +336,14 @@ class MessagePatch(BaseModel):
     :ivar version: The version number of the update used for optimistic
         locking. Ensures that concurrent updates do not overwrite changes.
     :type version: int
-    :ivar deleteFollowing: Also delete every later message of the conversation,
-        so the edited message can be answered again.
+    :ivar newVersion: Keep the text it had as another version of the message
+        (docs/answer_versions.md).
+    :type newVersion: bool
+    :ivar fork: A new version that is answered again: the later messages stay with the
+        version they followed, and nothing follows the new one yet.
+    :type fork: bool
+    :ivar deleteFollowing: Only from older versions of the app: delete every later message
+        of the conversation, so the edited message can be answered again.
     :type deleteFollowing: bool
     """
 
@@ -345,6 +351,8 @@ class MessagePatch(BaseModel):
     conversationId: str  # Now using UUID
     content: str
     version: int  # Required for optimistic locking
+    newVersion: bool = False
+    fork: bool = False
     deleteFollowing: bool = False
 
 
@@ -433,10 +441,15 @@ class MessageResponse(BaseModel):
     modelId: Optional[int] = None
     modelName: Optional[str] = None
     usage: Optional[MessageUsage] = None
-    # An answer with other versions (docs/answer_versions.md): the place of the one shown, and how many
-    # there are with it; None for one without
+    # A message with other versions (docs/answer_versions.md): the place of the one shown, and how many
+    # there are with it; None for one without. alternativeTails, if a version has messages of its own
+    # after it: for each version how many, None for one that shares those of the version shown
     alternativePosition: Optional[int] = None
     alternativeCount: Optional[int] = None
+    alternativeTails: Optional[List[Optional[int]]] = None
+    # Only on the first message of a page (GET /api/conversation/{id}/messages): the message before it
+    # ({"id", "version"}), so that a browser sees whether its copy goes on there. None: it is the first
+    previous: Optional[dict] = None
     # In the chat with a story's builder (docs/stories.md, "Marks and places"): {"place": ...}, what a
     # message of the user is about, or {"links": [...]}, where those of an answer lead
     story: Optional[dict] = None
@@ -487,10 +500,10 @@ class RateMessageRequest(BaseModel):
 
 class AlternativeSwitchRequest(BaseModel):
     """
-    Show another version of an answer (docs/answer_versions.md).
+    Show another version of a message (docs/answer_versions.md).
 
     :ivar conversationId: The conversation.
-    :ivar messageId: The answer.
+    :ivar messageId: The message.
     :ivar position: The version to show, 1 for the first.
     """
 
@@ -501,15 +514,30 @@ class AlternativeSwitchRequest(BaseModel):
 
 class AlternativeDeleteRequest(BaseModel):
     """
-    Delete the version of an answer that is shown; another one is shown in its place
+    Delete the version of a message that is shown; another one is shown in its place
     (docs/answer_versions.md).
 
     :ivar conversationId: The conversation.
-    :ivar messageId: The answer.
+    :ivar messageId: The message.
     """
 
     conversationId: str
     messageId: int
+
+
+class MessageShowRequest(BaseModel):
+    """
+    Show a message that isn't shown, as it follows another version of a message before it
+    (docs/answer_versions.md); a search found it.
+
+    :ivar conversationId: The conversation.
+    :ivar messageId: The message to show.
+    :ivar position: Also show this version of it.
+    """
+
+    conversationId: str
+    messageId: int
+    position: Optional[int] = Field(None, ge=1)
 
 
 class RegenerateMessageRequest(BaseModel):
@@ -551,6 +579,8 @@ class StreamGenerateRequest(BaseModel):
     # Optional: write a new version of this answer (Regenerate, docs/answer_versions.md): the history
     # ends before it, and the earlier version is kept
     regenerateId: Optional[int] = None
+    # With regenerateId: the messages after the answer stay with the earlier version (guided editing)
+    fork: bool = False
 
 
 class StopAnswerRequest(BaseModel):

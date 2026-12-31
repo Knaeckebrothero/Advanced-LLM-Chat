@@ -741,7 +741,7 @@ class FakeFiles:
     def get_file(self, file_id):
         return dict(self.rows[file_id]) if file_id in self.rows else None
 
-    def get_conversation_files(self, conversation_id, user_id):
+    def get_conversation_files(self, conversation_id, user_id, hidden_too=False):
         return [
             dict(row)
             for row in self.rows.values()

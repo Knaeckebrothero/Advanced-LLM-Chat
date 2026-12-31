@@ -74,6 +74,12 @@ export class ConversationFilesService {
     return this.loading.has(conversationId);
   }
 
+  /** Other messages of the conversation are shown now, with other files (docs/answer_versions.md). */
+  reload(conversationId: string): void {
+    this.asked.delete(conversationId);
+    if (this.lists.has(conversationId)) void this.load(conversationId);
+  }
+
   /** A conversation the server has: a new one has no ID yet. */
   private stored(conversationId: string): boolean {
     return !!conversationId && conversationId !== '0';

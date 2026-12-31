@@ -1537,7 +1537,7 @@ async def test_files():
     assert file_utils.get_file_path(notes["file_id"]) is not None
     assert (await files.call("list_files", {})).startswith("4 files")
     db.create_message(4000, one, "user", "Paint", 4)
-    updated = db.update_message(
+    updated, _ = db.update_message(
         4000, one, "Paint again", version=1, delete_following=True
     )
     assert (
@@ -2017,7 +2017,7 @@ async def test_tool_records():
 
     # Editing the answer's text keeps the call and its result; the new text is its only text
     version = db.get_message_by_id(first, conversation_id)["version"]
-    edited = db.update_message(
+    edited, _ = db.update_message(
         first,
         conversation_id,
         "A red fox.",

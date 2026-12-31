@@ -24,6 +24,7 @@ from backend.models.conversation_file import ConversationFile
 from backend.models.message import ConversationSummary, MessageResponse
 from backend.services import answer_runs, chat_search, conversation_file, side_chats
 from backend.services.hidden_content import family_mode
+from backend.services.message_versions import NO_VERSIONS, versions_for_client
 from backend.services.speech import runs as speech_runs
 from backend.services.story import runs as story_runs
 from backend.catalog.service import (
@@ -167,11 +168,17 @@ async def get_conversations(
 
 
 class ChatSearchHit(BaseModel):
-    """A message that matches a search."""
+    """
+    A message that matches a search. If it isn't shown now (docs/answer_versions.md), version is the
+    one it is in or behind, and position the version of the message itself to show for it, if that is
+    another one (POST /api/message/alternatives/show).
+    """
 
     messageId: int
     role: str
     snippet: str
+    version: Optional[int] = None
+    position: Optional[int] = None
 
 
 class ChatSearchConversation(BaseModel):
@@ -525,26 +532,16 @@ async def export_conversation(
 
     messages = db.get_messages_by_conversation(conversation_id, limit=None)
     alternatives = db.get_conversation_alternatives(conversation_id)
+    parked = db.get_parked_messages(conversation_id)
     fork = db.get_fork(conversation_id)
     if fork:
         # A side chat: with its conversation's messages up to the one it was forked from (docs/side_chats.md)
-        until = fork["fork_message_id"]
-        messages = [
-            m
-            for m in db.get_messages_by_conversation(fork["parent_id"], limit=None)
-            if m["id"] <= until
-        ] + messages
-        alternatives = {
-            **{
-                message_id: versions
-                for message_id, versions in db.get_conversation_alternatives(
-                    fork["parent_id"]
-                ).items()
-                if message_id <= until
-            },
-            **alternatives,
-        }
-    content = conversation_file.export_conversation(conv, messages, alternatives)
+        before = db.get_fork_with_versions(fork)
+        messages = [message for message, _ in before] + messages
+        alternatives.update({message["id"]: others for message, others in before})
+    content = conversation_file.export_conversation(
+        conv, messages, alternatives, parked
+    )
     crud_logger.info(
         f"Conversation {conversation_id} exported by user {user_id} ({len(messages)} messages)"
     )
@@ -840,21 +837,15 @@ def format_messages_for_client(messages_data: List[dict]) -> None:
     """
     Turn stored message rows into what the frontend expects, in place: an agent message's
     columns become steps, finalResponse, status, error and its model, a text message
-    stored as JSON becomes its text and its attachments. An answer with other versions gets
+    stored as JSON becomes its text and its attachments. A message with other versions gets
     the place of the one shown and their number (docs/answer_versions.md). In the chat with a
     story's builder they get what they point at in the story.
     """
-    with_versions = [
-        msg["id"] for msg in messages_data if msg.get("alternative_position")
-    ]
-    counts = db.get_alternative_counts(with_versions) if with_versions else {}
+    versions = versions_for_client(messages_data)
     places = db.get_story_places([msg["id"] for msg in messages_data])
     for msg in messages_data:
         msg["story"] = places.get(msg["id"])
-        position = msg.pop("alternative_position", None)
-        others = counts.get(msg["id"], 0)
-        msg["alternativePosition"] = position if others else None
-        msg["alternativeCount"] = others + 1 if others else None
+        msg.update(versions.get(msg["id"], NO_VERSIONS))
         if msg.get("type") == "agent":
             # Steps come directly as array from JSONB, the response text is in 'content'
             msg["steps"] = msg.get("agent_steps", [])
@@ -917,7 +908,8 @@ async def get_newest_messages(
     :param limit: How many messages at most.
     :param before_id: Only the messages before this one.
     :param current_user: The authenticated user.
-    :return: The messages, oldest first, an empty list if there are none.
+    :return: The messages, oldest first, an empty list if there are none. The first one names the
+        message before it (previous), so that a browser sees whether its copy goes on there.
     :raises HTTPException: 403 without access to the conversation.
     """
     if not verify_conversation_ownership(conversation_id, current_user["user_id"]):
@@ -930,9 +922,15 @@ async def get_newest_messages(
         )
 
     messages_data = db.get_newest_messages(
-        conversation_id, limit=limit, before_id=before_id
+        conversation_id, limit=limit + 1, before_id=before_id
     )
+    previous = messages_data.pop(0) if len(messages_data) > limit else None
     format_messages_for_client(messages_data)
+    if previous:
+        messages_data[0]["previous"] = {
+            "id": previous["id"],
+            "version": previous["version"] or 1,
+        }
     return messages_data
 
 
