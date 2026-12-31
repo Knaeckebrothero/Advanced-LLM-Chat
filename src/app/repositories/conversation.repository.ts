@@ -83,15 +83,16 @@ function serverView(message: Message): string {
     rating: message.rating ?? null,
     alternatives: message.alternatives,
     type: content.type,
-    text: content.content ?? ''
+    text: content.content ?? '',
+    modelId: content.modelId ?? null,
+    modelName: content.modelName ?? null,
+    usage: content.usage ?? null,
+    instruction: content.instruction ?? null
   };
   if (content.type === 'agent') {
     view['steps'] = content.steps ?? [];
     view['status'] = content.status;
     view['error'] = content.error ?? null;
-    view['modelId'] = content.modelId ?? null;
-    view['modelName'] = content.modelName ?? null;
-    view['usage'] = content.usage ?? null;
   } else {
     view['attachments'] = (content.attachments ?? []).map((a: { id: string }) => a.id);
   }

@@ -1,0 +1,44 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wish-field__label {
+  font-weight: 500;
+}
+
+.wish-field__optional {
+  font-weight: 400;
+  color: var(--theme-text-secondary);
+}
+
+.wish-field__text {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-input-bg);
+  color: var(--theme-text);
+  font: inherit;
+  // Smaller, iOS zooms in when the field is focused
+  font-size: 16px;
+  line-height: 1.45;
+  resize: none;
+  // Grows with a longer instruction
+  field-sizing: content;
+  min-height: 4.1em;
+  max-height: 11em;
+
+  &::placeholder {
+    color: var(--theme-text-secondary);
+    opacity: 0.75;
+  }
+
+  &:focus {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: -1px;
+    border-color: transparent;
+  }
+}

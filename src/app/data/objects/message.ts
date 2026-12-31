@@ -18,6 +18,7 @@ import {
   ITextContent,
   IAgentContent,
   IAgentStep,
+  IWrittenByModel,
   AgentStepType,
   AgentStatus,
   AgentDisplayMode,
@@ -281,11 +282,12 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
         }));
       }
 
-      return Message.createText(
-        metadata,
-        data.content || '',
-        attachments
-      );
+      return new Message<ITextContent>(metadata, {
+        type: 'text',
+        content: data.content || '',
+        attachments,
+        ...Message.readModelFields(data)
+      });
     }
   }
 
@@ -298,17 +300,18 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
   }
 
   /**
-   * Read the model and usage fields of an agent message (API response or stored content).
-   * Fields that are missing stay undefined, so older messages keep their shape.
+   * Read which model wrote a message, its usage and its instruction (API response or stored
+   * content). Fields that are missing stay undefined, so older messages keep their shape.
    */
-  private static readModelFields(data: any): Pick<IAgentContent, 'modelId' | 'modelName' | 'usage'> {
-    const fields: Pick<IAgentContent, 'modelId' | 'modelName' | 'usage'> = {};
+  private static readModelFields(data: any): IWrittenByModel {
+    const fields: IWrittenByModel = {};
     if (!data) return fields;
     if (data.modelId !== undefined) fields.modelId = data.modelId;
     if (data.modelName !== undefined) fields.modelName = data.modelName;
     if (data.usage !== undefined) {
       fields.usage = typeof data.usage === 'string' ? JSON.parse(data.usage) : data.usage;
     }
+    if (data.instruction !== undefined) fields.instruction = data.instruction;
     return fields;
   }
 
@@ -408,6 +411,11 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
 
   isAgent(): this is Message<IAgentContent> {
     return this.content.type === 'agent';
+  }
+
+  /** A model is writing it right now: an answer, or a message in the user's place (docs/generate.md). */
+  get isBeingWritten(): boolean {
+    return this.content.status === 'thinking' || this.content.status === 'responding';
   }
 
   // =========================================================================
@@ -570,7 +578,8 @@ export class Message<T extends IMessageContent = IMessageContent> implements IMe
           return new Message<ITextContent>(metadata, {
             type: 'text',
             content: data.content.content || '',
-            attachments: data.content.attachments
+            attachments: data.content.attachments,
+            ...Message.readModelFields(data.content)
           });
       }
     }

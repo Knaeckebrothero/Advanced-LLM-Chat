@@ -1,3 +1,5 @@
+import { Observable } from 'rxjs';
+import { IPublicModel } from '../data/models/catalog.model';
 import { Message } from '../data/objects/message';
 
 /**
@@ -13,6 +15,8 @@ export abstract class MessageHost {
   /** The image and name of the chat's agent, shown with its answers (null: none). */
   abstract agentAvatar: string | null;
   abstract agentName: string | null;
+  /** The catalog model that answers in this chat; null without a catalog. */
+  abstract readonly effectiveModel$: Observable<IPublicModel | null>;
   /** Messages can be edited, inserted and sent again here (the side chat panel can't). */
   abstract get canEdit(): boolean;
   /** Side chats can be forked from the messages here (not in a side chat: no side chats of side chats). */
@@ -35,7 +39,8 @@ export abstract class MessageHost {
   ): Promise<void>;
   abstract countMessagesAfter(message: Message): number;
   abstract resendMessage(messageId: number): Promise<void>;
-  abstract regenerateMessage(message: Message, modelId?: number): void;
+  /** Write a new version of a message, by another model or as an instruction says (docs/generate.md). */
+  abstract regenerateMessage(message: Message, modelId?: number, instruction?: string | null): void;
   abstract rateMessage(message: Message, rating: number | null): void;
 
   /** Follow a link of an answer to a place in a story, "3:14", or play from there (only a story's builder has them). */

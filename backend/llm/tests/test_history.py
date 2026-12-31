@@ -63,8 +63,7 @@ FILE_OWNERS = {
 
 class FakeDB:
     """
-    get_messages_by_conversation, with the real query's filters (ties in time come
-    back unordered), get_system_messages, the owner lookups for conversations and
+    get_newest_messages, get_system_messages, the owner lookups for conversations and
     files, the tool records of answers ({message id: record}), and no summary.
     """
 
@@ -75,16 +74,9 @@ class FakeDB:
     def get_tool_records(self, conversation_id):
         return self.tool_records
 
-    def get_messages_by_conversation(
-        self, conversation_id, before_timestamp=None, limit=30
-    ):
-        rows = [
-            r
-            for r in self.rows
-            if before_timestamp is None or r["time"] < before_timestamp
-        ]
-        # ORDER BY time DESC leaves ties unordered; return them in the worst order
-        return sorted(rows, key=lambda r: (r["time"], -r["id"]), reverse=True)[:limit]
+    def get_newest_messages(self, conversation_id, limit=20, before_id=None):
+        rows = [r for r in self.rows if before_id is None or r["id"] < before_id]
+        return sorted(rows, key=lambda r: r["id"])[-limit:]
 
     def get_system_messages(self, conversation_id, before_id=None):
         return sorted(

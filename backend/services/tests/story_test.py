@@ -1593,6 +1593,14 @@ async def test_versions():
             "changes"
         ]
         assert new["scenes"][0]["title"] == "The Lamp", new
+        # With an instruction as well: the model isn't shown the answer whose changes are undone
+        await back(new)
+        await ask(
+            "", edit(2, "[calm]", "[soft]"), regenerateId=answered, instruction="softer"
+        )
+        first = base.model.requests[0]["messages"]
+        assert first[-1]["content"].endswith("say or do: softer]"), first[-1]
+        assert first[-2]["role"] == "user", first[-2]
         await ask("Fine")
         assert "<story-update>" not in content_of(base.model.requests[0])
 

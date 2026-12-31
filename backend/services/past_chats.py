@@ -206,9 +206,14 @@ def message_parts(content: Optional[str]) -> tuple[str, list[str]]:
     return content, []
 
 
-def role_of(role_name: Optional[str]) -> str:
-    """'user', 'assistant' or 'system' for a stored roleName ('user', 'Assistant', ...)."""
+def role_of(role_name: Optional[str], model_name: Optional[str] = None) -> str:
+    """
+    'user', 'assistant' or 'system' for a stored roleName ('user', 'Assistant', ...); a message of the
+    user with the model that wrote it in their place (Generate, docs/generate.md) says so.
+    """
     role = (role_name or "").lower()
+    if role == "user" and model_name:
+        return "user, made up by a model in their place"
     return role if role in ("user", "system") else "assistant"
 
 
@@ -332,20 +337,21 @@ def search(
     match = "message_search_text(m.content) ~* :regex"
     lines_sql = rf"""
         WITH candidates AS (
-            SELECT m.id, m."conversationId" AS conversation_id, m."roleName" AS role_name,
+            SELECT m.id, m."conversationId" AS conversation_id, m."roleName" AS role_name, m.model_name,
                    message_search_text(m.content) AS body
             {_scope(scope)}{_NOT_SYSTEM} AND {match}{period}
             ORDER BY m.id DESC
             LIMIT :limit
         ), lines AS (
-            SELECT candidates.id, candidates.conversation_id, candidates.role_name, line.body, line.n,
+            SELECT candidates.id, candidates.conversation_id, candidates.role_name, candidates.model_name,
+                   line.body, line.n,
                    row_number() OVER w AS k,
                    lag(line.body) OVER w AS line_before, lead(line.body) OVER w AS line_after
             FROM candidates, regexp_split_to_table(candidates.body, E'\n') WITH ORDINALITY AS line(body, n)
             WHERE btrim(line.body) <> ''
             WINDOW w AS (PARTITION BY candidates.id ORDER BY line.n)
         )
-        SELECT id, conversation_id, role_name, body, k, line_before, line_after,
+        SELECT id, conversation_id, role_name, model_name, body, k, line_before, line_after,
                regexp_instr(body, :regex, 1, 1, 0, 'i') AS position
         FROM lines
         WHERE body ~* :regex
@@ -390,7 +396,7 @@ def search(
         conversation["hits"].append(
             {
                 "id": row["id"],
-                "role": role_of(row["role_name"]),
+                "role": role_of(row["role_name"], row["model_name"]),
                 "k": row["k"],  # The line's number among the message's non-empty lines
                 "line": _around(row["body"], row["position"] or 0),
                 "before": _cut(row["line_before"], CONTEXT_CHARS, keep_end=True)
@@ -549,7 +555,7 @@ def read_chat(
         rows = (
             conn.execute(
                 text("""
-            SELECT id, "roleName" AS role_name, content FROM messages WHERE id = ANY(:ids) ORDER BY id
+            SELECT id, "roleName" AS role_name, model_name, content FROM messages WHERE id = ANY(:ids) ORDER BY id
         """),
                 {"ids": window},
             )
@@ -569,7 +575,7 @@ def read_chat(
         shown.append(
             {
                 "id": row["id"],
-                "role": role_of(row["role_name"]),
+                "role": role_of(row["role_name"], row["model_name"]),
                 "text": body[:limit].rstrip(),
                 "attachments": attachments,
                 "length": len(body),

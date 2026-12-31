@@ -286,12 +286,12 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
   }
 
   /** A new version of an answer, which begins with the story as it was before the old one. */
-  async regenerateMessage(message: Message, modelId?: number): Promise<void> {
+  async regenerateMessage(message: Message, modelId?: number, instruction: string | null = null): Promise<void> {
     if (this.busy || this.turning) return;
     const change = this.changeOf(message);
     if (change && !change.takenBack && !await this.turnBack(change, true)) return;
     this.atEnd = true;
-    this.chat?.regenerate(message, modelId);
+    this.chat?.regenerate(message, modelId, instruction);
   }
 
   // The places the messages point at
@@ -421,7 +421,8 @@ export class StoryBuilderComponent implements MessageHost, SelectionSource, OnIn
     this.builder = builder;
     this.chat = chat;
     this.subscriptions.add(chat.answers.streamingMessage$.subscribe(message => {
-      const results = message?.content.steps.filter(step => step.type === 'tool_call' || step.type === 'tool_result').length ?? 0;
+      const steps = message?.isAgent() ? message.content.steps : [];
+      const results = steps.filter(step => step.type === 'tool_call' || step.type === 'tool_result').length;
       if (results !== this.results) this.acted.emit();
       this.results = results;
     }));

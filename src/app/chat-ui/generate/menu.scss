@@ -1,0 +1,100 @@
+// The menus of Generate and Regenerate (docs/generate.md), shown in the overlay container
+:host {
+  display: block;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 16px));
+}
+
+.generate-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.generate-menu__sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.generate-menu__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 500;
+
+  app-model-select {
+    flex: 0 1 220px;
+  }
+}
+
+.generate-menu__note {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--theme-text-secondary);
+}
+
+.generate-menu__button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--theme-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, filter 0.15s ease;
+
+  mat-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background: var(--theme-hover);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: 2px;
+  }
+
+  &--primary {
+    border-color: transparent;
+    background: var(--theme-primary);
+    color: var(--theme-primary-contrast);
+
+    @media (hover: hover) {
+      &:hover {
+        background: var(--theme-primary);
+        filter: brightness(1.08);
+      }
+    }
+  }
+}

@@ -33,9 +33,10 @@ export interface MessageStartEventData {
   conversationId: string;
   roleName: string;
   time: number;
-  type: 'agent';
+  type: 'agent' | 'text';  // 'text': a message in the user's place (docs/generate.md)
   modelId?: number | null;  // null for the environment model
   modelName?: string | null;
+  instruction?: string | null;
   runId?: string | null;  // The answer's run on the server: to follow it again, or to stop it
 }
 
@@ -58,6 +59,7 @@ export interface DoneEventData extends AnswerVersionsData {
   modelName?: string | null;
   usage?: IMessageUsage | null;
   stopped?: boolean;  // Stop stopped it: what was written so far is stored
+  content?: string;  // A message in the user's place: its text as it is stored
 }
 
 /**
@@ -77,6 +79,20 @@ export interface AnswerVersionsData {
 export interface ErrorEventData extends AnswerVersionsData {
   error: string;
   messageId?: number;  // The server stored the failed answer with this id
+}
+
+/** What an answer request asks for, besides the next answer in the conversation. */
+export interface AnswerRequest {
+  /** Answer with this catalog model instead of the conversation's model. */
+  modelId?: number;
+  /** Write a new version of this stored message (Regenerate, docs/answer_versions.md). */
+  regenerateId?: number;
+  /** With regenerateId: the messages after it stay with the version it had. */
+  fork?: boolean;
+  /** Write the user's next message instead of an answer (docs/generate.md). */
+  asUser?: boolean;
+  /** What the message should say, or with regenerateId what to change about it. */
+  instruction?: string | null;
 }
 
 /** The server refused the request (its status), e.g. 409: an answer is being written in the conversation. */
@@ -124,31 +140,25 @@ export class StreamingService {
   constructor(private apiService: ApiService, private familyMode: FamilyModeService) {}
 
   /**
-   * Initiates a streaming request for agent response generation.
+   * Have an answer (or, with asUser, the user's next message) written in a conversation.
    *
-   * @param conversationId - The ID of the conversation to generate a response for
-   * @param aiParticipant - The name of the AI participant (default: 'Assistant')
-   * @param modelId - Optional catalog model to answer with instead of the conversation's model
-   * @param regenerateId - Write a new version of this stored answer (Regenerate, docs/answer_versions.md)
-   * @param fork - With regenerateId: the messages after it stay with the version it had
-   * @returns An Observable that emits StreamEvent objects
+   * @param conversationId - The conversation to answer
+   * @param request - What to write, when it isn't the next answer by the conversation's model
+   * @returns The events of the answer
    */
-  streamAgentResponse(
-    conversationId: string,
-    aiParticipant: string = 'Assistant',
-    modelId?: number,
-    regenerateId?: number,
-    fork = false
-  ): Observable<StreamEvent> {
+  streamAgentResponse(conversationId: string, request: AnswerRequest = {}): Observable<StreamEvent> {
+    const { modelId, regenerateId, fork, asUser, instruction } = request;
     return this.stream(`${this.apiUrl}/api/message/stream-generate?ngsw-bypass=true`, {
       method: 'POST',
       headers: this.headers(),
       body: JSON.stringify({
         conversationId,
-        aiParticipant,
+        aiParticipant: 'Assistant',
         // Only sent to answer with another model than the conversation's
         ...(modelId !== undefined && { modelId }),
-        ...(regenerateId !== undefined && { regenerateId, ...(fork && { fork }) })
+        ...(regenerateId !== undefined && { regenerateId, ...(fork && { fork }) }),
+        ...(asUser && { asUser }),
+        ...(instruction && { instruction })
       })
     });
   }

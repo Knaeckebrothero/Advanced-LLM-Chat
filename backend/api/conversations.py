@@ -845,6 +845,9 @@ def format_messages_for_client(messages_data: List[dict]) -> None:
     places = db.get_story_places([msg["id"] for msg in messages_data])
     for msg in messages_data:
         msg["story"] = places.get(msg["id"])
+        # Which model wrote the message, also one of the user it wrote in their place (docs/generate.md)
+        msg["modelId"] = msg.pop("model_id", None)
+        msg["modelName"] = msg.pop("model_name", None)
         msg.update(versions.get(msg["id"], NO_VERSIONS))
         if msg.get("type") == "agent":
             # Steps come directly as array from JSONB, the response text is in 'content'
@@ -852,17 +855,10 @@ def format_messages_for_client(messages_data: List[dict]) -> None:
             msg["finalResponse"] = msg.get("content", "")
             msg["status"] = msg.get("agent_status", "complete")
             msg["error"] = msg.get("agent_error")
-            # Which model wrote the message, and its token usage
-            msg["modelId"] = msg.get("model_id")
-            msg["modelName"] = msg.get("model_name")
-            msg["usage"] = msg.get("usage")
-
             # Clean up internal column names
             msg.pop("agent_steps", None)
             msg.pop("agent_status", None)
             msg.pop("agent_error", None)
-            msg.pop("model_id", None)
-            msg.pop("model_name", None)
         elif msg.get("type") == "text" or not msg.get("type"):
             # Parse JSON content for text messages with attachments
             content = msg.get("content", "")

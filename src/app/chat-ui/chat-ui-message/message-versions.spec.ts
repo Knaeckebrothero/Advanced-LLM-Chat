@@ -129,4 +129,42 @@ describe('ChatUiMessageComponent - versions of a message', () => {
     expect(chat.deleteMessage).toHaveBeenCalledOnceWith(1794741599458);
     expect(dialog.open).not.toHaveBeenCalled();
   });
+
+  it('regenerates the newest answer, and in manual editing every stored message', () => {
+    const answer = (extra: object = {}) => message({ type: 'agent', roleName: 'Assistant', status: 'complete', ...extra });
+    const allowed = (shown: Message, newest: boolean) => {
+      const component = show(shown, newest ? 0 : 3);
+      component.isLastAiMessage = newest;
+      return component.canRegenerate;
+    };
+    expect([allowed(answer(), true), allowed(answer(), false), allowed(message(), true)]).toEqual([true, false, false]);
+
+    editingMode = 'manual';
+    expect([allowed(answer(), false), allowed(message(), false)]).toEqual([true, true]);
+    expect(allowed(message({ roleName: 'system' }), false)).toBeFalse();
+    expect(allowed(message({ id: -5 }), false)).toBeFalse();
+    chat.canEdit = false;  // A side chat
+    expect([allowed(answer(), true), allowed(answer(), false), allowed(message(), false)]).toEqual([true, false, false]);
+    chat.canEdit = chat.isStreaming = true;
+    expect(allowed(answer(), true)).toBeFalse();
+  });
+
+  it('says what regenerating does', () => {
+    expect(show(message(), 0).regenerateNote).toBe('message.editNote.manual {"version":2}');
+    editingMode = 'manual';
+    expect(show(versions(2, null, 2), 2).regenerateNote)
+      .toBe('message.editNote.manual {"version":3} message.editNote.manualAfter {"count":2,"shown":2}');
+  });
+
+  it('says who wrote a message of the user, and what an answer was told', () => {
+    const written = { modelId: 3, modelName: 'Kimi', instruction: 'asks for the price' };
+    const wish = 'generate.instruction {"instruction":"asks for the price"}';
+    const by = 'catalog.message.writtenBy {"model":"Kimi"}';
+    expect(show(message(written), 0).writtenNote).toBe(`${by} · ${wish}`);
+    expect(show(message({ ...written, instruction: null }), 0).writtenNote).toBe(by);
+    expect(show(message(), 0).writtenNote).toBeNull();
+    const answer = { type: 'agent', roleName: 'Assistant', status: 'complete' };
+    expect(show(message({ ...answer, ...written }), 0).writtenNote).toBe(wish);
+    expect(show(message({ ...answer, ...written, instruction: null }), 0).writtenNote).toBeNull();
+  });
 });

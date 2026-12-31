@@ -7,7 +7,6 @@ import {
   Output,
   ViewEncapsulation
 } from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -23,7 +22,6 @@ import { ModelCapabilitiesComponent } from './model-capabilities.component';
  *
  * - `variant="chip"`: compact trigger for the chat composer
  * - `variant="field"`: full-width trigger for forms (settings)
- * - `variant="icon"`: an icon button (`icon`, labelled by `label`), e.g. to regenerate with another model
  *
  * With `automaticLabel` set, the menu starts with an option for `null` (e.g. "Automatic").
  */
@@ -31,7 +29,6 @@ import { ModelCapabilitiesComponent } from './model-capabilities.component';
   selector: 'app-model-select',
   standalone: true,
   imports: [
-    MatButtonModule,
     MatIconModule,
     MatMenuModule,
     MatTooltipModule,
@@ -43,48 +40,34 @@ import { ModelCapabilitiesComponent } from './model-capabilities.component';
   // The menu panel lives in the overlay container, outside this component's view
   encapsulation: ViewEncapsulation.None,
   template: `
-    @if (variant === 'icon') {
-      <button mat-icon-button type="button"
-              class="model-select-icon-trigger"
-              [matMenuTriggerFor]="modelMenu"
-              [disabled]="disabled"
-              [matTooltip]="label ?? ''"
-              [attr.aria-label]="label">
-        <mat-icon>{{ icon }}</mat-icon>
-      </button>
-    } @else {
-      <button type="button"
-              class="model-select-trigger"
-              [class.model-select-trigger--chip]="variant === 'chip'"
-              [class.model-select-trigger--field]="variant === 'field'"
-              [matMenuTriggerFor]="modelMenu"
-              [disabled]="disabled"
-              [matTooltip]="variant === 'chip' ? triggerTooltip : ''"
-              matTooltipClass="multiline-tooltip"
-              [attr.aria-label]="('catalog.picker.chooseModel' | translate) + ': ' + (selectedModel?.displayName ?? automaticLabel ?? '')">
-        @if (selectedModel) {
-          <app-privacy-badge [tier]="selectedModel.privacyTier" [compact]="variant === 'chip'"
-                             [tooltip]="false"></app-privacy-badge>
-          <span class="model-select-name">{{ selectedModel.displayName }}</span>
-          @if (variant === 'field') {
-            <app-model-capabilities [supportsTools]="selectedModel.supportsTools"
-                                    [supportsVision]="selectedModel.supportsVision"
-                                    [supportsAudio]="!!selectedModel.supportsAudio"
-                                    [reasoning]="selectedModel.reasoning"></app-model-capabilities>
-          }
-        } @else {
-          <mat-icon class="model-select-icon" aria-hidden="true">auto_awesome</mat-icon>
-          <span class="model-select-name">{{ automaticLabel ?? ('catalog.picker.model' | translate) }}</span>
+    <button type="button"
+            class="model-select-trigger"
+            [class.model-select-trigger--chip]="variant === 'chip'"
+            [class.model-select-trigger--field]="variant === 'field'"
+            [matMenuTriggerFor]="modelMenu"
+            [disabled]="disabled"
+            [matTooltip]="variant === 'chip' ? triggerTooltip : ''"
+            matTooltipClass="multiline-tooltip"
+            [attr.aria-label]="('catalog.picker.chooseModel' | translate) + ': ' + (selectedModel?.displayName ?? automaticLabel ?? '')">
+      @if (selectedModel) {
+        <app-privacy-badge [tier]="selectedModel.privacyTier" [compact]="variant === 'chip'"
+                           [tooltip]="false"></app-privacy-badge>
+        <span class="model-select-name">{{ selectedModel.displayName }}</span>
+        @if (variant === 'field') {
+          <app-model-capabilities [supportsTools]="selectedModel.supportsTools"
+                                  [supportsVision]="selectedModel.supportsVision"
+                                  [supportsAudio]="!!selectedModel.supportsAudio"
+                                  [reasoning]="selectedModel.reasoning"></app-model-capabilities>
         }
-        <mat-icon class="model-select-arrow" aria-hidden="true">arrow_drop_down</mat-icon>
-      </button>
-    }
+      } @else {
+        <mat-icon class="model-select-icon" aria-hidden="true">auto_awesome</mat-icon>
+        <span class="model-select-name">{{ automaticLabel ?? ('catalog.picker.model' | translate) }}</span>
+      }
+      <mat-icon class="model-select-arrow" aria-hidden="true">arrow_drop_down</mat-icon>
+    </button>
 
     <mat-menu #modelMenu="matMenu" class="model-select-panel" xPosition="after"
               [yPosition]="variant === 'chip' ? 'above' : 'below'">
-      @if (label && variant === 'icon') {
-        <div class="model-select-group model-select-heading" role="presentation">{{ label }}</div>
-      }
       @if (automaticLabel) {
         <button mat-menu-item type="button" role="menuitemradio"
                 [attr.aria-checked]="selectedId === null"
@@ -138,9 +121,7 @@ export class ModelSelectComponent implements OnChanges {
   @Input() selectedId: number | null = null;
   /** The model shown on the trigger; defaults to the picked one. */
   @Input() displayedModel: IPublicModel | null = null;
-  @Input() variant: 'chip' | 'field' | 'icon' = 'chip';
-  @Input() icon = 'swap_horiz';
-  @Input() label: string | null = null;
+  @Input() variant: 'chip' | 'field' = 'chip';
   @Input() automaticLabel: string | null = null;
   @Input() automaticHint: string | null = null;
   @Input() disabled = false;
@@ -167,8 +148,7 @@ export class ModelSelectComponent implements OnChanges {
   }
 
   select(id: number | null): void {
-    // The icon variant is an action ("regenerate with"), so picking the current model counts too
-    if (id !== this.selectedId || this.variant === 'icon') {
+    if (id !== this.selectedId) {
       this.selectedChange.emit(id);
     }
   }

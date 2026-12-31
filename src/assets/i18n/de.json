@@ -52,8 +52,6 @@
     "sendsAfterUpload": "Wird gesendet, sobald die Dateien hochgeladen sind",
     "sendsAfterAnswer": "Wird gesendet, wenn die Antwort fertig ist",
     "stop": "Antwort abbrechen",
-    "generate": "Antwort generieren",
-    "generateMore": "Weitere Antwort generieren (der Agent schreibt weiter)",
     "context": {
       "total": "Etwa {{count}} von {{window}} Eingabe-Tokens ({{percent}} %)",
       "parts": "Systemprompt {{system}} · Tools {{tools}} · Verlauf {{history}} ({{messages}} Nachrichten)",
@@ -75,6 +73,26 @@
     "micDenied": "Der Zugriff auf das Mikrofon wurde verweigert. Bitte erlaube ihn und versuche es noch einmal.",
     "micNotFound": "Kein Mikrofon gefunden. Bitte schließe eins an und versuche es noch einmal.",
     "micError": "Das Mikrofon kann nicht verwendet werden: {{error}}"
+  },
+  "generate": {
+    "nextMine": "Deine nächste Nachricht generieren (halten für mehr)",
+    "nextAnswer": "Antwort generieren (halten für mehr)",
+    "menu": "Nachricht generieren",
+    "wish": "Was soll drinstehen?",
+    "wishExample": "Wird ungeduldig und fragt nach dem Preis",
+    "optional": "Optional",
+    "asMe": "Als ich",
+    "asAgent": "Als {{name}}",
+    "regenerateHold": "Neu generieren (halten für mehr)",
+    "regenerateWith": "Neu generieren mit…",
+    "regenerateWithLabel": "Mit Anweisungen oder anderem Modell neu generieren",
+    "regenerateAnswer": "Antwort neu generieren",
+    "regenerateMine": "Deine Nachricht neu generieren",
+    "change": "Was soll anders werden?",
+    "changeExample": "Kürzer und freundlicher",
+    "writingMine": "Deine Nachricht wird geschrieben…",
+    "instruction": "„{{instruction}}“",
+    "failed": "Die Nachricht konnte nicht generiert werden. {{error}}"
   },
   "voiceMessage": {
     "title": "Sprachnachricht ({{duration}})",
@@ -354,8 +372,7 @@
       "outputTokens": "{{count}} aus",
       "reasoningTokens": "{{count}} Nachdenken",
       "cachedTokens": "{{count}} zwischengespeichert",
-      "cost": "Kosten: {{cost}}",
-      "regenerateWith": "Mit anderem Modell neu generieren"
+      "cost": "Kosten: {{cost}}"
     },
     "settings": {
       "defaultModel": "Standardmodell",
@@ -651,7 +668,7 @@
     "guided": "Geführt",
     "manual": "Manuell",
     "guidedHint": "Du bearbeitest deine eigenen Nachrichten, und eine bearbeitete Nachricht wird neu beantwortet. Sie wird eine neue Version: Die Pfeile darunter führen zur vorherigen zurück, mit den Nachrichten, die auf sie folgten.",
-    "manualHint": "Du bearbeitest jede Nachricht, auch die Antworten, und fügst überall Nachrichten ein, und nichts davon wird von selbst beantwortet. Eine bearbeitete Nachricht wird eine neue Version, und die Nachrichten danach bleiben, wie sie sind. „Antwort generieren“ im leeren Eingabefeld beantwortet den Chat, wie er dasteht, auch nach einer Antwort."
+    "manualHint": "Du bearbeitest jede Nachricht, auch die Antworten, und fügst überall Nachrichten ein, und nichts davon wird von selbst beantwortet. Eine bearbeitete Nachricht wird eine neue Version, und die Nachrichten danach bleiben, wie sie sind. „Generieren“ im leeren Eingabefeld schreibt die nächste Nachricht, deine oder die des Agenten, und „Neu generieren“ schreibt jede Nachricht noch einmal."
   },
   "hide": {
     "familyMode": "Familienmodus",
