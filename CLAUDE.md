@@ -53,6 +53,8 @@ python backend/app_init.py --skip-neo4j --seed   # Skip Neo4j initialization
 python backend/app_init.py --prod            # Production migration (add missing columns, skip Neo4j)
 ```
 
+**Note:** The backend's image runs Python 3.11, while a local `.venv` is often newer: write code that 3.11 reads (no nested same quotes in f-strings, for example). The image's build compiles the backend and fails on anything else.
+
 **Note:** No Python test framework (pytest) is configured. There are test scripts instead:
 - `python -m backend.llm.tests.run_all`: offline tests of the LLM runtime (Chat Completions, the Responses API, Anthropic), history (with the tool calls of earlier answers) and tools, with the file tools and `web_fetch` (fake OpenAI server for both OpenAI APIs, mocked Anthropic API, a web server on 127.0.0.1)
 - `python backend/services/tests/mcp_test.py`: MCP servers against real MCP servers of the SDK (HTTP, SSE, stdio, headers, a fake OAuth authorization server) and a real Postgres, in a `<POSTGRES_DB>_mcp_test` database it creates itself; also the files of conversations (tools' images, uploads, previews, the files API)
