@@ -106,7 +106,8 @@ messages = Table(
     Column("agent_status", Text),  # thinking, responding, complete, error
     Column("agent_steps", JSONB),  # Array of reasoning steps
     Column("agent_error", Text),  # Error message if status is 'error'
-    # Which model wrote an assistant message, and what it cost
+    # Which model wrote the message, and what it cost: an answer, or a message of the user that
+    # Generate wrote in their place (docs/generate.md)
     Column(
         "model_id", Integer
     ),  # llm_models.id at the time (NULL for the environment model)
@@ -116,6 +117,7 @@ messages = Table(
     Column(
         "usage", JSONB
     ),  # inputTokens, outputTokens, reasoningTokens, cachedInputTokens, cost, currency
+    Column("instruction", Text),  # What the user asked for when they had it written
     # The memory it belongs to, set by a trigger when it is stored (docs/past_chats.md): None none,
     # 0 the shared knowledge base, else the personas.id of an agent with its own
     Column("memory_vault", Integer),
@@ -184,6 +186,7 @@ message_alternatives = Table(
     Column("model_id", Integer),
     Column("model_name", Text),
     Column("usage", JSONB),
+    Column("instruction", Text),
     Column(
         "tool_record", JSONB
     ),  # Its tool calls and results (as in message_tool_records), None = none

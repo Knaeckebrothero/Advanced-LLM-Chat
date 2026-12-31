@@ -1265,6 +1265,66 @@
   }
 }
 
+// Regenerate's menu is open: the actions stay, and its button shows what it belongs to
+.message-actions--menu {
+  opacity: 1;
+
+  .regenerate-with {
+    background-color: color-mix(in srgb, var(--theme-primary) 18%, transparent);
+  }
+}
+
+// Held, it opens a menu instead of the browser's own
+.action-btn--hold {
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+// Who wrote the message, and with which instruction (docs/generate.md). A tap shows a long one whole
+.written-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--theme-text-secondary);
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-align: start;
+  cursor: pointer;
+
+  mat-icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-top: 0.2em;
+    font-size: 14px;
+  }
+
+  &__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &.is-open .written-note__text {
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
 // ‹ 2/3 ›: which version of the message is shown (docs/answer_versions.md)
 .answer-versions {
   display: inline-flex;
@@ -1308,6 +1368,29 @@
   }
 
   .action-btn:disabled mat-icon {
+    opacity: 0.35;
+  }
+}
+
+// A message a model writes in the user's place, before its first word
+.being-written {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--theme-text-secondary);
+
+  &__dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--theme-primary);
+    animation: being-written 1.5s infinite;
+  }
+}
+
+@keyframes being-written {
+  50% {
     opacity: 0.35;
   }
 }

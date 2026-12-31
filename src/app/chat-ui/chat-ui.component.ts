@@ -1,5 +1,5 @@
 import { Component, ViewChild, ElementRef, AfterViewChecked, AfterViewInit, OnInit, OnDestroy, ChangeDetectorRef, NgZone } from '@angular/core';
-import { Message, AgentContent } from '../data/objects/message';
+import { Message } from '../data/objects/message';
 import { AuthService } from '../auth/auth.service';
 import { BehaviorSubject, Subject, Subscription, Observable, combineLatest, firstValueFrom, from, merge, of } from 'rxjs';
 import { map, filter, distinctUntilChanged, debounceTime, switchMap, catchError, shareReplay } from 'rxjs/operators';
@@ -18,6 +18,7 @@ import { TranslateService } from '@ngx-translate/core';
 import { FamilyModeService } from '../services/family-mode.service';
 import { ConversationFilesDialogService } from '../components/conversation-files/conversation-files-dialog.service';
 import { MessageHost } from './message-host';
+import { GenerateRequest, Speaker } from './generate/generate-menu.component';
 import { SideChatService } from '../services/side-chat.service';
 import { IMessageToShow } from '../data/models/chat-search.model';
 import { unfoldMessage } from './chat-ui-message/chat-ui-message.component';
@@ -65,7 +66,7 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   hasReachedEnd$: Observable<boolean> = this.chatState.state$.pipe(map(state => state.hasReachedEnd || false));
 
   // Streaming state
-  streamingMessage$: Observable<Message<AgentContent> | null> = this.chatState.state$.pipe(
+  streamingMessage$: Observable<Message | null> = this.chatState.state$.pipe(
     map(state => state.streamingMessage)
   );
   isStreaming$: Observable<boolean> = this.chatState.state$.pipe(map(state => state.isStreaming));
@@ -73,21 +74,32 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   // The catalog model that answers in this conversation (null without a catalog)
   effectiveModel$: Observable<IPublicModel | null> = this.chatState.effectiveModel$;
 
-  // Messages filtered to exclude the streaming message (prevents duplicate during transition)
-  // This ensures smooth handoff: while streaming, the message shows from streamingMessage$;
-  // when streaming ends, the persisted version appears in messages$ without overlap
+  // The thread, without the message that is being written (writtenBelow$ shows it below) or a stored
+  // copy of it: when it is done, the stored one appears here without overlap. A new version of a
+  // message in the middle of the conversation is written in its place
   messages$: Observable<Message[]> = combineLatest([
     this.chatState.messages$,
     this.streamingMessage$
   ]).pipe(
-    map(([messages, streamingMsg]) => {
-      if (!streamingMsg || !streamingMsg.id) {
-        return messages;
-      }
-      // Filter out the streaming message from persisted list to prevent duplicates
-      return messages.filter(m => m.id !== streamingMsg.id);
+    map(([messages, written]) => {
+      if (!written) return messages;
+      return ChatUiComponent.isInTheMiddle(written, messages)
+        ? messages.map(m => m.id === written.id ? written : m)
+        : messages.filter(m => m.id !== written.id);
     })
   );
+  writtenBelow$: Observable<Message | null> = combineLatest([
+    this.chatState.messages$,
+    this.streamingMessage$
+  ]).pipe(
+    map(([messages, written]) => written && !ChatUiComponent.isInTheMiddle(written, messages) ? written : null)
+  );
+
+  /** Whether other messages follow the stored copy of a message. */
+  private static isInTheMiddle(message: Message, messages: Message[]): boolean {
+    const at = messages.findIndex(m => m.id === message.id);
+    return at >= 0 && at < messages.length - 1;
+  }
 
   // For template compatibility
   messages = this.messages$;
@@ -130,25 +142,23 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     if (conversation && conversation.id !== '0') this.filesDialog.open(conversation.id, conversation.name);
   }
 
-  // Manual editing: the composer offers Generate whenever the conversation has a stored message
-  // (system messages aside, they belong to the system prompt): the model answers the conversation
-  // as it stands. 'answer': the newest message is the user's and has no answer yet. 'continue':
-  // it is an answer, and the server asks the model to go on from it (CONTINUE_NOTE in
-  // backend/services/conversation_history.py), since no provider answers a history that ends
-  // with the model's own message.
-  generateKind$: Observable<'answer' | 'continue' | null> = combineLatest([
+  // Manual editing: the composer offers Generate (docs/generate.md), which writes the next message of
+  // whoever's turn it is: the agent's after a message of the user, else the user's, also the first
+  // one of a chat (system messages aside, they belong to the system prompt). Not while the newest
+  // message is only in this browser: the server would write without it.
+  nextSpeaker$: Observable<Speaker | null> = combineLatest([
     this.settingsState.settings$,
-    this.messages$
+    this.messages$,
+    this.isLoading$
   ]).pipe(
-    map(([settings, messages]) => {
-      if (settings.editingMode !== 'manual') return null;
+    map(([settings, messages, loading]) => {
+      if (settings.editingMode !== 'manual' || loading) return null;
       const newest = [...messages].reverse().find(m => m.roleName !== 'system');
-      if (!newest || newest.id <= 0) return null;
-      return newest.roleName === 'user' ? 'answer' as const : 'continue' as const;
+      if (newest?.isLocal) return null;
+      return newest?.roleName === 'user' ? 'agent' as const : 'user' as const;
     }),
     distinctUntilChanged()
   );
-  canGenerate$: Observable<boolean> = this.generateKind$.pipe(map(kind => kind !== null));
 
   // A saved change of the system prompt: shown at once, and the input tokens are counted again
   private systemPromptEdited$ = new Subject<ISystemPrompt>();
@@ -301,6 +311,11 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       })
     );
 
+    this.destroy$.add(
+      this.chatState.generateFailed$.subscribe(error =>
+        this.snackBar.open(this.translate.instant('generate.failed', { error }), undefined, { duration: 8000 }))
+    );
+
     // Add this block to subscribe to theme changes
     this.themeSubscription = this.themeService.theme$.subscribe(() => {
       this.isDarkMode = this.themeService.getCurrentEffectiveTheme() === 'dark';
@@ -324,6 +339,8 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       this.messages$.subscribe(messages => {
         const previousLength = this.currentMessages.length;
         this.currentMessages = messages || [];
+        const written = this.chatState.getStreamingMessage();
+        this.writtenInPlace = !!written && this.currentMessages.includes(written);
 
         if (this.turnRequested) {
           // The message the user just sent is in the thread: its turn goes to the top of the view
@@ -371,12 +388,20 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       })
     );
 
-    // An answer starts: its turn goes to the top of the view and stays there while it is written
+    // A long message that is written in the user's place stays whole: they want to read it
+    this.destroy$.add(
+      this.streamingMessage$.subscribe(written => {
+        if (written?.roleName === 'user' && !written.isLocal) unfoldMessage(written.id);
+      })
+    );
+
+    // An answer starts: its turn goes to the top of the view and stays there while it is written. What
+    // is written in the middle of the thread leaves the view where it is
     this.destroy$.add(
       this.isStreaming$.pipe(distinctUntilChanged()).subscribe(streaming => {
         if (streaming) {
           // An answer that was going on already doesn't take the view from a message that was searched
-          this.placePending = this.turnRequested || !this.found;
+          this.placePending = !this.writtenInPlace && (this.turnRequested || !this.found);
           this.stick = false;
         } else {
           this.placePending = false;
@@ -539,8 +564,12 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   // answer exists; the answer grows into it. An answer longer than the view grows out of it at
   // the bottom, and the button to the newest message appears.
   //
+  // A message that is written in the user's place (docs/generate.md) goes to the top of the view as
+  // well, and an answer to it then leaves it there.
+  //
   // A message whose version is switched (docs/answer_versions.md) keeps its place in the view, by
   // the same means: only what comes after it changes, and a reserve gives the thread the height.
+  // So does one in the middle of the thread that is written again.
   //
   // The view only follows the thread's end for a reader who is there: a conversation that opens,
   // or a reader who went to the end themself (the button, or scrolling down to it).
@@ -566,10 +595,13 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
 
   private currentMessages: Message[] = [];
 
-  // The turn at the top of the view: the user's newest message ('question'), or the answer that
-  // continues an answer ('answer'). It keeps its reserve until the next turn. Or a message whose
-  // version was switched, which stays where it is in the view ('held')
-  private turn: 'question' | 'answer' | 'held' | null = null;
+  // The turn at the top of the view: the user's newest message that is answered ('question'), the
+  // answer that continues an answer ('answer'), or a message written in the user's place
+  // ('written'). It keeps its reserve until the next turn. Or a message whose version was switched,
+  // which stays where it is in the view ('held')
+  private turn: 'question' | 'answer' | 'written' | 'held' | null = null;
+  // The message being written is a new version of one in the middle of the thread
+  private writtenInPlace = false;
   // The held message, and where its top edge (for a message that begins above the view its bottom
   // edge, where the arrows are) stands below the top of the view
   private held: { id: number; edge: 'top' | 'bottom'; offset: number } | null = null;
@@ -681,11 +713,12 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
    * browser then moves the view itself, e.g. to keep a line of the growing answer in place when
    * the steps above it grow, or towards the thread's end when the composer shrinks after a
    * message was sent. So it is off then, and this component alone decides where the view stands.
+   * Not while a message further up is written again: the reader may be anywhere below it.
    */
   private updateAnchoring(): void {
     const scroller = this.messageContainer?.nativeElement;
     if (!scroller) return;
-    const anchoring = this.standing || this.turnRequested || this.isStreaming ? 'none' : '';
+    const anchoring = this.standing || this.turnRequested || (this.isStreaming && !this.writtenInPlace) ? 'none' : '';
     if (scroller.style.overflowAnchor !== anchoring) scroller.style.overflowAnchor = anchoring;
   }
 
@@ -717,8 +750,8 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   }
 
   /**
-   * The message of the turn at the top of the view: the user's newest message, or the answer
-   * that continues an answer (the one being written, later the newest one).
+   * The message of the turn at the top of the view: the user's newest message, or the one that is
+   * written in their place or continues an answer (while it is written, later the newest one).
    */
   private turnElement(): HTMLElement | null {
     if (this.turn === 'held') {
@@ -728,11 +761,12 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     if (this.turn === 'question') {
       return elements.filter(element => element.dataset['role'] === 'user').pop() ?? null;
     }
-    if (this.turn === 'answer') {
+    if (this.turn === 'answer' || this.turn === 'written') {
       const inProgress = elements.find(element => element.classList.contains('streaming-message'));
       if (inProgress) return inProgress;
       // While it is asked for again (regenerate), it is in the thread no longer and not yet
-      return this.turnRequested ? null : elements.filter(element => element.dataset['role'] === 'answer').pop() ?? null;
+      const role = this.turn === 'answer' ? 'answer' : 'user';
+      return this.turnRequested ? null : elements.filter(element => element.dataset['role'] === role).pop() ?? null;
     }
     return null;
   }
@@ -807,7 +841,9 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     if (elements.length - (answerInProgress ? 1 : 0) !== this.currentMessages.length) return false;
     const newest = elements
       .filter(element => element !== answerInProgress && element.dataset['role'] !== 'system').pop();
-    if (newest?.dataset['role'] === 'user') {
+    if (answerInProgress?.dataset['role'] === 'user') {
+      this.turn = 'written';
+    } else if (newest?.dataset['role'] === 'user') {
       this.turn = 'question';
     } else if (answerInProgress) {
       this.turn = 'answer';  // It continues an answer
@@ -843,16 +879,18 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
   /**
    * Change the version of a message that is shown (docs/answer_versions.md): the message stays where
    * it is in the view, and only what comes after it changes.
+   * @param fromTop - It is written again, so its first line comes into view if it is above it
    */
-  private async holding(message: Message, change: () => Promise<void>): Promise<void> {
+  private async holding(message: Message, change: () => Promise<void>, fromTop = false): Promise<void> {
     const scroller = this.messageContainer?.nativeElement;
     const row = this.messageElement(message.id)?.querySelector('.message-row');
     if (scroller && row) {
       const view = scroller.getBoundingClientRect().top + scroller.clientTop;
       const box = row.getBoundingClientRect();
-      const edge = box.top >= view ? 'top' as const : 'bottom' as const;
+      const edge = fromTop || box.top >= view ? 'top' as const : 'bottom' as const;
+      const offset = (edge === 'top' ? box.top : box.bottom) - view;
       this.forgetFound();
-      this.held = { id: message.id, edge, offset: (edge === 'top' ? box.top : box.bottom) - view };
+      this.held = { id: message.id, edge, offset: fromTop && offset < 0 ? this.TURN_PEEK : offset };
       this.turn = 'held';
       this.stick = false;
       this.smoothTarget = null;
@@ -860,6 +898,7 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
       this.standing = true;
       this.updateAnchoring();
       this.updateReserve(scroller);
+      if (fromTop) this.scrollToTurn(scroller);
     }
     await change();
   }
@@ -1075,13 +1114,14 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     this.chatState.cancelStreaming();
   }
 
-  // Generate in the composer (manual editing): answer the conversation as it stands
-  async generateAnswer(): Promise<void> {
-    // The message it answers goes to the top of the view; after an answer, the new answer does
+  // Generate in the composer (manual editing): have the model write the next message, the agent's or
+  // the user's (docs/generate.md)
+  async generate({ speaker, instruction }: GenerateRequest): Promise<void> {
+    // The message it answers goes to the top of the view, or else the message it writes
     try {
-      await this.withTurn(() => this.chatState.answerLatestMessage());
+      await this.withTurn(() => this.chatState.generateNext(speaker === 'user', instruction));
     } catch (error) {
-      console.error('Error generating AI response:', error);
+      console.error('Error generating the next message:', error);
     }
   }
 
@@ -1252,10 +1292,13 @@ export class ChatUiComponent implements MessageHost, AfterViewChecked, AfterView
     return this.withTurn(() => this.chatState.resendMessage(messageId));
   }
 
-  // Method to regenerate a message (optionally once with another catalog model)
-  regenerateMessage(message: Message, modelId?: number) {
+  // Write a new version of a message (docs/answer_versions.md), once with another catalog model or
+  // changed as an instruction says (docs/generate.md). One in the middle of the thread keeps its place
+  regenerateMessage(message: Message, modelId?: number, instruction: string | null = null) {
+    const request = () => this.chatState.regenerateMessage(message, modelId, instruction);
+    const inPlace = !message.isLocal && ChatUiComponent.isInTheMiddle(message, this.currentMessages);
     // The chat state reports a failure itself
-    this.withTurn(() => this.chatState.regenerateMessage(message, modelId)).catch(() => undefined);
+    (inPlace ? this.holding(message, request, true) : this.withTurn(request)).catch(() => undefined);
   }
 
   // Method to rate a message

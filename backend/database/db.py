@@ -164,6 +164,7 @@ ANSWER_VERSION_COLUMNS = (
     "model_id",
     "model_name",
     "usage",
+    "instruction",
 )
 
 
@@ -2577,6 +2578,10 @@ class Database:
         msg_type: str = "text",
         version: int = 1,
         last_modified: int = None,
+        model_id: int = None,
+        model_name: str = None,
+        usage: dict = None,
+        instruction: str = None,
     ) -> dict:
         """
         Create a new message.
@@ -2590,6 +2595,9 @@ class Database:
             msg_type: Message type ('text' or 'voice').
             version: Version for optimistic locking.
             last_modified: Unix timestamp (optional).
+            model_id, model_name, usage: The model that wrote it in the user's place (Generate,
+                docs/generate.md), as for create_agent_message(); None for one the user wrote.
+            instruction: What the user asked for when they had it written.
 
         Returns:
             The created message dictionary.
@@ -2606,6 +2614,10 @@ class Database:
                     type=msg_type,
                     version=version,
                     lastModified=last_modified,
+                    model_id=model_id,
+                    model_name=model_name,
+                    usage=_jsonb(usage),
+                    instruction=instruction,
                 )
                 .returning(messages)
             )
@@ -2631,6 +2643,9 @@ class Database:
     ) -> tuple[Optional[dict], list[int]]:
         """
         Update a message's content with optimistic locking.
+
+        A message a model wrote in the user's place (Generate, docs/generate.md) is the user's own
+        with the new text: the model and the instruction stay only with the version before.
 
         Args:
             message_id: The message's ID.
@@ -2671,6 +2686,10 @@ class Database:
                 values["lastModified"] = last_modified
             if new_version:
                 values.update(self._keep_version(conn, row._mapping, fork), rating=None)
+            if row.type != "agent" and row.model_name is not None:
+                values.update(
+                    model_id=None, model_name=None, usage=null(), instruction=None
+                )
 
             result = conn.execute(
                 update(messages)
@@ -3485,6 +3504,7 @@ class Database:
         model_name: str = None,
         usage: dict = None,
         tool_record: list = None,
+        instruction: str = None,
     ) -> dict:
         """
         Create an agent message with steps stored as JSONB.
@@ -3503,6 +3523,7 @@ class Database:
             usage: Token usage as built by Usage.to_api() (camelCase dict, stored as JSONB).
             tool_record: The answer's tool calls and their results as the model got them
                 (backend/llm/tool_record.py); stored with it when not empty.
+            instruction: What the user asked for when they had it written (docs/generate.md).
 
         Returns:
             The created message dictionary.
@@ -3525,6 +3546,7 @@ class Database:
                     model_id=model_id,
                     model_name=model_name,
                     usage=_jsonb(usage),
+                    instruction=instruction,
                 )
                 .returning(messages)
             )
@@ -3631,24 +3653,28 @@ class Database:
         model_name: str = None,
         usage: dict = None,
         tool_record: list = None,
+        instruction: str = None,
         fork: bool = False,
+        msg_type: str = "agent",
     ) -> Optional[dict]:
         """
-        Store a new version of an answer (Regenerate): it becomes the version shown, the one shown
+        Store a new version of a message (Regenerate): it becomes the version shown, the one shown
         so far is kept as another version, unless it failed without any text.
 
-        The answer keeps its id, so its place in the conversation. The new version is the last
-        (position: the highest + 1), unrated, and the answer's version counter goes up, so an
-        edit of the old text is refused. A summary that covers the answer is dropped, and a
-        memory review that has read it reads it again.
+        The message keeps its id, so its place in the conversation. The new version is the last
+        (position: the highest + 1), unrated, and the message's version counter goes up, so an
+        edit of the old text is refused. A summary that covers the message is dropped, and a
+        memory review that has read it reads it again, if it is the conversation's last answer.
 
         Args:
-            message_id: The answer's id.
+            message_id: The message's id.
             conversation_id: The conversation's UUID.
             time: When the new version began (unix seconds).
-            content, status, error, steps, model_id, model_name, usage, tool_record: As for
-                create_agent_message().
-            fork: The messages after the answer stay with the version they followed (guided editing).
+            content, status, error, steps, model_id, model_name, usage, tool_record, instruction:
+                As for create_agent_message(); a message of the user has no status, steps, or
+                tool record.
+            fork: The messages after it stay with the version they followed (guided editing).
+            msg_type: 'agent', or 'text' for a message of the user (docs/generate.md).
 
         Returns:
             The stored message, None if the conversation has no such message.
@@ -3669,7 +3695,7 @@ class Database:
                 update(messages)
                 .where(messages.c.id == message_id)
                 .values(
-                    type="agent",
+                    type=msg_type,
                     content=content,
                     time=time,
                     rating=None,
@@ -3679,6 +3705,7 @@ class Database:
                     model_id=model_id,
                     model_name=model_name,
                     usage=_jsonb(usage),
+                    instruction=instruction,
                     version=messages.c.version + 1,
                     lastModified=int(datetime.now(timezone.utc).timestamp()),
                     **place,
@@ -3704,10 +3731,21 @@ class Database:
                 int(datetime.now(timezone.utc).timestamp() * 1000),
             )
             self._drop_summary_covering(conn, conversation_id, message_id)
-            # The review has read the old text: it reads the new one too
-            _review_again_from(conn, conversation_id, message_id)
+            # The review has read the old text: it reads the new one too, if it is an answer that ends
+            # the conversation. One further up is a correction, like an edit in place
+            later = conn.execute(
+                select(messages.c.id)
+                .where(
+                    (messages.c.conversationId == conversation_id)
+                    & (messages.c.id > message_id)
+                    & (messages.c.roleName != "system")
+                )
+                .limit(1)
+            ).first()
+            if msg_type == "agent" and later is None:
+                _review_again_from(conn, conversation_id, message_id)
             log.info(
-                f"Stored version {place['alternative_position'] or 1} of answer {message_id} in "
+                f"Stored version {place['alternative_position'] or 1} of message {message_id} in "
                 f"conversation {conversation_id}"
             )
             return self._row_to_dict(result)

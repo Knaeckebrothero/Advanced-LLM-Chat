@@ -31,6 +31,7 @@ class ConversationFileVersion(BaseModel):
     error: Optional[str] = None
     modelName: Optional[str] = None
     usage: Optional[MessageUsage] = None
+    instruction: Optional[str] = None
     branch: int = Field(0, ge=0)
 
 
@@ -48,8 +49,10 @@ class ConversationFileMessage(BaseModel):
     :ivar steps: The reasoning steps of an agent message.
     :ivar status: The status of an agent message.
     :ivar error: The error of an agent message that failed.
-    :ivar modelName: The model that wrote an agent message.
-    :ivar usage: Tokens and cost of an agent message.
+    :ivar modelName: The model that wrote an agent message, or a user message in the user's place
+        (docs/generate.md); without it the user wrote it.
+    :ivar usage: Tokens and cost of a message a model wrote.
+    :ivar instruction: What the user asked for when they had it written.
     :ivar alternatives: The other versions of the message, in their order (the one shown not among them).
     :ivar alternativePosition: The place of the version shown among all of them (1 for the first);
         without it, the version shown is the last.
@@ -69,6 +72,7 @@ class ConversationFileMessage(BaseModel):
     error: Optional[str] = None
     modelName: Optional[str] = None
     usage: Optional[MessageUsage] = None
+    instruction: Optional[str] = None
     alternatives: Optional[List[ConversationFileVersion]] = Field(
         None, max_length=MAX_IMPORTED_VERSIONS
     )

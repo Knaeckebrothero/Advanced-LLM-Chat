@@ -88,7 +88,8 @@ SUMMARY_CONTINUE = (
 
 # Sent in the user's place when the history ends with the model's own message (Generate after an
 # answer, manual editing). No provider answers such a history as it is: Anthropic takes the last
-# message as the start of the answer or refuses it, others demand that a user message comes last
+# message as the start of the answer or refuses it, others demand that a user message comes last.
+# The other notes of this kind are in generate.py
 CONTINUE_NOTE = (
     "[No new message from the user. Continue from where your last message ended, "
     "without mentioning this note.]"
@@ -98,11 +99,6 @@ CONTINUE_NOTE = (
 def needs_continue_note(messages: List[dict]) -> bool:
     """The history ends with the model's own message, so it has to be asked to go on (CONTINUE_NOTE)."""
     return bool(messages) and messages[-1].get("role") == "assistant"
-
-
-def continue_message() -> dict:
-    """CONTINUE_NOTE as the message that follows the model's own."""
-    return {"role": "user", "content": CONTINUE_NOTE}
 
 
 # Token estimate without a tokenizer: about 3 characters per token errs on the
@@ -705,7 +701,8 @@ class ConversationHistoryBuilder:
             limit: Maximum number of messages to include
             include_attachments: Send the user messages' attachments (else only placeholders)
             supports_vision: Whether the model accepts images (ModelConfig.supports_vision)
-            before_message: Only include messages before this one (a message row, when regenerating it)
+            before_message: Only include messages before this one (a message row, when regenerating it;
+                only its id counts)
             token_budget: Drop the oldest messages until the rest fit this many
                 (estimated) tokens; see history_token_budget(). The latest user
                 message is always kept.
@@ -780,24 +777,14 @@ class ConversationHistoryBuilder:
         Returns:
             Tuple of (history entries, available_attachments)
         """
-        before_timestamp = None
-        if before_message is not None:
-            # Times have second resolution, so the question and its answer often share one;
-            # fetch that second too and cut at the message id (a millisecond timestamp)
-            before_timestamp = before_message["time"] + 1
-        raw_messages = self.db.get_messages_by_conversation(
+        # By id, which is their order in the conversation, never by time: a message that was
+        # regenerated keeps its id and has the time of the new version, older user messages carry
+        # the time of the sender's device, and times are only in seconds
+        raw_messages = self.db.get_newest_messages(
             conversation_id,
-            before_timestamp=before_timestamp,
-            limit=limit + 1 if before_message is not None else limit,
+            limit=limit,
+            before_id=before_message["id"] if before_message is not None else None,
         )
-        if before_message is not None:
-            raw_messages = [
-                msg for msg in raw_messages if msg["id"] < before_message["id"]
-            ][:limit]
-
-        # The order the server stored them in: the id is its clock in milliseconds. Older
-        # user messages carry the time of the sender's device, which may be off.
-        raw_messages = sorted(raw_messages, key=lambda msg: msg.get("id") or 0)
         if summary:
             raw_messages = [
                 msg

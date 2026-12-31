@@ -4,7 +4,7 @@ import { TranslateService } from '@ngx-translate/core';
 import { BehaviorSubject, Observable, Subject, combineLatest, firstValueFrom, interval, of } from 'rxjs';
 import { distinctUntilChanged, map, shareReplay, switchMap, takeUntil } from 'rxjs/operators';
 import { Conversation } from '../data/objects/conversation';
-import { AgentContent, Message } from '../data/objects/message';
+import { Message } from '../data/objects/message';
 import { FilePreview } from '../data/objects/file-preview';
 import { IConversationSelection, IPublicModel, IPublicPersona, PersonaValues } from '../data/models/catalog.model';
 import { uploadPending } from '../chat-ui/composer-files';
@@ -101,7 +101,7 @@ export class SideChatService implements OnDestroy {
   );
 
   /** The answer being written in the open side chat, as the panel shows it. */
-  readonly streamingMessage$: Observable<Message<AgentContent> | null> = this.answers.streamingMessage$.asObservable();
+  readonly streamingMessage$: Observable<Message | null> = this.answers.streamingMessage$.asObservable();
   /** Whether an answer is being written in the open side chat. */
   readonly isStreaming$: Observable<boolean> = this.answers.isStreaming$.asObservable();
 
@@ -333,17 +333,20 @@ export class SideChatService implements OnDestroy {
     await this.answers.cancel();
   }
 
-  /** A new version of an answer of the open side chat (with modelId: by that model). */
-  async regenerate(message: Message, modelId?: number): Promise<void> {
+  /**
+   * A new version of an answer of the open side chat (with modelId: by that model, with an
+   * instruction: changed as it says, docs/generate.md).
+   */
+  async regenerate(message: Message, modelId?: number, instruction: string | null = null): Promise<void> {
     if (this.answers.isStreaming$.getValue()) {
       throw new Error('Wait until the answer is complete');
     }
     if (message.isLocal) {
       await this.messageRepository.delete(message.id);
-      this.answers.start(message.conversationId, modelId);
+      this.answers.start(message.conversationId, { modelId, instruction });
     } else {
       const fork = this.settingsState.getCurrentSettings()?.editingMode !== 'manual';
-      this.answers.start(message.conversationId, modelId, message, fork);
+      this.answers.start(message.conversationId, { modelId, instruction, regenerate: message, fork });
     }
   }
 

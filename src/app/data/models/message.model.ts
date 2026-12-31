@@ -62,10 +62,25 @@ export interface IMessageAlternatives {
 // Content Types (discriminated union)
 // ============================================================================
 
-export interface ITextContent {
+/**
+ * Which catalog model wrote a message (modelId null = the environment model), what it used, and the
+ * user's instruction it wrote it with (docs/generate.md).
+ */
+export interface IWrittenByModel {
+  modelId?: number | null;
+  modelName?: string | null;
+  usage?: IMessageUsage | null;
+  instruction?: string | null;
+}
+
+/** A text message. One of the user with a modelName was written by that model in their place. */
+export interface ITextContent extends IWrittenByModel {
   type: 'text';
   content: string;
   attachments?: IFilePreview[];
+  // Only while a model writes it, never stored
+  status?: AgentStatus;
+  error?: string;
 }
 
 export interface IAgentStep {
@@ -79,16 +94,12 @@ export interface IAgentStep {
   metadata?: Record<string, unknown>;
 }
 
-export interface IAgentContent {
+export interface IAgentContent extends IWrittenByModel {
   type: 'agent';
   steps: IAgentStep[];
   content: string;  // Response text (unified with ITextContent)
   status: AgentStatus;
   error?: string;
-  // Which catalog model wrote the message (modelId null = the environment model), and its usage
-  modelId?: number | null;
-  modelName?: string | null;
-  usage?: IMessageUsage | null;
 }
 
 export type IMessageContent = ITextContent | IAgentContent;

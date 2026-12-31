@@ -9,7 +9,6 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MarkdownModule } from 'ngx-markdown';
 import { AudioMessageComponent } from '../../components/audio-message/audio-message.component';
-import { ModelSelectComponent } from '../../components/catalog/model-select.component';
 import { FileTileComponent } from '../../components/file-tile/file-tile.component';
 import { AgentStepsComponent } from './agent-steps/agent-steps.component';
 import { SpeechPlayerComponent } from './speech-player/speech-player.component';
@@ -17,6 +16,9 @@ import { Message, AgentStatus } from '../../data/objects/message';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
+import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
+import { HoldDirective } from '../generate/hold.directive';
+import { RegenerateMenuComponent, RegenerateRequest } from '../generate/regenerate-menu.component';
 import { MessageHost } from '../message-host';
 import { FileType, FilePreviewUtil, FilePreview } from '../../data/objects/file-preview';
 import {
@@ -64,8 +66,8 @@ export function unfoldMessage(id: Message['id']): void {
   standalone: true,
   imports: [
     AgentStepsComponent, AnswerFilesComponent, AudioMessageComponent, CommonModule, FileTileComponent, FormsModule,
-    MarkdownModule, MatButtonModule, MatIconModule, MatTooltipModule, ModelSelectComponent, SpeechPlayerComponent,
-    TranslateModule
+    HoldDirective, MarkdownModule, MatButtonModule, MatIconModule, MatTooltipModule, OverlayModule,
+    RegenerateMenuComponent, SpeechPlayerComponent, TranslateModule
   ]
 })
 export class ChatUiMessageComponent implements OnChanges, OnDestroy {
@@ -125,6 +127,19 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
   // Model catalog: per-message model and usage
   showUsage = false;
   catalogModels$: Observable<IPublicModel[]>;
+  readonly chatModel$: Observable<IPublicModel | null>;
+
+  // Regenerate's menu: under its button, or above it when there is no room
+  regenerateMenu = false;
+  readonly regenerateMenuPositions: ConnectedPosition[] = [
+    { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 6 },
+    { originX: 'start', originY: 'top', overlayX: 'start', overlayY: 'bottom', offsetY: -6 },
+    { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 6 },
+    { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -6 }
+  ];
+
+  // The line that says who wrote the message, with an instruction longer than the line
+  noteOpen = false;
 
   constructor(
     private sanitizer: DomSanitizer,
@@ -142,6 +157,7 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     private ngZone: NgZone
   ) {
     this.catalogModels$ = this.catalogService.models$;
+    this.chatModel$ = this.chatUI.effectiveModel$;
   }
 
   /**
@@ -311,8 +327,9 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
   get textParts(): AnswerPart[] {
     if (!this.message) return [];
     const answer = this.message.isAgent() ? this.message.content : null;
+    if (!answer && this.message.isBeingWritten) this.updateFormattedContent();  // Written in the user's place
     const content = answer ? answer.content || '' : this.messageTextContent;
-    const streaming = answer?.status === 'responding';
+    const streaming = this.message.content.status === 'responding';
     const steps = answer?.steps ?? [];
     const state = `${streaming}:${steps.length}:${this.conversationFiles.version}`;
     if (content === this.partsSource && state === this.partsState) return this.parts;
@@ -560,12 +577,22 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
 
   /** What saving the edit does: a new version, and where the messages after this one stay. */
   get editNote(): string {
+    return this.newVersionNote(this.resendsOnEdit, !this.resendsOnEdit);
+  }
+
+  /** What regenerating the message does, as editNote. */
+  get regenerateNote(): string {
+    return this.newVersionNote(false, this.manualEditing);
+  }
+
+  /** @param stay - The messages after this one stay as they are; otherwise with the version shown now. */
+  private newVersionNote(answered: boolean, stay: boolean): string {
     const versions = this.message.alternatives;
     const count = this.chatUI.countMessagesAfter(this.message);
-    const mode = this.resendsOnEdit ? 'guided' : 'manual';
-    const note = this.translate.instant(`message.editNote.${mode}`, { version: (versions?.count ?? 1) + 1 });
+    const note = this.translate.instant(`message.editNote.${answered ? 'guided' : 'manual'}`,
+      { version: (versions?.count ?? 1) + 1 });
     if (!count) return note;
-    const after = this.translate.instant(`message.editNote.${mode}After${count === 1 ? 'One' : ''}`,
+    const after = this.translate.instant(`message.editNote.${stay ? 'manual' : 'guided'}After${count === 1 ? 'One' : ''}`,
       { count, shown: versions?.position ?? 1 });
     return `${note} ${after}`;
   }
@@ -791,10 +818,9 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     return !this.manualEditing && this.message.roleName === 'user';
   }
 
-  /** An agent answer that is still being written: no actions on it until it is done. */
+  /** A message that is still being written: no actions on it until it is done. */
   get inProgress(): boolean {
-    return this.chatUI.isStreaming && this.message.isAgent()
-      && (this.message.content.status === 'thinking' || this.message.content.status === 'responding');
+    return this.chatUI.isStreaming && this.message.isBeingWritten;
   }
 
   /** The image of the conversation's agent for an answer, or null (the icons are shown). */
@@ -865,21 +891,42 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     }
   }
 
-  // Check if message can be regenerated
+  /**
+   * The newest answer; in manual editing every stored message, your own ones too (docs/generate.md).
+   * One message at a time.
+   */
   get canRegenerate(): boolean {
-    // Only AI messages can be regenerated, one answer at a time
-    if (!this.isAnswer || this.chatUI.isStreaming) {
+    if (this.chatUI.isStreaming || this.message.roleName === 'system') {
       return false;
     }
-
-    // Check if this is the last AI message in the conversation
-    return this.isLastAiMessage;
+    return (this.isAnswer && this.isLastAiMessage)
+      || (this.manualEditing && this.chatUI.canEdit && !this.message.isLocal);
   }
 
-  // Regenerate the message
-  regenerateMessage() {
-    console.log('Regenerating message:', this.message.id);
-    this.chatUI.regenerateMessage(this.message);
+  /** Write a new version of the message, by the chat's model unless another one was picked. */
+  regenerate({ modelId, instruction }: RegenerateRequest): void {
+    this.regenerateMenu = false;
+    this.chatUI.regenerateMessage(this.message, modelId, instruction);
+  }
+
+  closeRegenerateMenu(): void {
+    if (!this.regenerateMenu) return;
+    this.regenerateMenu = false;
+    this.elementRef.nativeElement.querySelector('.regenerate-with')?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Under a message of yours that a model wrote: which one, and what you told it. Under an answer
+   * only what you told it, as its model stands next to its name.
+   */
+  get writtenNote(): string | null {
+    const { modelName, instruction } = this.message.content;
+    if (this.editing || this.message.isBeingWritten) return null;
+    const wish = instruction ? this.translate.instant('generate.instruction', { instruction }) : null;
+    if (this.message.roleName !== 'user') return wish;
+    if (!modelName) return null;
+    const by = this.translate.instant('catalog.message.writtenBy', { model: modelName });
+    return wish ? `${by} · ${wish}` : by;
   }
 
   // Rate the message
@@ -896,12 +943,6 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     }
   }
 
-  // Regenerate once with another catalog model
-  regenerateWith(modelId: number | null) {
-    if (modelId === null) return;
-    this.chatUI.regenerateMessage(this.message, modelId);
-  }
-
   // ===== Model and Usage =====
 
   /** Display name of the model that wrote this answer (agent messages from a catalog-aware backend). */
@@ -909,12 +950,8 @@ export class ChatUiMessageComponent implements OnChanges, OnDestroy {
     return this.message.isAgent() ? this.message.content.modelName || null : null;
   }
 
-  get currentModelId(): number | null {
-    return this.message.isAgent() ? this.message.content.modelId ?? null : null;
-  }
-
   get usage(): IMessageUsage | null {
-    return this.message.isAgent() ? this.message.content.usage || null : null;
+    return this.message.content.usage || null;
   }
 
   /** One line for the tooltip and screen readers: tokens in/out (reasoning), cost. */

@@ -285,6 +285,7 @@ async def run_agent(
     max_steps: Optional[int] = None,
     client: Any = None,
     stopped_record: Optional[list[dict]] = None,
+    run_tools: bool = True,
 ) -> AsyncIterator[tuple[str, Any]]:
     """
     Stream an answer with tool use.
@@ -299,6 +300,10 @@ async def run_agent(
             tools, so the model answers with what it has.
         client: An SDK client to use instead of the shared one (tests, smoke test).
         stopped_record: Gets the tool record if the answer is stopped before its end.
+        run_tools: False for a text that no tool may be called for (a message written in the
+            user's place): the tools are only defined, as in the conversation's other requests
+            (the provider's cache). A model that calls one anyway, without having written any
+            text, is asked once more with the tools off.
 
     Yields:
         ("step", AgentStep), ("step_delta", dict), ("token", str), then ("tool_record", list)
@@ -313,7 +318,7 @@ async def run_agent(
         )
     if max_steps is None:
         max_steps = max(AGENT_MAX_STEPS, tools.max_steps if tools else 0)
-    max_steps = max(1, max_steps)
+    max_steps = max(1, max_steps) if run_tools else 2
 
     history = list(messages)
     total = Usage()
@@ -335,7 +340,7 @@ async def run_agent(
     try:
         for step_index in range(max_steps):
             last_call = step_index == max_steps - 1
-            if last_call and registry and step_index > 0:
+            if last_call and registry and step_index > 0 and run_tools:
                 log.info(
                     f"Agent reached the step limit ({max_steps}); final call without tools"
                 )
@@ -406,6 +411,11 @@ async def run_agent(
                 f"text={len(turn.text)} chars, reasoning={len(turn.reasoning)} chars"
             )
 
+            if not run_tools and turn.stop_reason in (STOP_REFUSAL, STOP_MAX_TOKENS):
+                # No note of ours in a text that is somebody's message
+                if not answered:
+                    raise IncompleteAnswer(turn.stop_reason)
+                break
             if turn.stop_reason == STOP_REFUSAL:
                 if not answered:
                     call_text.append(REFUSAL_NOTE)
@@ -419,11 +429,14 @@ async def run_agent(
                 break
             if not turn.tool_calls or registry is None:
                 break
-            if last_call:
+            if last_call or (answered and not run_tools):
                 log.warning(
                     f"{config.model_id} requested tools on the final call; ignoring them"
                 )
                 break
+            if not run_tools:
+                log.info(f"{config.model_id} called a tool for a text; asking again")
+                continue
 
             history.append(turn.assistant_message)
             call_reasoning = ""  # It went into the history with the tool calls

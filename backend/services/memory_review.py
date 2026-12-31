@@ -65,6 +65,9 @@ CHECK_SECONDS = 300
 START_DELAY_SECONDS = 60
 RETRY_MINUTES = 60
 MAX_STEPS = 16  # Model calls per review (searches, reads and writes)
+# On a message of the user that Generate wrote in their place (docs/generate.md): what it says about
+# them is made up. No colon in it: memory_dream.py cuts the tag off at the first one
+MADE_UP_TAG = "[User (this message was made up by a model in their place, nothing in it is a fact about them)]"
 CONTEXT_MESSAGES = 4  # Messages before the new ones, already reviewed, for context
 CONTEXT_CHARS = 1500  # ... each cut to this length
 TRANSCRIPT_SHARE = (
@@ -182,7 +185,7 @@ def message_text(
             text = (text + "\n" if text else "") + " ".join(
                 f"[Attachment: {name}]" for name in names
             )
-        tag = "[User]"
+        tag = MADE_UP_TAG if row.get("model_name") else "[User]"
     else:
         tag = "[Assistant]"
     if limit is not None and len(text) > limit:

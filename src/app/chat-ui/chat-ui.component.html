@@ -53,9 +53,11 @@
       </ng-container>
       <!-- A summary being written at the user's request: it will cover the messages above -->
       <app-chat-ui-summary *ngIf="isSummarizing$ | async" [pending]="true"></app-chat-ui-summary>
-      <!-- Streaming message (displayed separately from persisted messages) -->
-      <app-chat-ui-message *ngIf="streamingMessage$ | async as streamingMessage"
+      <!-- The message being written, under the stored ones (a new version of one in the middle is
+           written in its place, among the messages above) -->
+      <app-chat-ui-message *ngIf="writtenBelow$ | async as streamingMessage"
                            class="streaming-message"
+                           [attr.data-role]="streamingMessage.roleName === 'user' ? 'user' : 'answer'"
                            [message]="streamingMessage"
                            [isLastAiMessage]="true"
                            (stepsExpanded)="onAgentStepsExpanded($event)"></app-chat-ui-message>
@@ -85,12 +87,12 @@
     [externalFiles]="pendingFiles"
     [isMobile]="isMobileDevice()"
     [isStreaming]="(isStreaming$ | async) ?? false"
-    [canGenerate]="(canGenerate$ | async) ?? false"
-    [generateContinues]="(generateKind$ | async) === 'continue'"
+    [generateNext]="nextSpeaker$ | async"
+    [agentName]="agentName"
     [contextSize]="contextSize$ | async"
     [canShowChatFiles]="(hasStoredConversation$ | async) ?? false"
     (chatFilesRequested)="showChatFiles()"
-    (generateRequested)="generateAnswer()"
+    (generateRequested)="generate($event)"
     (messageSent)="onMessageSent($event)"
     (audioRequested)="onAudioRequested()"
     (filesSelected)="onFileRequested($event)"

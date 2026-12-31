@@ -4,7 +4,7 @@ import { TranslateService } from '@ngx-translate/core';
 import { Observable, Subscription, combineLatest, firstValueFrom } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
 import { Conversation } from '../../data/objects/conversation';
-import { AgentContent, Message } from '../../data/objects/message';
+import { Message } from '../../data/objects/message';
 import { describeHttpError } from '../../catalog-admin/catalog-admin.utils';
 import { ChatStateService } from '../../services/chat-state.service';
 import { SideChatService, SidePanelState } from '../../services/side-chat.service';
@@ -80,8 +80,9 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
   promoting = false;
 
   readonly messages$: Observable<Message[]> = this.sideChats.messages$;
-  readonly streamingMessage$: Observable<Message<AgentContent> | null> = this.sideChats.streamingMessage$;
+  readonly streamingMessage$: Observable<Message | null> = this.sideChats.streamingMessage$;
   readonly isStreaming$: Observable<boolean> = this.sideChats.isStreaming$;
+  readonly effectiveModel$ = this.sideChats.effectiveModel$;
 
   readonly view$: Observable<PanelView | null> = combineLatest([
     this.sideChats.panel$, this.sideChats.sideChats$, this.sideChats.openSideChat$,
@@ -435,8 +436,8 @@ export class SideChatPanelComponent implements MessageHost, OnInit, OnDestroy {
     return this.messages.filter(other => Message.compare(other, message) > 0).length;
   }
 
-  regenerateMessage(message: Message, modelId?: number): void {
-    this.sideChats.regenerate(message, modelId).catch(error => this.showError('sideChat.sendFailed', error));
+  regenerateMessage(message: Message, modelId?: number, instruction: string | null = null): void {
+    this.sideChats.regenerate(message, modelId, instruction).catch(error => this.showError('sideChat.sendFailed', error));
   }
 
   rateMessage(message: Message, rating: number | null): void {
