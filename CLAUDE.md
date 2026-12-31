@@ -108,6 +108,8 @@ The Helm chart is `helm/advanced-llm-chat` (see its README): frontend, backend (
 
 `.github/workflows/docker-build.yml`: every push to `develop` builds the images (`develop-latest`, `sha-…`); every merge into `main` is a release `<major>.<minor>.<run number>` (major and minor from `Chart.yaml`): images tagged with the version and `latest`, the chart pushed to `oci://ghcr.io/knaeckebrothero/charts/advanced-llm-chat`, and a GitHub release with the chart and the compose bundle (`.github/scripts/compose-bundle.sh`).
 
+`.github/workflows/deploy-gh-pages.yml`: every push to `develop` also deploys the frontend to GitHub Pages, without a backend, so it can't answer yet. It is the start of **local mode** (a concept, not built, `docs/local_mode.md`): the app with the user's own API key and its chats encrypted in a storage of their choice.
+
 ## Architecture Overview
 
 ### Frontend Structure

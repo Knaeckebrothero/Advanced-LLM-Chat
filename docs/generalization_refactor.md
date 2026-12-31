@@ -39,14 +39,15 @@ Both homelab releases run **0.1.309** (2026-12-30). `develop` is ahead of it, an
 | Generate writes your next message too, and Regenerate takes instructions and any message | `90cb0b2` | [generate.md](generate.md), item 29 |
 | Agents no longer announce every save | `865050b` | [agent_clinic.md](agent_clinic.md), "The first case" |
 
-Only designed: the clinic's monitoring ([agent_clinic.md](agent_clinic.md), "Where to pick up").
+Only designed: the clinic's monitoring ([agent_clinic.md](agent_clinic.md), "Where to pick up"). Only a concept: local mode, the app from GitHub Pages that needs no server ([local_mode.md](local_mode.md), "Where to pick up"; its storage part was tried).
 
 **What the next release changes in the database** (all added by the start itself; each package was checked against the version before it, but 0.1.309 itself hasn't run on the new database: try that on a copy of the backup first): the tables `story_versions`, `story_takes`, `story_marks`, `message_story_notes` and `message_story_places`; the columns `stories.agent_spent`, `proposal`, `known`, `speech`, `story_scenes.seam`, `goes_on`, `change`, and `llm_models.supports_audio`, which the catalog file switches on for GPT-6.3 Astra; for versions `messages.alternative_branch`, `parked_in`, `parked_message_id`, `parked_branch`, `parked_reviewed` and `message_alternatives.branch`, and `messages."conversationId"` may be NULL; `instruction` on `messages` and `message_alternatives`. A story's audio is on the volume and not in the database dump, so copy both before it. New setting: `STORY_CREDITS_WITHOUT_ASKING` (1,000 without it).
 
 **Open for the owner:**
 - release first, or sounds and music first (recommended: release, so that they can use the page on their own stories meanwhile);
 - whether a joint can be heard in the sample with three lines spoken again (package 3's last gate, at 0:10, 0:17 and 0:27);
-- on a real iPhone: the locked screen while a story plays, and the download.
+- on a real iPhone: the locked screen while a story plays, and the download;
+- the decisions on local mode ([local_mode.md](local_mode.md), "Decisions for the owner"), none of them urgent.
 
 **Next: sounds and music for stories.** Nothing is designed or decided. Begin with research and a short plan with sound samples for the owner, before building. What is known already is in [story_agent.md](story_agent.md), "Out of scope".
 
@@ -598,6 +599,7 @@ Updated on 2026-11-13. Resolved in 0.1.210: the session token in the guest login
 - **More for images, seen in other products** (same research): a view of how an image was made (prompt, model, seed: stored in `uploaded_files.details`), versions of one image as swipes, a gallery across conversations, a running tool shown in the answer with its elapsed time (and an MCP server's progress messages, which the app ignores so far), moving between a conversation's images in the preview. A placeholder in the shape of the coming image was dropped: nothing tells the app that an MCP tool will return an image.
 - **Configuration point for downstream:** a `SYSTEM_PROMPT_FILE` setting (Küppelsmühle already has one) would let Fessi supply its prompt without code changes. Agents may cover this now: a downstream repo can ship its prompt as an agent in its own catalog file.
 - **The clinic** (2026-12-30, designed, not built; `docs/agent_clinic.md`, start at "Where to pick up"): the owner's idea of finding out why an agent has a habit and changing it together with a second agent. The monitoring comes first: what each answer was told, the history of agents and skills, the runs of the background jobs, then the views. Next is package 1. The weekly check-up below is built on it. The first case, agents that say "Noted, …", is solved: a line of the knowledge base prompt asked for it (`865050b`, not released).
+- **Local mode** (2026-12-31, the owner's idea, a concept, not built; `docs/local_mode.md`, start at "Where to pick up"): the app from GitHub Pages with the user's own API key, as the first version was, and its chats kept encrypted in a storage of the user's choice (S3, a NAS, this backend as mere storage), so nobody has to trust whoever hosts it. The storage part was tried with a script; the decisions for the owner are open.
 - **Archiving a chat** (2026-12-31, the owner's idea, not built; `docs/agent_clinic.md`, "Archiving a chat"): it leaves the sidebar, and its messages, files, memory lines and their origin stay. Independent of the clinic.
 - **Weekly check-up of the knowledge base** (2026-11-27, planned, not built; `docs/memory_checkup.md`): the owner's idea of a weekly pass over the whole knowledge base that proposes what to consolidate or change, with research of what others do (Anthropic's dreaming, Karpathy's wiki lint, Letta, Claude Code's Auto Dream, Graphiti) and the decisions still open.
 - **Homelab router services:** use its Whisper and Kokoro for voice, and its Qwen3 embeddings and reranker for a vector search (pgvector code exists in the Küppelsmühle repo).
