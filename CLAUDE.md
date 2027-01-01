@@ -112,6 +112,8 @@ The Helm chart is `helm/advanced-llm-chat` (see its README): frontend, backend (
 
 `.github/workflows/deploy-gh-pages.yml`: every push to `develop` also deploys the frontend to GitHub Pages, without a backend, so it can't answer yet. It is the start of **local mode** (a concept, not built, `docs/local_mode.md`): the app with the user's own API key and its chats encrypted in a storage of their choice.
 
+Also only an idea: a **hosted version** for people who don't want to host the app (`docs/hosted_version.md`: what the code has for it and what is missing, such as agents for normal users, credits and limits for signed-in users).
+
 ## Architecture Overview
 
 ### Frontend Structure
