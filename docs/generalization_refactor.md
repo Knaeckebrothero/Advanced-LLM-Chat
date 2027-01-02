@@ -369,13 +369,13 @@ The HomeLab repository (`~/Repositories/HomeLab`, private) deploys the chart thr
 | Role | GitHub | Visibility | Local path | Starting point |
 |---|---|---|---|---|
 | Upstream (general) | `Knaeckebrothero/Advanced-LLM-Chat` | public | `~/Repositories/Advanced-LLM-Chat` | – |
-| Fessi | `Knaeckebrothero/Fessi` | public | `~/Repositories/Fessi` | upstream `develop` at `e2763d4` |
+| Fessi | `Knaeckebrothero/Fessi` | public | `~/Repositories/Fessi` | upstream `develop` at `e2763d4`; merged upstream on 2027-01-02 (state `7b94e44`) |
 | Küppelsmühle | `Knaeckebrothero/Kueppelsmuehle-Chat` | private | `~/Repositories/Kueppelsmuehle-Chat` | old upstream `develop` at `ee52e41` |
 
 - Both downstream clones have an `upstream` remote pointing at Advanced-LLM-Chat. Its push URL is set to `DISABLE`, so nothing gets pushed upstream by accident; `git remote set-url --push upstream <url>` undoes that. They also have `checkout.defaultRemote=origin`, because `develop` exists on both remotes.
 - **GitHub Actions are disabled** in both downstream repositories until their workflows are adapted. If they were enabled, the gh-pages job would fail without a `DEPLOY_GH_PAGES` secret, and the Docker images are named after the repository.
 - To pull upstream changes into a downstream repo: `git fetch upstream && git merge upstream/develop`.
-- As of 2026-10-30, Fessi is 5 commits and Küppelsmühle 7 commits behind upstream `develop`. Merging upstream into Fessi will *remove* the waste disposal parts there, because the generalization commits delete them. That merge is where Fessi has to re-add its layer through the new configuration points (see "For downstream projects").
+- **Fessi merged upstream on 2027-01-02** (`7e860e9` on its `develop`, pushed, not deployed): its layer is back on the new runtime and listed in its `docs/fessi.md`, which also says what is open there (images not built, the university's server not updated). Küppelsmühle has not merged since it split off at `ee52e41`.
 - The Küppelsmühle repo holds a client's system prompt, which is why it is private. It added its own `AGENT_PROFILE` (`waste` / `knowledge`) and `SYSTEM_PROMPT_FILE` settings in `backend/config.py` and `agent.py`, so expect conflicts there when it merges upstream.
 - The **barcode scanner** (`feature/barcode-scanner`, product lookup tool) is a Fessi-only feature. It was created upstream by mistake, merged into Fessi `develop` as `58a3ad8`, and deleted from upstream. That branch also carried `multimodal_support_implementation.md` (a vision/audio-on-GPU plan) and `review.md`. Both now exist only in Fessi; the multimodal plan is general and could be copied back into upstream `docs/`.
 - `Advanced-LLM-Chat-demo` used to be a git worktree of this repo on `demo/kueppelsmuehle` (15 commits that had never been pushed). The commits now live in the Küppelsmühle repo, and the worktree and local branch were removed.
@@ -562,6 +562,7 @@ Updated on 2026-11-13. Resolved in 0.1.210: the session token in the guest login
 
 **Frontend:**
 
+- **English step and chat titles in the German interface** (found in Fessi, 2027-01-02): the steps of an answer show the tools' English titles and "Thinking", since `stepTitle()` in `agent-steps.component.ts` translates only those of MCP servers and stories, and `title_generator.py` doesn't ask for the message's language. Fessi's fix (`589abf0` there) can be taken over, without its list of waste tools.
 - **Unit tests:** 57 of 89 fail, mostly `NullInjectorError: No provider for HttpClient` in component specs. `projects/ngx-agent-chat/tsconfig.spec.json` also errors with "No inputs were found".
 - **Unsent messages:** a message of the user's that the server didn't take (it wasn't reachable, or refused it) stays in the browser only, with its negative local id, below the stored messages. Nothing answers it (the server would answer the conversation without it) and nothing sends it later (no outbox): the chat marks it "Not sent" with **Send again** (`ChatStateService.resendMessage()`: stored now, so it moves to the end, then answered), and it can be deleted. The sync never drops it. Before 2026-11-12 the answer started anyway, and a regenerated error notice answered without the message, which then sat below the newer answers unmarked.
 - **Notifications aren't shown:** nothing displays `NotificationService` messages or the chat's `error$`, so their error texts ("Failed to regenerate message", ...) never reach the user.
@@ -611,6 +612,8 @@ Updated on 2026-11-13. Resolved in 0.1.210: the session token in the guest login
 - **Homelab router services:** use its Whisper and Kokoro for voice, and its Qwen3 embeddings and reranker for a vector search (pgvector code exists in the Küppelsmühle repo).
 
 ## For downstream projects (Fessi)
+
+Fessi did this merge on 2027-01-02. Its `docs/fessi.md` shows how the points below turned out, and is the example for the next downstream project. One thing to check after such a merge: git silently dropped the line in `backend/main.py` that adds Fessi's barcode route.
 
 When Fessi merges upstream, it can re-add its layer through configuration instead of code where possible:
 
